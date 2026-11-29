@@ -1,13 +1,22 @@
 name: Build APK
-on: workflow_dispatch
+on:
+  workflow_dispatch:
+    inputs:
+      initialize_key:
+        description: 'Create the first permanent signing key (only if you have no previous release key)'
+        type: boolean
+        default: false
+concurrency:
+  group: ibetoo-android-release
+  cancel-in-progress: false
 permissions:
   contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-java@v4
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
@@ -27,13 +36,43 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
+          SIGNING_PASSWORD: ${{ secrets.IBETOO_SIGNING_PASSWORD }}
+          INITIALIZE: ${{ inputs.initialize_key }}
         run: |
           set -euo pipefail
-          : "${KEYSTORE_BASE64:?Missing KEYSTORE_BASE64}" "${KEY_ALIAS:?Missing KEY_ALIAS}" "${KEY_PASSWORD:?Missing KEY_PASSWORD}" "${KEYSTORE_PASSWORD:?Missing KEYSTORE_PASSWORD}"
-          export KEYSTORE_PATH="$RUNNER_TEMP/ibetoo.jks"
-          trap 'rm -f "$KEYSTORE_PATH"' EXIT
           umask 077
-          echo "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          export KEYSTORE_PATH="$RUNNER_TEMP/ibetoo-release.keystore"
+          trap 'rm -f "$KEYSTORE_PATH"' EXIT
+          ref=refs/tags/ibetoo-signing-key-v1
+          git ls-remote --refs origin "$ref" > "$RUNNER_TEMP/signing-ref"
+          if [[ -s "$RUNNER_TEMP/signing-ref" ]]; then
+            : "${SIGNING_PASSWORD:?Restore the original IBETOO_SIGNING_PASSWORD in repository secrets}"
+            git fetch --no-tags --depth=1 origin "$ref"
+            git show FETCH_HEAD:release.p12 > "$KEYSTORE_PATH"
+            export KEY_ALIAS=ibetoo KEYSTORE_PASSWORD="$SIGNING_PASSWORD" KEY_PASSWORD="$SIGNING_PASSWORD"
+          elif [[ -n "${KEYSTORE_BASE64}${KEY_ALIAS}${KEY_PASSWORD}${KEYSTORE_PASSWORD}" ]]; then
+            : "${KEYSTORE_BASE64:?Complete the existing KEYSTORE_BASE64 secret}" "${KEY_ALIAS:?Missing KEY_ALIAS}" "${KEY_PASSWORD:?Missing KEY_PASSWORD}" "${KEYSTORE_PASSWORD:?Missing KEYSTORE_PASSWORD}"
+            printf '%s' "$KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_PATH"
+          else
+            if [[ "$INITIALIZE" != true ]]; then
+              echo "::error::For an existing app, restore its signing secrets. For a new key, add IBETOO_SIGNING_PASSWORD then run once with initialize_key checked."
+              exit 1
+            fi
+            if [[ ! "$SIGNING_PASSWORD" =~ ^[[:alnum:]]{40,128}$ ]]; then
+              echo "::error::Create IBETOO_SIGNING_PASSWORD using 40 to 128 random ASCII letters and digits from a password manager."
+              exit 1
+            fi
+            export KEY_ALIAS=ibetoo KEYSTORE_PASSWORD="$SIGNING_PASSWORD" KEY_PASSWORD="$SIGNING_PASSWORD"
+            keytool -genkeypair -noprompt -storetype PKCS12 -keystore "$KEYSTORE_PATH" \
+              -storepass:env KEYSTORE_PASSWORD -keypass:env KEY_PASSWORD -alias "$KEY_ALIAS" \
+              -keyalg RSA -keysize 3072 -validity 10000 -dname "CN=ibetoo Android Release"
+            # Persist only the password-encrypted PKCS12 container in a dedicated tag.
+            blob=$(git hash-object -w "$KEYSTORE_PATH")
+            tree=$(printf '100644 blob %s\trelease.p12\n' "$blob" | git mktree)
+            commit=$(git -c user.name=github-actions -c user.email=actions@users.noreply.github.com commit-tree "$tree" -m "Keep encrypted ibetoo release signing key")
+            git push origin "$commit:$ref"
+          fi
+          keytool -list -keystore "$KEYSTORE_PATH" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" >/dev/null
           code=$((1000 + GITHUB_RUN_NUMBER))
           flutter build apk --release --target-platform android-arm,android-arm64 --build-number="$code" --build-name="1.1.$GITHUB_RUN_NUMBER" --dart-define="RELEASE_REPO=$GITHUB_REPOSITORY" --dart-define="RELEASE_CODE=$code"
           (cd android && ./gradlew :app:testDebugUnitTest)
