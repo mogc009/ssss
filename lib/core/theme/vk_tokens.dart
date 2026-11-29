@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 
-/// Design tokens inspired by VK's VKUI language: clean blue accent, soft grey
-/// canvas, white content cards, 12px radii, generous spacing.
+/// VK-inspired design tokens (VKUI language): VK blue accent, soft grey canvas,
+/// white grouped cards, 12px radii, 16px rhythm.
 @immutable
 class VkTokens extends ThemeExtension<VkTokens> {
   final Color bg, surface, surfaceAlt, primary, primaryTint, onPrimary;
@@ -29,9 +29,9 @@ class VkTokens extends ThemeExtension<VkTokens> {
     primary: Color(0xFF0077FF),
     primaryTint: Color(0xFFE5F1FF),
     onPrimary: Color(0xFFFFFFFF),
-    text: Color(0xFF111418),
+    text: Color(0xFF0F1114),
     textSecondary: Color(0xFF818C99),
-    separator: Color(0xFFE1E3E6),
+    separator: Color(0xFFE3E5E8),
     success: Color(0xFF4BB34B),
     danger: Color(0xFFE64646),
     warning: Color(0xFFFFA000),
@@ -39,14 +39,14 @@ class VkTokens extends ThemeExtension<VkTokens> {
 
   static const dark = VkTokens(
     bg: Color(0xFF19191A),
-    surface: Color(0xFF222223),
-    surfaceAlt: Color(0xFF2C2D2E),
-    primary: Color(0xFF3F8AE0),
-    primaryTint: Color(0xFF1F2F44),
+    surface: Color(0xFF232324),
+    surfaceAlt: Color(0xFF2D2D2F),
+    primary: Color(0xFF4A90E8),
+    primaryTint: Color(0xFF1F3048),
     onPrimary: Color(0xFFFFFFFF),
     text: Color(0xFFE1E3E6),
-    textSecondary: Color(0xFF909499),
-    separator: Color(0xFF3A3B3C),
+    textSecondary: Color(0xFF8D9096),
+    separator: Color(0xFF38393B),
     success: Color(0xFF5BC25B),
     danger: Color(0xFFFF5C5C),
     warning: Color(0xFFFFB02E),
@@ -81,7 +81,7 @@ class Sp {
 }
 
 class Rd {
-  static const double sm = 8, md = 12, lg = 16, pill = 999;
+  static const double sm = 8, md = 10, lg = 12, xl = 16, pill = 999;
 }
 
 extension VkContext on BuildContext {

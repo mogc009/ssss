@@ -2,41 +2,177 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../theme/vk_tokens.dart';
 
-class VkCard extends StatelessWidget {
-  final Widget child;
-  final EdgeInsetsGeometry padding;
-  final VoidCallback? onTap;
-  final Color? color;
-  const VkCard({super.key, required this.child, this.padding = const EdgeInsets.all(Sp.lg), this.onTap, this.color});
+/// VK-style panel header: centered title, hairline separator, handles the status-bar inset.
+class PanelHeader extends StatelessWidget {
+  final String title;
+  final Widget? leading;
+  final Widget? trailing;
+  const PanelHeader({super.key, required this.title, this.leading, this.trailing});
 
   @override
   Widget build(BuildContext context) {
-    final r = BorderRadius.circular(Rd.lg);
-    return Material(
-      color: color ?? context.vk.surface,
-      borderRadius: r,
-      child: InkWell(borderRadius: r, onTap: onTap, child: Padding(padding: padding, child: child)),
+    final vk = context.vk;
+    final top = MediaQuery.of(context).padding.top;
+    return Container(
+      height: 56 + top,
+      padding: EdgeInsets.only(top: top, left: Sp.xs, right: Sp.xs),
+      decoration: BoxDecoration(
+        color: vk.surface,
+        border: Border(bottom: BorderSide(color: vk.separator, width: 0.5)),
+      ),
+      child: Row(children: [
+        SizedBox(width: 48, child: leading),
+        Expanded(child: Center(child: Text(title, style: context.tt.titleMedium))),
+        SizedBox(width: 48, child: trailing),
+      ]),
     );
   }
 }
+
+/// VKUI "Group": rounded white card with hairline-separated rows and an optional header.
+class VkGroup extends StatelessWidget {
+  final String? header;
+  final List<Widget> children;
+  final EdgeInsetsGeometry margin;
+  const VkGroup({
+    super.key,
+    this.header,
+    required this.children,
+    this.margin = const EdgeInsets.fromLTRB(Sp.md, 0, Sp.md, Sp.md),
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final vk = context.vk;
+    final items = <Widget>[];
+    for (var i = 0; i < children.length; i++) {
+      if (i > 0) {
+        items.add(Divider(height: 0.5, thickness: 0.5, indent: Sp.lg, endIndent: 0, color: vk.separator));
+      }
+      items.add(children[i]);
+    }
+    return Padding(
+      padding: margin,
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        if (header != null)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(Sp.xs, Sp.lg, Sp.xs, Sp.sm),
+            child: Text(header!, style: context.tt.titleMedium),
+          ),
+        Material(
+          color: vk.surface,
+          borderRadius: BorderRadius.circular(Rd.xl),
+          clipBehavior: Clip.antiAlias,
+          child: Column(children: items),
+        ),
+      ]),
+    );
+  }
+}
+
+class VkCell extends StatelessWidget {
+  final Widget? leading;
+  final String title;
+  final String? subtitle;
+  final Color? subtitleColor;
+  final Color? titleColor;
+  final Widget? trailing;
+  final VoidCallback? onTap;
+  final int titleLines;
+  const VkCell({
+    super.key,
+    this.leading,
+    required this.title,
+    this.subtitle,
+    this.subtitleColor,
+    this.titleColor,
+    this.trailing,
+    this.onTap,
+    this.titleLines = 2,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final vk = context.vk;
+    return InkWell(
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: Sp.lg, vertical: Sp.md),
+        child: Row(children: [
+          if (leading != null) ...[leading!, const SizedBox(width: Sp.md)],
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+              Text(title,
+                  maxLines: titleLines,
+                  overflow: TextOverflow.ellipsis,
+                  style: context.tt.bodyLarge?.copyWith(color: titleColor)),
+              if (subtitle != null)
+                Padding(
+                  padding: const EdgeInsets.only(top: 2),
+                  child: Text(subtitle!,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.tt.bodyMedium?.copyWith(color: subtitleColor ?? vk.textSecondary)),
+                ),
+            ]),
+          ),
+          if (trailing != null) ...[const SizedBox(width: Sp.sm), trailing!],
+        ]),
+      ),
+    );
+  }
+}
+
+enum VkButtonMode { primary, secondary, outline, onBrand }
 
 class VkButton extends StatelessWidget {
   final String label;
   final IconData? icon;
   final VoidCallback? onPressed;
-  final bool tonal;
-  const VkButton({super.key, required this.label, this.icon, this.onPressed, this.tonal = false});
+  final VkButtonMode mode;
+  final bool expand;
+  const VkButton({
+    super.key,
+    required this.label,
+    this.icon,
+    this.onPressed,
+    this.mode = VkButtonMode.primary,
+    this.expand = true,
+  });
 
   @override
   Widget build(BuildContext context) {
     final vk = context.vk;
-    final shape = RoundedRectangleBorder(borderRadius: BorderRadius.circular(Rd.md));
+    Color bg, fg;
+    BorderSide? side;
+    switch (mode) {
+      case VkButtonMode.primary:
+        bg = vk.primary;
+        fg = vk.onPrimary;
+        break;
+      case VkButtonMode.secondary:
+        bg = vk.primaryTint;
+        fg = vk.primary;
+        break;
+      case VkButtonMode.outline:
+        bg = Colors.transparent;
+        fg = vk.primary;
+        side = BorderSide(color: vk.primary, width: 1);
+        break;
+      case VkButtonMode.onBrand:
+        bg = Colors.white;
+        fg = const Color(0xFF0077FF);
+        break;
+    }
     final style = FilledButton.styleFrom(
-      minimumSize: const Size.fromHeight(48),
-      shape: shape,
-      backgroundColor: tonal ? vk.primaryTint : vk.primary,
-      foregroundColor: tonal ? vk.primary : vk.onPrimary,
-      textStyle: context.tt.titleSmall?.copyWith(fontWeight: FontWeight.w700),
+      minimumSize: Size(expand ? double.infinity : 0, 48),
+      padding: const EdgeInsets.symmetric(horizontal: Sp.xl),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Rd.lg)),
+      backgroundColor: bg,
+      foregroundColor: fg,
+      side: side,
+      elevation: 0,
+      textStyle: context.tt.labelLarge,
     );
     final text = Text(label);
     return icon == null
@@ -63,13 +199,48 @@ class VkChip extends StatelessWidget {
         borderRadius: BorderRadius.circular(Rd.pill),
         onTap: onTap,
         child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
             if (icon != null) ...[Icon(icon, size: 16, color: fg), const SizedBox(width: 6)],
-            Text(label, style: context.tt.labelLarge?.copyWith(color: fg, fontWeight: FontWeight.w600)),
+            Text(label, style: context.tt.labelMedium?.copyWith(color: fg, fontWeight: FontWeight.w600)),
           ]),
         ),
       ),
+    );
+  }
+}
+
+/// VKUI underline tabs.
+class VkTabs extends StatelessWidget {
+  final List<String> labels;
+  final int index;
+  final ValueChanged<int> onChanged;
+  const VkTabs({super.key, required this.labels, required this.index, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    final vk = context.vk;
+    return Container(
+      color: vk.surface,
+      child: Row(children: [
+        for (var i = 0; i < labels.length; i++)
+          Expanded(
+            child: InkWell(
+              onTap: () => onChanged(i),
+              child: Container(
+                height: 46,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  border: Border(bottom: BorderSide(color: i == index ? vk.primary : Colors.transparent, width: 2.5)),
+                ),
+                child: Text(
+                  labels[i],
+                  style: context.tt.labelLarge?.copyWith(color: i == index ? vk.primary : vk.textSecondary),
+                ),
+              ),
+            ),
+          ),
+      ]),
     );
   }
 }
@@ -86,6 +257,7 @@ class VkSkeleton extends StatefulWidget {
 class _VkSkeletonState extends State<VkSkeleton> with SingleTickerProviderStateMixin {
   late final AnimationController _c =
       AnimationController(vsync: this, duration: const Duration(milliseconds: 900))..repeat(reverse: true);
+
   @override
   void dispose() {
     _c.dispose();
@@ -113,14 +285,18 @@ class MediaThumb extends StatelessWidget {
   final String? url;
   final double width, height;
   final String? badge;
-  const MediaThumb({super.key, this.url, this.width = 120, this.height = 68, this.badge});
+  final bool audio;
+  const MediaThumb({super.key, this.url, this.width = 112, this.height = 64, this.badge, this.audio = false});
 
   @override
   Widget build(BuildContext context) {
     final vk = context.vk;
-    final placeholder = Container(color: vk.surfaceAlt, child: Icon(Icons.movie_outlined, color: vk.textSecondary));
+    final placeholder = Container(
+      color: vk.surfaceAlt,
+      child: Icon(audio ? Icons.music_note_rounded : Icons.movie_outlined, color: vk.textSecondary),
+    );
     return ClipRRect(
-      borderRadius: BorderRadius.circular(Rd.md),
+      borderRadius: BorderRadius.circular(Rd.lg),
       child: SizedBox(
         width: width,
         height: height,
@@ -150,24 +326,12 @@ class MediaThumb extends StatelessWidget {
   }
 }
 
-class SectionTitle extends StatelessWidget {
-  final String text;
-  final Widget? trailing;
-  const SectionTitle(this.text, {super.key, this.trailing});
-  @override
-  Widget build(BuildContext context) => Padding(
-        padding: const EdgeInsets.fromLTRB(Sp.xs, Sp.xl, Sp.xs, Sp.sm),
-        child: Row(children: [
-          Expanded(child: Text(text, style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w800))),
-          if (trailing != null) trailing!,
-        ]),
-      );
-}
-
 class EmptyState extends StatelessWidget {
   final IconData icon;
   final String title, subtitle;
-  const EmptyState({super.key, required this.icon, required this.title, required this.subtitle});
+  final Widget? action;
+  const EmptyState({super.key, required this.icon, required this.title, required this.subtitle, this.action});
+
   @override
   Widget build(BuildContext context) {
     final vk = context.vk;
@@ -176,15 +340,16 @@ class EmptyState extends StatelessWidget {
         padding: const EdgeInsets.all(Sp.xxl),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Container(
-            width: 72,
-            height: 72,
+            width: 76,
+            height: 76,
             decoration: BoxDecoration(color: vk.primaryTint, shape: BoxShape.circle),
-            child: Icon(icon, size: 34, color: vk.primary),
+            child: Icon(icon, size: 36, color: vk.primary),
           ),
           const SizedBox(height: Sp.lg),
-          Text(title, style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w800)),
+          Text(title, textAlign: TextAlign.center, style: context.tt.titleMedium),
           const SizedBox(height: Sp.xs),
           Text(subtitle, textAlign: TextAlign.center, style: context.tt.bodyMedium?.copyWith(color: vk.textSecondary)),
+          if (action != null) ...[const SizedBox(height: Sp.lg), action!],
         ]),
       ),
     );

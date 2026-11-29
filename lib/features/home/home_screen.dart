@@ -5,10 +5,31 @@ import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../downloads/downloads_provider.dart';
 import '../formats/format_sheet.dart';
+import '../player/player_screen.dart';
+import '../vault/vault_screen.dart';
+
+class _Site {
+  final String name;
+  final IconData icon;
+  final Color color;
+  const _Site(this.name, this.icon, this.color);
+}
+
+const _sites = <_Site>[
+  _Site('YouTube', Icons.smart_display_rounded, Color(0xFFFF0000)),
+  _Site('Facebook', Icons.facebook, Color(0xFF1877F2)),
+  _Site('Instagram', Icons.camera_alt_rounded, Color(0xFFE1306C)),
+  _Site('TikTok', Icons.music_note_rounded, Color(0xFF111111)),
+  _Site('X', Icons.close_rounded, Color(0xFF14171A)),
+  _Site('SoundCloud', Icons.graphic_eq_rounded, Color(0xFFFF5500)),
+  _Site('Vimeo', Icons.play_circle_fill_rounded, Color(0xFF1AB7EA)),
+  _Site('Twitch', Icons.videogame_asset_rounded, Color(0xFF9146FF)),
+  _Site('Reddit', Icons.forum_rounded, Color(0xFFFF4500)),
+];
 
 class HomeScreen extends ConsumerStatefulWidget {
-  final VoidCallback onOpenDownloads;
-  const HomeScreen({super.key, required this.onOpenDownloads});
+  final ValueChanged<int> onGoTab;
+  const HomeScreen({super.key, required this.onGoTab});
   @override
   ConsumerState<HomeScreen> createState() => _HomeScreenState();
 }
@@ -16,8 +37,6 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObserver {
   final _c = TextEditingController();
   String? _clip;
-
-  static const _sites = ['YouTube', 'Facebook', 'Instagram', 'TikTok', 'X', 'SoundCloud', 'Vimeo', 'Dailymotion', 'Twitch', 'Reddit'];
 
   @override
   void initState() {
@@ -55,46 +74,52 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   @override
   Widget build(BuildContext context) {
     final vk = context.vk;
-    final recent = ref.watch(downloadsProvider).where((d) => d.status == DlStatus.done).take(3).toList();
+    final top = MediaQuery.of(context).padding.top;
+    final recent = ref.watch(downloadsProvider).where((d) => d.status == DlStatus.done).take(4).toList();
 
-    return ListView(
-      padding: const EdgeInsets.all(Sp.lg),
-      children: [
-        Row(children: [
-          Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(
-              gradient: LinearGradient(colors: [vk.primary, const Color(0xFF5AB0FF)], begin: Alignment.topRight, end: Alignment.bottomLeft),
-              borderRadius: BorderRadius.circular(Rd.md),
+    return ListView(padding: EdgeInsets.zero, children: [
+      // ---- Hero ----
+      Container(
+        padding: EdgeInsets.fromLTRB(Sp.lg, top + Sp.lg, Sp.lg, Sp.xl),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            colors: [Color(0xFF0057D9), Color(0xFF0077FF), Color(0xFF4DA3FF)],
+            begin: Alignment.topRight,
+            end: Alignment.bottomLeft,
+          ),
+          borderRadius: BorderRadius.vertical(bottom: Radius.circular(28)),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(color: Colors.white.withAlpha(40), borderRadius: BorderRadius.circular(Rd.lg)),
+              child: const Icon(Icons.download_rounded, color: Colors.white),
             ),
-            child: const Icon(Icons.download_rounded, color: Colors.white),
-          ),
-          const SizedBox(width: Sp.md),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text('Vidora', style: context.tt.titleLarge?.copyWith(fontWeight: FontWeight.w900)),
-              Text('حمّل أي فيديو أو صوت بضغطة', style: context.tt.bodySmall?.copyWith(color: vk.textSecondary)),
-            ]),
-          ),
-        ]),
-        const SizedBox(height: Sp.xl),
-        VkCard(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Text('الصق الرابط', style: context.tt.titleSmall?.copyWith(fontWeight: FontWeight.w800)),
-            const SizedBox(height: Sp.md),
-            TextField(
+            const SizedBox(width: Sp.md),
+            Text('Vidora', style: context.tt.titleLarge?.copyWith(color: Colors.white)),
+          ]),
+          const SizedBox(height: Sp.xl),
+          Text('حمّل أي فيديو أو أغنية', style: context.tt.headlineSmall?.copyWith(color: Colors.white)),
+          const SizedBox(height: 4),
+          Text('الصق الرابط وهنجهزلك كل الجودات', style: context.tt.bodyMedium?.copyWith(color: Colors.white.withAlpha(210))),
+          const SizedBox(height: Sp.lg),
+          Container(
+            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(Rd.xl)),
+            child: TextField(
               controller: _c,
               keyboardType: TextInputType.url,
               textInputAction: TextInputAction.go,
               onSubmitted: _analyze,
+              style: TextStyle(fontFamily: 'Plex', fontSize: 15, color: VkTokens.light.text),
               decoration: InputDecoration(
-                hintText: 'https://...',
-                filled: true,
-                fillColor: vk.surfaceAlt,
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(Rd.md), borderSide: BorderSide.none),
+                hintText: 'الصق الرابط هنا',
+                hintStyle: TextStyle(fontFamily: 'Plex', fontSize: 15, color: VkTokens.light.textSecondary),
+                border: InputBorder.none,
+                contentPadding: const EdgeInsets.symmetric(horizontal: Sp.lg, vertical: 14),
                 suffixIcon: IconButton(
-                  icon: const Icon(Icons.content_paste_rounded),
+                  icon: const Icon(Icons.content_paste_rounded, color: Color(0xFF0077FF)),
                   onPressed: () async {
                     final d = await Clipboard.getData(Clipboard.kTextPlain);
                     if (d?.text != null) _c.text = d!.text!.trim();
@@ -102,49 +127,132 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 ),
               ),
             ),
-            const SizedBox(height: Sp.md),
-            VkButton(label: 'تحليل الرابط', icon: Icons.search_rounded, onPressed: () => _analyze(_c.text)),
-          ]),
-        ),
-        if (_clip != null) ...[
-          const SizedBox(height: Sp.md),
-          VkCard(
-            color: vk.primaryTint,
-            onTap: () => _analyze(_clip!),
-            child: Row(children: [
-              Icon(Icons.link_rounded, color: vk.primary),
-              const SizedBox(width: Sp.md),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('لقينا رابط في الحافظة', style: context.tt.labelLarge?.copyWith(fontWeight: FontWeight.w800, color: vk.primary)),
-                  Text(_clip!, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall?.copyWith(color: vk.textSecondary)),
-                ]),
-              ),
-              Icon(Icons.arrow_back_ios_new_rounded, size: 16, color: vk.primary),
-            ]),
           ),
-        ],
-        const SectionTitle('مواقع مدعومة (وأكثر من ١٠٠٠ موقع)'),
-        Wrap(spacing: Sp.sm, runSpacing: Sp.sm, children: [for (final s in _sites) VkChip(label: s)]),
-        SectionTitle('آخر التحميلات', trailing: TextButton(onPressed: widget.onOpenDownloads, child: const Text('عرض الكل'))),
-        if (recent.isEmpty)
-          VkCard(child: Text('لسه مفيش تحميلات. الصق رابط وابدأ!', style: context.tt.bodyMedium?.copyWith(color: vk.textSecondary)))
-        else
-          for (final d in recent)
-            Padding(
-              padding: const EdgeInsets.only(bottom: Sp.sm),
-              child: VkCard(
-                padding: const EdgeInsets.all(Sp.sm),
-                onTap: () => ref.read(downloadsProvider.notifier).open(d),
+          const SizedBox(height: Sp.md),
+          VkButton(label: 'تحليل الرابط', icon: Icons.search_rounded, mode: VkButtonMode.onBrand, onPressed: () => _analyze(_c.text)),
+        ]),
+      ),
+
+      // ---- Clipboard banner ----
+      if (_clip != null)
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Sp.md, Sp.lg, Sp.md, 0),
+          child: Material(
+            color: vk.primaryTint,
+            borderRadius: BorderRadius.circular(Rd.xl),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(Rd.xl),
+              onTap: () => _analyze(_clip!),
+              child: Padding(
+                padding: const EdgeInsets.all(Sp.md),
                 child: Row(children: [
-                  MediaThumb(url: d.thumbnail, width: 84, height: 48),
+                  Icon(Icons.link_rounded, color: vk.primary),
                   const SizedBox(width: Sp.md),
-                  Expanded(child: Text(d.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.bodyMedium?.copyWith(fontWeight: FontWeight.w600))),
-                  Icon(d.audio ? Icons.music_note_rounded : Icons.play_circle_fill_rounded, color: vk.primary),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text('لقينا رابط في الحافظة', style: context.tt.labelLarge?.copyWith(color: vk.primary)),
+                      Text(_clip!, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
+                    ]),
+                  ),
+                  Icon(Icons.chevron_left_rounded, color: vk.primary),
                 ]),
               ),
             ),
-      ],
+          ),
+        ),
+
+      // ---- Sites (stories-like) ----
+      Padding(
+        padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.xl, Sp.lg, Sp.sm),
+        child: Text('المواقع المدعومة', style: context.tt.titleMedium),
+      ),
+      SizedBox(
+        height: 92,
+        child: ListView.separated(
+          scrollDirection: Axis.horizontal,
+          padding: const EdgeInsets.symmetric(horizontal: Sp.lg),
+          itemCount: _sites.length,
+          separatorBuilder: (_, __) => const SizedBox(width: Sp.md),
+          itemBuilder: (context, i) {
+            final s = _sites[i];
+            return InkWell(
+              borderRadius: BorderRadius.circular(Rd.xl),
+              onTap: () => ScaffoldMessenger.of(context).showSnackBar(
+                SnackBar(content: Text('افتح ${s.name} ← مشاركة ← نسخ الرابط، وارجع هنا وهنلقطه تلقائيًا')),
+              ),
+              child: SizedBox(
+                width: 64,
+                child: Column(children: [
+                  Container(
+                    width: 56,
+                    height: 56,
+                    decoration: BoxDecoration(color: s.color.withAlpha(34), shape: BoxShape.circle),
+                    child: Icon(s.icon, color: s.color, size: 28),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.labelSmall),
+                ]),
+              ),
+            );
+          },
+        ),
+      ),
+
+      // ---- Shortcuts ----
+      const SizedBox(height: Sp.sm),
+      VkGroup(header: 'اختصارات', children: [
+        VkCell(
+          leading: _icon(context, Icons.search_rounded),
+          title: 'بحث عن فيديو أو أغنية',
+          trailing: Icon(Icons.chevron_left_rounded, color: vk.textSecondary),
+          onTap: () => widget.onGoTab(1),
+        ),
+        VkCell(
+          leading: _icon(context, Icons.downloading_rounded),
+          title: 'التحميلات',
+          trailing: Icon(Icons.chevron_left_rounded, color: vk.textSecondary),
+          onTap: () => widget.onGoTab(2),
+        ),
+        VkCell(
+          leading: _icon(context, Icons.shield_outlined),
+          title: 'الخزنة الخاصة',
+          subtitle: 'احمِ ملفاتك برقم سري',
+          trailing: Icon(Icons.chevron_left_rounded, color: vk.textSecondary),
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VaultScreen())),
+        ),
+      ]),
+
+      // ---- Recent ----
+      if (recent.isNotEmpty)
+        VkGroup(header: 'آخر التحميلات', children: [
+          for (final d in recent)
+            VkCell(
+              leading: MediaThumb(url: d.thumbnail, width: 72, height: 48, audio: d.audio),
+              title: d.title,
+              subtitle: d.label,
+              titleLines: 1,
+              onTap: d.path == null
+                  ? null
+                  : () => Navigator.push(
+                        context,
+                        MaterialPageRoute(
+                          builder: (_) => PlayerScreen(title: d.title, source: d.path!, audio: d.audio, thumbnail: d.thumbnail),
+                        ),
+                      ),
+              trailing: Icon(d.audio ? Icons.music_note_rounded : Icons.play_circle_fill_rounded, color: vk.primary),
+            ),
+        ]),
+      const SizedBox(height: Sp.lg),
+    ]);
+  }
+
+  Widget _icon(BuildContext context, IconData i) {
+    final vk = context.vk;
+    return Container(
+      width: 40,
+      height: 40,
+      decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.lg)),
+      child: Icon(i, color: vk.primary, size: 22),
     );
   }
 }

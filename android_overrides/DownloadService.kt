@@ -1,0 +1,108 @@
+package com.vidora.vidora
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.IBinder
+
+/** Foreground service: keeps downloads alive when the app is in the background. */
+class DownloadService : Service() {
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        val text = intent?.getStringExtra("text") ?: "جارٍ التحميل…"
+        val progress = intent?.getIntExtra("progress", -1) ?: -1
+        startForeground(
+            Notifier.ID_PROGRESS,
+            Notifier.buildProgress(this, text, progress),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        )
+        return START_NOT_STICKY
+    }
+
+    companion object {
+        fun start(ctx: Context, text: String, progress: Int) {
+            try {
+                val i = Intent(ctx, DownloadService::class.java)
+                    .putExtra("text", text)
+                    .putExtra("progress", progress)
+                ctx.startForegroundService(i)
+            } catch (e: Throwable) {
+            }
+        }
+
+        fun stop(ctx: Context) {
+            try {
+                ctx.stopService(Intent(ctx, DownloadService::class.java))
+            } catch (e: Throwable) {
+            }
+        }
+    }
+}
+
+object Notifier {
+    const val CH_PROGRESS = "vidora_progress"
+    const val CH_DONE = "vidora_done"
+    const val ID_PROGRESS = 4107
+
+    private fun manager(ctx: Context): NotificationManager {
+        val nm = ctx.getSystemService(NotificationManager::class.java)
+        if (nm.getNotificationChannel(CH_PROGRESS) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(CH_PROGRESS, "التحميلات الجارية", NotificationManager.IMPORTANCE_LOW)
+            )
+        }
+        if (nm.getNotificationChannel(CH_DONE) == null) {
+            nm.createNotificationChannel(
+                NotificationChannel(CH_DONE, "التحميلات المكتملة", NotificationManager.IMPORTANCE_DEFAULT)
+            )
+        }
+        return nm
+    }
+
+    private fun openApp(ctx: Context): PendingIntent {
+        val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName) ?: Intent()
+        return PendingIntent.getActivity(
+            ctx, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+    }
+
+    fun buildProgress(ctx: Context, text: String, progress: Int): Notification {
+        manager(ctx)
+        return Notification.Builder(ctx, CH_PROGRESS)
+            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setContentTitle("Vidora")
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setContentIntent(openApp(ctx))
+            .setProgress(100, progress.coerceAtLeast(0), progress < 0)
+            .build()
+    }
+
+    fun update(ctx: Context, text: String, progress: Int) {
+        try {
+            manager(ctx).notify(ID_PROGRESS, buildProgress(ctx, text, progress))
+        } catch (e: Throwable) {
+        }
+    }
+
+    fun done(ctx: Context, title: String) {
+        try {
+            val n = Notification.Builder(ctx, CH_DONE)
+                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setContentTitle("اكتمل التحميل")
+                .setContentText(title)
+                .setAutoCancel(true)
+                .setContentIntent(openApp(ctx))
+                .build()
+            manager(ctx).notify((System.currentTimeMillis() % 100000).toInt() + 10, n)
+        } catch (e: Throwable) {
+        }
+    }
+}

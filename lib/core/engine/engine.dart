@@ -20,6 +20,30 @@ String fmtBytes(int? b) {
   return '${v.toStringAsFixed(i < 2 ? 0 : 1)} ${u[i]}';
 }
 
+String rawError(Object e) => e is PlatformException ? (e.message ?? e.code) : e.toString();
+
+/// Short Arabic explanation for the most common failures. The raw text is always shown below it.
+String friendlyError(Object e) {
+  final l = rawError(e).toLowerCase();
+  if (l.contains('unable to resolve host') ||
+      l.contains('network is unreachable') ||
+      l.contains('failed to resolve') ||
+      l.contains('timed out') ||
+      l.contains('connection reset')) {
+    return 'مفيش اتصال بالإنترنت أو الاتصال ضعيف';
+  }
+  if (l.contains('sign in to confirm') || l.contains('not a bot')) {
+    return 'المنصة طلبت تأكيد إنك مش روبوت. حدّث المحرك من الإعدادات وجرب تاني';
+  }
+  if (l.contains('private video') || l.contains('login required')) return 'المحتوى خاص أو محتاج تسجيل دخول';
+  if (l.contains('unsupported url')) return 'الرابط ده غير مدعوم';
+  if (l.contains('video unavailable') || l.contains('not available') || l.contains('removed')) {
+    return 'المحتوى غير متاح';
+  }
+  if (l.contains('http error 403') || l.contains('http error 429')) return 'الموقع رفض الطلب مؤقتًا. جرب بعد شوية أو حدّث المحرك';
+  return 'تعذر تنفيذ العملية';
+}
+
 class DownloadOption {
   final String label;
   final bool audio;
@@ -105,6 +129,12 @@ class SearchItem {
   }
 }
 
+class PlaylistInfo {
+  final String title;
+  final List<SearchItem> entries;
+  PlaylistInfo(this.title, this.entries);
+}
+
 class EngineEvent {
   final String id, type;
   final double progress;
@@ -134,23 +164,49 @@ class Engine {
     return MediaInfo.fromJson(jsonDecode(s!) as Map<String, dynamic>, url);
   }
 
+  static List<SearchItem> _entries(Map<String, dynamic> j) => ((j['entries'] as List?) ?? const [])
+      .whereType<Map>()
+      .map(SearchItem.fromJson)
+      .where((e) => e.url.isNotEmpty)
+      .toList();
+
   static Future<List<SearchItem>> search(String query) async {
     final s = await _m.invokeMethod<String>('search', {'query': query});
-    final j = jsonDecode(s!) as Map<String, dynamic>;
-    return ((j['entries'] as List?) ?? const [])
-        .whereType<Map>()
-        .map(SearchItem.fromJson)
-        .where((e) => e.url.isNotEmpty)
-        .toList();
+    return _entries(jsonDecode(s!) as Map<String, dynamic>);
   }
 
-  static Future<void> download({required String id, required String url, required DownloadOption option}) =>
-      _m.invokeMethod('download', {'id': id, 'url': url, 'selector': option.selector, 'audio': option.audio});
+  static Future<PlaylistInfo> playlist(String url) async {
+    final s = await _m.invokeMethod<String>('search', {'query': url});
+    final j = jsonDecode(s!) as Map<String, dynamic>;
+    return PlaylistInfo((j['title'] ?? 'قائمة تشغيل').toString(), _entries(j));
+  }
+
+  static Future<void> download({
+    required String id,
+    required String url,
+    required String title,
+    required DownloadOption option,
+  }) =>
+      _m.invokeMethod('download', {
+        'id': id,
+        'url': url,
+        'title': title,
+        'selector': option.selector,
+        'audio': option.audio,
+      });
 
   static Future<void> cancel(String id) => _m.invokeMethod('cancel', {'id': id});
+  static Future<void> discard(String id) => _m.invokeMethod('discard', {'id': id});
   static Future<void> open(String uri) => _m.invokeMethod('open', {'uri': uri});
   static Future<void> delete(String uri) => _m.invokeMethod('delete', {'uri': uri});
   static Future<String?> updateEngine() => _m.invokeMethod<String>('updateEngine');
+  static Future<void> requestNotifications() => _m.invokeMethod('requestNotif');
+  static Future<bool> isWifi() async => (await _m.invokeMethod<bool>('isWifi')) ?? true;
+
+  static Future<String?> vaultAdd(String uri, String name) =>
+      _m.invokeMethod<String>('vaultAdd', {'uri': uri, 'name': name});
+  static Future<String?> vaultRestore(String path) => _m.invokeMethod<String>('vaultRestore', {'path': path});
+  static Future<void> vaultDelete(String path) => _m.invokeMethod('vaultDelete', {'path': path});
 
   static Stream<EngineEvent> get progress =>
       _e.receiveBroadcastStream().map((e) => EngineEvent.fromMap(e as Map));

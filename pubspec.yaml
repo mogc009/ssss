@@ -1,7 +1,7 @@
 name: vidora
 description: Vidora - Arabic-first video & audio downloader.
 publish_to: none
-version: 0.1.0+1
+version: 1.0.0+1
 
 environment:
   sdk: ">=3.3.0 <4.0.0"
@@ -13,9 +13,10 @@ dependencies:
     sdk: flutter
   intl: any
   flutter_riverpod: ^2.5.1
-  google_fonts: ^6.2.1
   shared_preferences: ^2.2.3
   cached_network_image: ^3.3.1
+  video_player: ^2.9.2
+  crypto: ^3.0.3
 
 dev_dependencies:
   flutter_test:
@@ -23,3 +24,13 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  fonts:
+    - family: Plex
+      fonts:
+        - asset: assets/fonts/IBMPlexSansArabic-Regular.ttf
+        - asset: assets/fonts/IBMPlexSansArabic-Medium.ttf
+          weight: 500
+        - asset: assets/fonts/IBMPlexSansArabic-SemiBold.ttf
+          weight: 600
+        - asset: assets/fonts/IBMPlexSansArabic-Bold.ttf
+          weight: 700

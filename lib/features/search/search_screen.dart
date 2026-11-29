@@ -15,8 +15,10 @@ class _SearchScreenState extends State<SearchScreen> {
   String _src = 'ytsearch';
   bool _loading = false;
   bool _searched = false;
-  String? _err;
+  Object? _err;
   List<SearchItem> _items = const [];
+
+  static const _suggestions = ['أغاني حديثة', 'قرآن كريم', 'مباريات اليوم', 'مسلسلات رمضان', 'دروس برمجة', 'كوميديا'];
 
   @override
   void dispose() {
@@ -24,7 +26,8 @@ class _SearchScreenState extends State<SearchScreen> {
     super.dispose();
   }
 
-  Future<void> _go() async {
+  Future<void> _go([String? preset]) async {
+    if (preset != null) _c.text = preset;
     final q = _c.text.trim();
     if (q.isEmpty) return;
     FocusScope.of(context).unfocus();
@@ -43,7 +46,7 @@ class _SearchScreenState extends State<SearchScreen> {
       setState(() => _items = r);
     } catch (e) {
       if (!mounted) return;
-      setState(() => _err = e.toString());
+      setState(() => _err = e);
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -53,6 +56,7 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget build(BuildContext context) {
     final vk = context.vk;
     return Column(children: [
+      const PanelHeader(title: 'بحث'),
       Container(
         color: vk.surface,
         padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.md, Sp.lg, Sp.md),
@@ -61,13 +65,15 @@ class _SearchScreenState extends State<SearchScreen> {
             controller: _c,
             textInputAction: TextInputAction.search,
             onSubmitted: (_) => _go(),
+            style: context.tt.bodyLarge,
             decoration: InputDecoration(
-              hintText: 'ابحث عن فيديو أو أغنية أو الصق رابط',
-              prefixIcon: const Icon(Icons.search_rounded),
+              hintText: 'ابحث عن فيديو أو أغنية، أو الصق رابط',
+              hintStyle: context.tt.bodyMedium?.copyWith(color: vk.textSecondary),
+              prefixIcon: Icon(Icons.search_rounded, color: vk.textSecondary),
               filled: true,
               fillColor: vk.surfaceAlt,
               contentPadding: const EdgeInsets.symmetric(vertical: 12),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(Rd.pill), borderSide: BorderSide.none),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(Rd.lg), borderSide: BorderSide.none),
             ),
           ),
           const SizedBox(height: Sp.sm),
@@ -91,49 +97,55 @@ class _SearchScreenState extends State<SearchScreen> {
         itemCount: 6,
         separatorBuilder: (_, __) => const SizedBox(height: Sp.md),
         itemBuilder: (_, __) => const Row(children: [
-          VkSkeleton(width: 120, height: 68, radius: Rd.md),
+          VkSkeleton(width: 120, height: 68, radius: Rd.lg),
           SizedBox(width: Sp.md),
-          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            VkSkeleton(height: 14),
-            SizedBox(height: 8),
-            VkSkeleton(width: 90, height: 12),
-          ])),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              VkSkeleton(height: 14),
+              SizedBox(height: 8),
+              VkSkeleton(width: 90, height: 12),
+            ]),
+          ),
         ]),
       );
     }
     if (_err != null) {
-      return EmptyState(icon: Icons.wifi_off_rounded, title: 'تعذر البحث', subtitle: _err!.length > 160 ? _err!.substring(0, 160) : _err!);
+      return EmptyState(
+        icon: Icons.wifi_off_rounded,
+        title: friendlyError(_err!),
+        subtitle: rawError(_err!).length > 220 ? rawError(_err!).substring(0, 220) : rawError(_err!),
+        action: VkButton(label: 'إعادة المحاولة', mode: VkButtonMode.secondary, expand: false, onPressed: () => _go()),
+      );
     }
     if (!_searched) {
-      return const EmptyState(icon: Icons.travel_explore_rounded, title: 'ابحث عن أي حاجة', subtitle: 'اكتب اسم الفيديو أو الأغنية، أو الصق رابط مباشر من أي موقع.');
+      return ListView(padding: const EdgeInsets.only(top: Sp.lg), children: [
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Sp.lg),
+          child: Text('اقتراحات', style: context.tt.titleMedium),
+        ),
+        const SizedBox(height: Sp.sm),
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Sp.lg),
+          child: Wrap(spacing: Sp.sm, runSpacing: Sp.sm, children: [
+            for (final s in _suggestions) VkChip(label: s, icon: Icons.trending_up_rounded, onTap: () => _go(s)),
+          ]),
+        ),
+      ]);
     }
     if (_items.isEmpty) {
       return const EmptyState(icon: Icons.search_off_rounded, title: 'مفيش نتائج', subtitle: 'جرب كلمات تانية.');
     }
-    return ListView.separated(
-      padding: const EdgeInsets.all(Sp.lg),
-      itemCount: _items.length,
-      separatorBuilder: (_, __) => const SizedBox(height: Sp.sm),
-      itemBuilder: (context, i) {
-        final it = _items[i];
-        final dur = fmtDuration(it.duration);
-        return VkCard(
-          padding: const EdgeInsets.all(Sp.sm),
-          onTap: () => showFormatSheet(context, it.url),
-          child: Row(children: [
-            MediaThumb(url: it.thumbnail, badge: dur.isEmpty ? null : dur),
-            const SizedBox(width: Sp.md),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(it.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.bodyMedium?.copyWith(fontWeight: FontWeight.w700)),
-                if (it.uploader != null)
-                  Text(it.uploader!, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall?.copyWith(color: vk.textSecondary)),
-              ]),
-            ),
-            Icon(Icons.download_rounded, color: vk.primary),
-          ]),
-        );
-      },
-    );
+    return ListView(padding: const EdgeInsets.only(top: Sp.md, bottom: Sp.lg), children: [
+      VkGroup(children: [
+        for (final it in _items)
+          VkCell(
+            leading: MediaThumb(url: it.thumbnail, badge: fmtDuration(it.duration).isEmpty ? null : fmtDuration(it.duration)),
+            title: it.title,
+            subtitle: it.uploader,
+            onTap: () => showFormatSheet(context, it.url),
+            trailing: Icon(Icons.download_rounded, color: vk.primary),
+          ),
+      ]),
+    ]);
   }
 }
