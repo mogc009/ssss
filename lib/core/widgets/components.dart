@@ -109,11 +109,11 @@ class _VkSkeletonState extends State<VkSkeleton> with SingleTickerProviderStateM
   }
 }
 
-class Thumb extends StatelessWidget {
+class MediaThumb extends StatelessWidget {
   final String? url;
   final double width, height;
   final String? badge;
-  const Thumb({super.key, this.url, this.width = 120, this.height = 68, this.badge});
+  const MediaThumb({super.key, this.url, this.width = 120, this.height = 68, this.badge});
 
   @override
   Widget build(BuildContext context) {

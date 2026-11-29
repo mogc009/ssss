@@ -91,17 +91,16 @@ class DownloadsNotifier extends StateNotifier<List<DownloadItem>> {
     await p.setString(_key, jsonEncode(state.map((e) => e.toJson()).toList()));
   }
 
+  DownloadItem _apply(DownloadItem d, EngineEvent e) {
+    if (e.type == 'progress') return d.copyWith(progress: e.progress, eta: e.eta);
+    if (e.type == 'done') return d.copyWith(status: DlStatus.done, progress: 1, path: e.path);
+    return d.copyWith(status: DlStatus.error, error: e.message ?? 'فشل التحميل');
+  }
+
   void _onEvent(EngineEvent e) {
     state = [
       for (final d in state)
-        if (d.id != e.id || d.status == DlStatus.cancelled)
-          d
-        else
-          switch (e.type) {
-            'progress' => d.copyWith(progress: e.progress, eta: e.eta),
-            'done' => d.copyWith(status: DlStatus.done, progress: 1, path: e.path),
-            _ => d.copyWith(status: DlStatus.error, error: e.message ?? 'فشل التحميل'),
-          },
+        (d.id != e.id || d.status == DlStatus.cancelled) ? d : _apply(d, e),
     ];
     if (e.type != 'progress') _save();
   }

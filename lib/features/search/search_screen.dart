@@ -121,7 +121,7 @@ class _SearchScreenState extends State<SearchScreen> {
           padding: const EdgeInsets.all(Sp.sm),
           onTap: () => showFormatSheet(context, it.url),
           child: Row(children: [
-            Thumb(url: it.thumbnail, badge: dur.isEmpty ? null : dur),
+            MediaThumb(url: it.thumbnail, badge: dur.isEmpty ? null : dur),
             const SizedBox(width: Sp.md),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

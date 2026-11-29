@@ -137,7 +137,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 padding: const EdgeInsets.all(Sp.sm),
                 onTap: () => ref.read(downloadsProvider.notifier).open(d),
                 child: Row(children: [
-                  Thumb(url: d.thumbnail, width: 84, height: 48),
+                  MediaThumb(url: d.thumbnail, width: 84, height: 48),
                   const SizedBox(width: Sp.md),
                   Expanded(child: Text(d.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.bodyMedium?.copyWith(fontWeight: FontWeight.w600))),
                   Icon(d.audio ? Icons.music_note_rounded : Icons.play_circle_fill_rounded, color: vk.primary),

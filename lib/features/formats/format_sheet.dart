@@ -47,7 +47,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
             final dur = fmtDuration(info.duration);
             return Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
               Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Thumb(url: info.thumbnail, width: 128, height: 72, badge: dur.isEmpty ? null : dur),
+                MediaThumb(url: info.thumbnail, width: 128, height: 72, badge: dur.isEmpty ? null : dur),
                 const SizedBox(width: Sp.md),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

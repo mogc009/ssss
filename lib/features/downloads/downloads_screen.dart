@@ -83,7 +83,7 @@ class _Tile extends ConsumerWidget {
       onTap: done ? () => n.open(item) : null,
       child: Column(children: [
         Row(children: [
-          Thumb(url: item.thumbnail, width: 96, height: 54),
+          MediaThumb(url: item.thumbnail, width: 96, height: 54),
           const SizedBox(width: Sp.md),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
