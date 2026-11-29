@@ -17,7 +17,7 @@ Future<void> showFormatSheet(BuildContext context, String url) {
 
 bool _isPlaylistUrl(String u) {
   final l = u.toLowerCase();
-  return l.contains('/playlist?') || l.contains('/sets/') || l.contains('/album/');
+  return l.contains('/playlist?') || RegExp(r'^https?://(?:www\.|m\.)?youtube\.com/(?:@|channel/|user/|c/)').hasMatch(l) || l.contains('/sets/') || l.contains('/album/');
 }
 
 bool _hasList(String u) => u.toLowerCase().contains('list=');
@@ -42,6 +42,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
   Future<PlaylistInfo>? _playlist;
   bool _playlistMode = false;
   int _selected = -1;
+  final _excluded = <int>{};
   int _plQuality = 1;
 
   @override
@@ -71,7 +72,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
 
   Future<bool> _wifiOk() async {
     if (!ref.read(settingsProvider).wifiOnly) return true;
-    bool wifi = true;
+    bool wifi = false;
     try {
       wifi = await Engine.isWifi();
     } catch (_) {}
@@ -82,6 +83,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
   }
 
   void _done(String msg) {
+    if (!mounted) return;
     final messenger = ScaffoldMessenger.of(context);
     Navigator.pop(context);
     messenger.showSnackBar(SnackBar(content: Text(msg)));
@@ -151,14 +153,14 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
             label: 'تحميل',
             icon: Icons.download_rounded,
             onPressed: () async {
-              if (!await _wifiOk()) return;
-              ref.read(downloadsProvider.notifier).enqueue(
+              if (!await _wifiOk() || !mounted) return;
+              final count = await ref.read(downloadsProvider.notifier).enqueue(
                     title: info.title,
                     url: info.url,
                     thumbnail: info.thumbnail,
                     option: sel,
                   );
-              _done('تمت الإضافة لقائمة التحميل');
+              _done(count == 0 ? 'الرابط موجود بالفعل' : 'تمت الإضافة لقائمة التحميل');
             },
           ),
           if (_hasList(widget.url)) ...[
@@ -216,16 +218,18 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
               ),
           ]),
           const SizedBox(height: Sp.xl),
+          for (var i=0;i<pl.entries.length;i++)
+            CheckboxListTile(title: Text(pl.entries[i].title),value: !_excluded.contains(i),
+              onChanged: (selected)=>setState(() { if(selected == true) { _excluded.remove(i); } else { _excluded.add(i); } })),
           VkButton(
-            label: 'تحميل الكل (${pl.entries.length})',
+            label: 'تحميل المحدد (${pl.entries.length-_excluded.length})',
             icon: Icons.download_rounded,
             onPressed: () async {
-              if (!await _wifiOk()) return;
+              if (!await _wifiOk() || !mounted) return;
               final n = ref.read(downloadsProvider.notifier);
-              for (final e in pl.entries) {
-                n.enqueue(title: e.title, url: e.url, thumbnail: e.thumbnail, option: _playlistOptions[_plQuality]);
-              }
-              _done('تمت إضافة ${pl.entries.length} عنصر لقائمة التحميل');
+              final count = await n.enqueueMany([for(var i=0;i<pl.entries.length;i++) if(!_excluded.contains(i)) pl.entries[i]],_playlistOptions[_plQuality]);
+              _done('تمت إضافة $count عنصر جديد');
+
             },
           ),
         ]);

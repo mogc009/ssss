@@ -5,9 +5,11 @@ import 'core/settings/settings_provider.dart';
 import 'core/theme/app_theme.dart';
 import 'features/shell/shell.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  runApp(const ProviderScope(child: VidoraApp()));
+  final container = ProviderContainer();
+  await container.read(settingsProvider.notifier).ready;
+  runApp(UncontrolledProviderScope(container: container, child: const VidoraApp()));
 }
 
 class VidoraApp extends ConsumerWidget {
@@ -17,7 +19,7 @@ class VidoraApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final mode = ref.watch(settingsProvider.select((s) => s.themeMode));
     return MaterialApp(
-      title: 'Vidora',
+      title: 'ibetoo',
       debugShowCheckedModeBanner: false,
       locale: const Locale('ar'),
       supportedLocales: const [Locale('ar'), Locale('en')],

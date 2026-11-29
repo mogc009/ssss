@@ -25,9 +25,10 @@ class AppSettings {
 
 class SettingsNotifier extends StateNotifier<AppSettings> {
   SettingsNotifier() : super(const AppSettings()) {
-    _load();
+    ready = _load();
   }
 
+  late final Future<void> ready;
   Future<void> _load() async {
     final p = await SharedPreferences.getInstance();
     final tm = p.getString('theme_mode');

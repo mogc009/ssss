@@ -26,58 +26,150 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.locks.ReentrantReadWriteLock
 
-/** Native download engine: yt-dlp + FFmpeg exposed to Flutter through channels. */
 class MainActivity : FlutterActivity() {
-    private val pool = Executors.newFixedThreadPool(8)
-    private val ui = Handler(Looper.getMainLooper())
-    private var sink: EventChannel.EventSink? = null
-    @Volatile private var ready = false
-
-    private val stopped = ConcurrentHashMap.newKeySet<String>()
-    private val progressMap = ConcurrentHashMap<String, Int>()
-    private val active = AtomicInteger(0)
-    @Volatile private var lastNotifPct = -2
-    private val engineLock = ReentrantReadWriteLock()
-
+    private val runtime by lazy { DownloadRuntime.get(this) }
+    private var picker:MethodChannel.Result?=null
+    private val prefs by lazy { getSharedPreferences("queue",MODE_PRIVATE) }
+    override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
+        super.onActivityResult(requestCode,resultCode,data)
+        if(requestCode !in 5701..5702) return
+        val result=picker ?: return
+        picker=null
+        val uri=data?.data
+        if(resultCode!=RESULT_OK || uri==null){result.success(false); return}
+        if(requestCode==5701) {
+            try {
+                contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
+                prefs.edit().putString("tree",uri.toString()).apply()
+                result.success(true)
+            } catch(e:Exception){ result.error("FOLDER",e.message,null) }
+        } else runtime.background(result) {
+            val tmp=File.createTempFile("cookies-",".tmp",filesDir)
+            try {
+                requireNotNull(contentResolver.openInputStream(uri)).bufferedReader().use { reader ->
+                    tmp.bufferedWriter().use { writer ->
+                        val header=reader.readLine() ?: error("Empty cookie file")
+                        require(header.contains("HTTP Cookie File") || header.contains("Netscape")) { "استخدم ملف Netscape cookies.txt" }
+                        writer.appendLine(header); reader.copyTo(writer)
+                    }
+                }
+                check(tmp.renameTo(File(filesDir,"cookies.txt")))
+            } finally { tmp.delete() }
+            true
+        }
+    }
+    override fun cleanUpFlutterEngine(flutterEngine:FlutterEngine) {
+        runtime.sink=null
+        share?.setMethodCallHandler(null)
+        super.cleanUpFlutterEngine(flutterEngine)
+    }
+    private var share:MethodChannel?=null
+    override fun onNewIntent(intent:Intent) { super.onNewIntent(intent); setIntent(intent); if(intent.action==Intent.ACTION_SEND) share?.invokeMethod("available",null) }
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
 
+        share=MethodChannel(messenger,"ibetoo/share").also { channel -> channel.setMethodCallHandler { _,res ->
+            val text=if(intent.action==Intent.ACTION_SEND) intent.getStringExtra(Intent.EXTRA_TEXT) else null
+            intent.removeExtra(Intent.EXTRA_TEXT)
+            res.success(text)
+        } }
         EventChannel(messenger, "vidora/progress").setStreamHandler(object : EventChannel.StreamHandler {
-            override fun onListen(arguments: Any?, events: EventChannel.EventSink?) { sink = events }
-            override fun onCancel(arguments: Any?) { sink = null }
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink?) { runtime.sink = events }
+            override fun onCancel(arguments: Any?) { runtime.sink = null }
         })
 
         MethodChannel(messenger, "vidora/engine").setMethodCallHandler { call, result ->
             when (call.method) {
-                "init" -> background(result) {
-                    ensureInit()
-                    pool.execute { autoUpdate() }
+                "init" -> runtime.background(result) {
+                    runtime.ensureInit()
+                    runtime.pool.execute { runtime.autoUpdate() }
                     true
                 }
-                "info" -> background(result) { ensureInit(); dumpJson(call.argument<String>("url")!!, false) }
-                "search" -> background(result) { ensureInit(); dumpJson(call.argument<String>("query")!!, true) }
-                "download" -> {
-                    startDownload(
-                        call.argument<String>("id")!!,
-                        call.argument<String>("url")!!,
-                        call.argument<String>("selector") ?: "b",
-                        call.argument<Boolean>("audio") ?: false,
-                        call.argument<String>("title") ?: ""
-                    )
+                "info" -> runtime.background(result) { runtime.ensureInit(); runtime.dumpJson(call.argument<String>("url")!!, false) }
+                "search" -> runtime.background(result) { runtime.ensureInit(); runtime.dumpJson(call.argument<String>("query")!!, true) }
+                "secure" -> { val flag=android.view.WindowManager.LayoutParams.FLAG_SECURE
+                    if(call.arguments==true) window.addFlags(flag) else window.clearFlags(flag)
                     result.success(null)
                 }
-                "cancel" -> background(result) {
-                    val id = call.argument<String>("id")!!
-                    stopped.add(id)
-                    YoutubeDL.getInstance().destroyProcessById(id)
+                "bio" -> {
+                    val prompt=android.hardware.biometrics.BiometricPrompt.Builder(this)
+                        .setTitle("فتح خزنة ibetoo").setNegativeButton("إلغاء",mainExecutor) { _,_ -> result.success(false) }.build()
+                    prompt.authenticate(android.os.CancellationSignal(),mainExecutor,object:android.hardware.biometrics.BiometricPrompt.AuthenticationCallback(){
+                        override fun onAuthenticationSucceeded(r:android.hardware.biometrics.BiometricPrompt.AuthenticationResult?) { result.success(true) }
+                        override fun onAuthenticationError(code:Int,msg:CharSequence?) { if(code!=13) result.success(false) }
+                    })
+                }
+                "derive" -> runtime.background(result) {
+                    val salt=android.util.Base64.decode(call.argument<String>("salt")!!,0)
+                    val spec=javax.crypto.spec.PBEKeySpec(call.argument<String>("pin")!!.toCharArray(),salt,210000,256)
+                    try { android.util.Base64.encodeToString(javax.crypto.SecretKeyFactory.getInstance("PBKDF2WithHmacSHA256").generateSecret(spec).encoded,2) } finally { spec.clearPassword() }
+                }
+                "vaultPaths" -> runtime.background(result) {
+                    File(filesDir,"vault").listFiles()?.filter { it.isFile && !it.name.endsWith(".part") }?.map { it.path.removeSuffix(".sealed") }?.distinct() ?: emptyList<String>()
+                }
+                "migrateVault" -> runtime.background(result) {
+                    val dir=File(filesDir,"vault")
+                    dir.listFiles()?.filter { it.isFile && !it.name.endsWith(".sealed") && !it.name.endsWith(".part") }?.forEach { VaultFiles.migrate(it) }
                     true
                 }
-                "discard" -> background(result) {
-                    val id = call.argument<String>("id")!!
-                    File(getExternalFilesDir(null), "dl/$id").deleteRecursively()
+                "play" -> {
+                    val uri=Uri.parse(call.argument<String>("uri")!!)
+                    startActivity(Intent(this,PlaybackActivity::class.java).setData(uri).putExtra("audio",call.argument<Boolean>("audio")==true)); result.success(null)
+                }
+                "web" -> {
+                    val uri=Uri.parse(call.arguments as String)
+                    require(uri.scheme=="https")
+                    startActivity(Intent(Intent.ACTION_VIEW,uri)); result.success(null)
+                }
+                "fetchUpdate" -> runtime.background(result) {
+                    val url=java.net.URL(call.arguments as String)
+                    require(url.protocol=="https" && url.host=="github.com")
+                    val dir=File(cacheDir,"updates").apply { mkdirs() }
+                    val tmp=File(dir,"incoming.apk")
+                    try {
+                        val conn=url.openConnection().apply { connectTimeout=20000; readTimeout=60000 }
+                        conn.getInputStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
+                        val info=requireNotNull(packageManager.getPackageArchiveInfo(tmp.path,PackageManager.GET_SIGNING_CERTIFICATES))
+                        val installed=packageManager.getPackageInfo(packageName,PackageManager.GET_SIGNING_CERTIFICATES)
+                        require(info.packageName==packageName && info.longVersionCode>installed.longVersionCode &&
+                          info.signingInfo!!.apkContentsSigners.toSet()==installed.signingInfo!!.apkContentsSigners.toSet()) { "توقيع أو إصدار غير مطابق" }
+                        check(tmp.renameTo(File(dir,"ibetoo.apk")))
+                    } finally { tmp.delete() }
                     true
                 }
+                "installUpdate" -> {
+                    if(!packageManager.canRequestPackageInstalls()){
+                        startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+packageName)))
+                        result.error("PERMISSION","اسمح بالتثبيت ثم اضغط تحديث من جديد",null)
+                    } else {
+                        val uri=androidx.core.content.FileProvider.getUriForFile(this,packageName+".updates",File(cacheDir,"updates/ibetoo.apk"))
+                        startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                        result.success(true)
+                    }
+                }
+                "options" -> result.success(mapOf("rate" to prefs.getInt("rate",0),"subs" to prefs.getBoolean("subs",false),"tree" to prefs.getString("tree",null),"cookies" to File(filesDir,"cookies.txt").isFile))
+                "rate" -> { prefs.edit().putInt("rate",(call.arguments as Int).coerceIn(0,100000)).apply(); result.success(true) }
+                "subs" -> { prefs.edit().putBoolean("subs",call.arguments as Boolean).apply(); result.success(true) }
+                "clearCookies" -> { File(filesDir,"cookies.txt").delete(); result.success(true) }
+                "clearFolder" -> { prefs.edit().remove("tree").apply(); result.success(true) }
+                "folder","cookies" -> {
+                    if(picker!=null) result.error("BUSY","اختيار مفتوح بالفعل",null)
+                    else {
+                        picker=result
+                        val folder=call.method=="folder"
+                        val pick=if(folder) Intent(Intent.ACTION_OPEN_DOCUMENT_TREE) else Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
+                        startActivityForResult(pick,if(folder)5701 else 5702)
+                    }
+                }
+                "inspect" -> runtime.background(result) { runtime.inspectFiles() }
+                "clean" -> { runtime.cleanOrphans(); result.success(null) }
+                "snapshot" -> result.success(runtime.snapshot())
+                "insert" -> { result.success(runtime.insert(call.argument<List<String>>("rows")!!,call.argument<Boolean>("migration")==true)) }
+                "limits" -> { runtime.limits(call.argument<Int>("max")!!,call.argument<Boolean>("wifi")!!); result.success(null) }
+                "cancel" -> { runtime.pause(call.argument<String>("id")!!); runtime.pump(); result.success(null) }
+                "resume" -> { runtime.resume(call.argument<String>("id")!!); result.success(null) }
+                "discard" -> { runtime.forget(call.argument<String>("id")!!); result.success(null) }
                 "open" -> {
                     try {
                         val uri = Uri.parse(call.argument<String>("uri"))
@@ -88,22 +180,22 @@ class MainActivity : FlutterActivity() {
                         )
                         result.success(true)
                     } catch (e: Exception) {
-                        result.error("OPEN", describe(e), null)
+                        result.error("OPEN", runtime.describe(e), null)
                     }
                 }
-                "delete" -> background(result) {
-                    try { contentResolver.delete(Uri.parse(call.argument<String>("uri")), null, null) > 0 }
-                    catch (e: Exception) { false }
+                "delete" -> runtime.background(result) {
+                    val uri=Uri.parse(call.argument<String>("uri"))
+                    check(if(android.provider.DocumentsContract.isDocumentUri(this,uri)) android.provider.DocumentsContract.deleteDocument(contentResolver,uri) else contentResolver.delete(uri,null,null)>0) { "تعذر حذف الملف" }; true
                 }
-                "vaultAdd" -> background(result) { vaultAdd(call.argument<String>("uri")!!, call.argument<String>("name") ?: "file") }
-                "vaultRestore" -> background(result) {
-                    val f = File(call.argument<String>("path")!!)
-                    val u = publish(f, false)
-                    f.delete()
+                "vaultAdd" -> runtime.background(result) { runtime.vaultAdd(call.argument<String>("uri")!!, call.argument<String>("name") ?: "file") }
+                "vaultRestore" -> runtime.background(result) {
+                    val f = VaultFiles.file(this,call.argument<String>("path")!!)
+                    val u = runtime.publish(f, false,true)
+                    check(File(f.path+".sealed").delete())
                     u
                 }
-                "vaultDelete" -> background(result) { File(call.argument<String>("path")!!).delete() }
-                "isWifi" -> result.success(isWifi())
+                "vaultDelete" -> runtime.background(result) { check(VaultFiles.migrate(VaultFiles.file(this,call.argument<String>("path")!!)).delete()); true }
+                "isWifi" -> result.success(runtime.isWifi())
                 "requestNotif" -> {
                     if (Build.VERSION.SDK_INT >= 33 &&
                         checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED
@@ -112,189 +204,10 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(true)
                 }
-                "updateEngine" -> background(result) { ensureInit(); updateNow() }
+                "updateEngine" -> runtime.background(result) { runtime.ensureInit(); runtime.updateNow() }
                 else -> result.notImplemented()
             }
         }
     }
 
-    private fun <T> background(result: MethodChannel.Result, block: () -> T) {
-        pool.execute {
-            try {
-                val v = block()
-                ui.post { result.success(v) }
-            } catch (e: Throwable) {
-                ui.post { result.error("ENGINE", describe(e), null) }
-            }
-        }
-    }
-
-    private fun describe(e: Throwable): String {
-        val sb = StringBuilder()
-        var t: Throwable? = e
-        var depth = 0
-        while (t != null && depth < 4) {
-            if (depth > 0) sb.append(" <- ")
-            sb.append(t.javaClass.simpleName).append(": ").append((t.message ?: "").takeLast(700))
-            t = t.cause
-            depth++
-        }
-        return sb.toString()
-    }
-
-    @Synchronized
-    private fun ensureInit() {
-        if (ready) return
-        YoutubeDL.getInstance().init(applicationContext)
-        FFmpeg.getInstance().init(applicationContext)
-        ready = true
-    }
-
-    private fun updateNow(): String {
-        engineLock.writeLock().lock()
-        try {
-            val r = YoutubeDL.getInstance().updateYoutubeDL(applicationContext)
-            getSharedPreferences("vidora", Context.MODE_PRIVATE).edit()
-                .putLong("last_update", System.currentTimeMillis()).apply()
-            return r?.toString() ?: "محدّث"
-        } finally {
-            engineLock.writeLock().unlock()
-        }
-    }
-
-    /** Keeps yt-dlp fresh: sites change often, so refresh it in the background every ~12h. */
-    private fun autoUpdate() {
-        try {
-            val prefs = getSharedPreferences("vidora", Context.MODE_PRIVATE)
-            val last = prefs.getLong("last_update", 0L)
-            if (System.currentTimeMillis() - last > 12L * 3600 * 1000 && active.get() == 0) updateNow()
-        } catch (e: Throwable) {
-        }
-    }
-
-    private fun <T> reading(block: () -> T): T {
-        engineLock.readLock().lock()
-        try {
-            return block()
-        } finally {
-            engineLock.readLock().unlock()
-        }
-    }
-
-    private fun emit(m: Map<String, Any?>) { ui.post { sink?.success(m) } }
-
-    private fun isWifi(): Boolean {
-        val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
-        val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
-            caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET)
-    }
-
-    private fun dumpJson(target: String, flat: Boolean): String {
-        val req = YoutubeDLRequest(target)
-        req.addOption("-J")
-        req.addOption("--no-warnings")
-        if (flat) req.addOption("--flat-playlist") else req.addOption("--no-playlist")
-        return reading { YoutubeDL.getInstance().execute(req).out }
-    }
-
-    private fun refreshNotification() {
-        if (progressMap.isEmpty()) return
-        val avg = progressMap.values.sum() / progressMap.size
-        if (avg == lastNotifPct) return
-        lastNotifPct = avg
-        Notifier.update(this, "جارٍ تحميل ${active.get()} ملف · $avg%", avg)
-    }
-
-    private fun startDownload(id: String, url: String, selector: String, audio: Boolean, title: String) {
-        stopped.remove(id)
-        if (active.incrementAndGet() == 1) {
-            lastNotifPct = -2
-            DownloadService.start(this, "جارٍ التحميل…", -1)
-        }
-        pool.execute {
-            try {
-                ensureInit()
-                val dir = File(getExternalFilesDir(null), "dl/$id").apply { mkdirs() }
-                val req = YoutubeDLRequest(url)
-                req.addOption("--no-playlist")
-                req.addOption("--no-mtime")
-                req.addOption("--retries", "10")
-                req.addOption("--fragment-retries", "10")
-                req.addOption("-N", "8")
-                req.addOption("-o", File(dir, "%(title).80B.%(ext)s").absolutePath)
-                req.addOption("-f", selector)
-                if (audio) {
-                    req.addOption("-x")
-                    req.addOption("--audio-format", "mp3")
-                    req.addOption("--audio-quality", "0")
-                } else {
-                    req.addOption("-S", "res,vcodec:h264,acodec:m4a")
-                    req.addOption("--merge-output-format", "mp4")
-                }
-                reading {
-                    YoutubeDL.getInstance().execute(req, id) { progress, eta, _ ->
-                        val pct = progress.toInt().coerceIn(0, 100)
-                        progressMap[id] = pct
-                        emit(mapOf("id" to id, "type" to "progress", "progress" to (pct / 100.0), "eta" to eta))
-                        refreshNotification()
-                    }
-                }
-                val out = dir.listFiles()
-                    ?.filter { it.isFile && !it.name.endsWith(".part") && !it.name.endsWith(".ytdl") && !it.name.endsWith(".temp") }
-                    ?.maxByOrNull { it.length() }
-                    ?: throw IllegalStateException("لم يتم العثور على الملف الناتج")
-                val published = publish(out, true)
-                emit(mapOf("id" to id, "type" to "done", "path" to published))
-                Notifier.done(this, title.ifEmpty { out.name })
-            } catch (e: Throwable) {
-                if (!stopped.contains(id)) {
-                    emit(mapOf("id" to id, "type" to "error", "message" to describe(e)))
-                }
-            } finally {
-                progressMap.remove(id)
-                if (active.decrementAndGet() <= 0) {
-                    active.set(0)
-                    DownloadService.stop(this)
-                }
-            }
-        }
-    }
-
-    /** Copies a finished file into the public Music/Movies folder (visible in gallery/music apps). */
-    private fun publish(file: File, removeParentDir: Boolean): String {
-        val ext = file.extension.lowercase()
-        val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "video/mp4"
-        val isAudio = mime.startsWith("audio")
-        val values = ContentValues().apply {
-            put(MediaStore.MediaColumns.DISPLAY_NAME, file.name)
-            put(MediaStore.MediaColumns.MIME_TYPE, mime)
-            put(
-                MediaStore.MediaColumns.RELATIVE_PATH,
-                (if (isAudio) Environment.DIRECTORY_MUSIC else Environment.DIRECTORY_MOVIES) + "/Vidora"
-            )
-        }
-        val collection = if (isAudio)
-            MediaStore.Audio.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        else
-            MediaStore.Video.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val uri = contentResolver.insert(collection, values) ?: return file.absolutePath
-        contentResolver.openOutputStream(uri)?.use { out -> file.inputStream().use { it.copyTo(out) } }
-        if (removeParentDir) file.parentFile?.deleteRecursively()
-        return uri.toString()
-    }
-
-    /** Moves a public file into the app-private vault folder and removes it from the gallery. */
-    private fun vaultAdd(uriStr: String, baseName: String): String {
-        val uri = Uri.parse(uriStr)
-        val mime = contentResolver.getType(uri) ?: "video/mp4"
-        val ext = MimeTypeMap.getSingleton().getExtensionFromMimeType(mime) ?: "mp4"
-        val safe = baseName.replace(Regex("[^\\p{L}\\p{N}._ -]"), "_").take(60).ifEmpty { "file" }
-        val dir = File(filesDir, "vault").apply { mkdirs() }
-        val out = File(dir, "${System.currentTimeMillis()}_$safe.$ext")
-        contentResolver.openInputStream(uri)?.use { input -> out.outputStream().use { input.copyTo(it) } }
-            ?: throw IllegalStateException("تعذر قراءة الملف")
-        try { contentResolver.delete(uri, null, null) } catch (e: Exception) {}
-        return out.absolutePath
-    }
 }

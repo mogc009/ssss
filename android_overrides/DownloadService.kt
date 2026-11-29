@@ -12,27 +12,36 @@ import android.os.IBinder
 
 /** Foreground service: keeps downloads alive when the app is in the background. */
 class DownloadService : Service() {
+    private val runtime by lazy { DownloadRuntime.get(this) }
+    private val cm by lazy { requireNotNull(getSystemService(android.net.ConnectivityManager::class.java)) }
+    private val callback = object: android.net.ConnectivityManager.NetworkCallback() {
+        override fun onCapabilitiesChanged(n:android.net.Network,c:android.net.NetworkCapabilities) = changed()
+        override fun onLost(n:android.net.Network) = changed()
+        private fun changed() { android.os.Handler(mainLooper).post { runtime.networkChanged() } }
+    }
+    override fun onCreate() { super.onCreate(); runtime.service=this; cm.registerDefaultNetworkCallback(callback) }
+    override fun onDestroy() { cm.unregisterNetworkCallback(callback); if(runtime.service===this) runtime.service=null; super.onDestroy() }
+    override fun onTimeout(startId:Int, fgsType:Int) { runtime.pauseAll(); stopSelf() }
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         val text = intent?.getStringExtra("text") ?: "جارٍ التحميل…"
         val progress = intent?.getIntExtra("progress", -1) ?: -1
-        startForeground(
-            Notifier.ID_PROGRESS,
-            Notifier.buildProgress(this, text, progress),
-            ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
-        )
-        return START_NOT_STICKY
+        val note=Notifier.buildProgress(this,text,progress)
+        if(android.os.Build.VERSION.SDK_INT>=29) startForeground(Notifier.ID_PROGRESS,note,ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
+        else startForeground(Notifier.ID_PROGRESS,note)
+        runtime.service=this
+        when(intent?.action){ "pause" -> runtime.pauseAll(); "cancel" -> runtime.cancelAll(); else -> runtime.pump() }
+        return if(intent?.action==null) START_STICKY else START_NOT_STICKY
     }
 
     companion object {
         fun start(ctx: Context, text: String, progress: Int) {
-            try {
+            run {
                 val i = Intent(ctx, DownloadService::class.java)
                     .putExtra("text", text)
                     .putExtra("progress", progress)
                 ctx.startForegroundService(i)
-            } catch (e: Throwable) {
             }
         }
 
@@ -51,7 +60,7 @@ object Notifier {
     const val ID_PROGRESS = 4107
 
     private fun manager(ctx: Context): NotificationManager {
-        val nm = ctx.getSystemService(NotificationManager::class.java)
+        val nm = requireNotNull(ctx.getSystemService(NotificationManager::class.java))
         if (nm.getNotificationChannel(CH_PROGRESS) == null) {
             nm.createNotificationChannel(
                 NotificationChannel(CH_PROGRESS, "التحميلات الجارية", NotificationManager.IMPORTANCE_LOW)
@@ -76,9 +85,11 @@ object Notifier {
         manager(ctx)
         return Notification.Builder(ctx, CH_PROGRESS)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Vidora")
+            .setContentTitle("ibetoo")
             .setContentText(text)
             .setOngoing(true)
+            .addAction(0,"إيقاف مؤقت",PendingIntent.getService(ctx,1,Intent(ctx,DownloadService::class.java).setAction("pause"),PendingIntent.FLAG_IMMUTABLE))
+            .addAction(0,"إلغاء الطابور",PendingIntent.getService(ctx,2,Intent(ctx,DownloadService::class.java).setAction("cancel"),PendingIntent.FLAG_IMMUTABLE))
             .setOnlyAlertOnce(true)
             .setContentIntent(openApp(ctx))
             .setProgress(100, progress.coerceAtLeast(0), progress < 0)
@@ -92,11 +103,11 @@ object Notifier {
         }
     }
 
-    fun done(ctx: Context, title: String) {
+    fun done(ctx: Context, title: String, failed:Boolean=false) {
         try {
             val n = Notification.Builder(ctx, CH_DONE)
                 .setSmallIcon(android.R.drawable.stat_sys_download_done)
-                .setContentTitle("اكتمل التحميل")
+                .setContentTitle(if(failed) "فشل التحميل" else "اكتمل التحميل")
                 .setContentText(title)
                 .setAutoCancel(true)
                 .setContentIntent(openApp(ctx))

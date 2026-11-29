@@ -3,7 +3,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
-import '../player/player_screen.dart';
 import '../vault/vault_provider.dart';
 import '../vault/vault_screen.dart';
 import 'downloads_provider.dart';
@@ -14,7 +13,30 @@ class DownloadsScreen extends ConsumerStatefulWidget {
   ConsumerState<DownloadsScreen> createState() => _DownloadsScreenState();
 }
 
-class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
+class _DownloadsScreenState extends ConsumerState<DownloadsScreen> with WidgetsBindingObserver {
+  String filter='';
+  bool newest=true;
+  final selected=<String>{};
+  int bytes=0;
+  @override void initState(){super.initState(); WidgetsBinding.instance.addObserver(this);}
+  @override void dispose(){WidgetsBinding.instance.removeObserver(this); super.dispose();}
+  @override void didChangeAppLifecycleState(AppLifecycleState state){if(state==AppLifecycleState.resumed) inspect();}
+  Future<void> inspect() async {
+    final n=ref.read(downloadsProvider.notifier);
+    await n.ready;
+    final sizes=await n.inspect();
+    if(mounted) setState(()=>bytes=sizes.values.where((size)=>size>0).fold<int>(0,(a,b)=>a+b));
+  }
+  Future<void> deleteSelected(List<DownloadItem> items) async {
+    final yes=await showDialog<bool>(context:context,builder:(ctx)=>AlertDialog(title:Text('حذف ${selected.length} ملف من الجهاز؟'),
+      actions:[TextButton(onPressed:()=>Navigator.pop(ctx,false),child:const Text('إلغاء')),
+        TextButton(onPressed:()=>Navigator.pop(ctx,true),child:const Text('حذف'))]));
+    if(yes!=true || !mounted) return;
+    final n=ref.read(downloadsProvider.notifier);
+    try {for(final d in items.where((x)=>selected.contains(x.id)).toList()) {await n.remove(d,deleteFile:true); selected.remove(d.id);}}
+    catch(e){if(mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content:Text(e.toString())));}
+    if(mounted) await inspect();
+  }
   int _tab = 0;
 
   @override
@@ -22,15 +44,22 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
     final all = ref.watch(downloadsProvider);
     final active = all.where((d) => d.status != DlStatus.done).toList();
     final finished = all.where((d) => d.status == DlStatus.done).toList();
-    final list = _tab == 0 ? active : finished;
+    final list = _tab == 0 ? active : finished.where((d)=>d.title.toLowerCase().contains(filter.toLowerCase())).toList();
+    if(_tab==1 && !newest) list.sort((a,b)=>a.createdAt.compareTo(b.createdAt));
 
     return Column(children: [
       const PanelHeader(title: 'التحميلات'),
       VkTabs(
         labels: ['الجارية (${active.length})', 'المكتملة (${finished.length})'],
         index: _tab,
-        onChanged: (i) => setState(() => _tab = i),
+        onChanged: (i) {setState(() => _tab = i); if(i==1) inspect();},
       ),
+      if(_tab==1) Row(children:[
+        Expanded(child:TextField(decoration:const InputDecoration(hintText:'فلترة بالعنوان'),onChanged:(v)=>setState(()=>filter=v))),
+        Text(bytes==0?'0 B':fmtBytes(bytes)),
+        IconButton(tooltip:'ترتيب حسب التاريخ',icon:const Icon(Icons.sort),onPressed:()=>setState(()=>newest=!newest)),
+        if(selected.isNotEmpty) IconButton(icon:const Icon(Icons.delete),onPressed:()=>deleteSelected(finished)),
+      ]),
       Expanded(
         child: list.isEmpty
             ? EmptyState(
@@ -42,7 +71,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> {
                 padding: const EdgeInsets.only(top: Sp.md, bottom: Sp.lg),
                 children: [
                   VkGroup(children: [
-                    for (final d in list) _tab == 0 ? _ActiveTile(item: d) : _DoneTile(item: d),
+                    for (final d in list) _tab == 0 ? _ActiveTile(item: d) : Row(children:[Checkbox(value:selected.contains(d.id),onChanged:(v)=>setState((){if(v==true){selected.add(d.id);}else{selected.remove(d.id);}})),Expanded(child:_DoneTile(item:d))]),
                   ]),
                 ],
               ),
@@ -156,12 +185,7 @@ class _DoneTile extends ConsumerWidget {
       subtitleColor: vk.success,
       onTap: item.path == null
           ? null
-          : () => Navigator.push(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => PlayerScreen(title: item.title, source: item.path!, audio: item.audio, thumbnail: item.thumbnail),
-                ),
-              ),
+          : () => DownloadsNotifier.channel.invokeMethod('play',{'uri':item.path,'audio':item.audio}),
       trailing: PopupMenuButton<String>(
         icon: Icon(Icons.more_vert_rounded, color: vk.textSecondary),
         onSelected: (a) {

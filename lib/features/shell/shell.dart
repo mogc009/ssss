@@ -21,6 +21,7 @@ class _ShellState extends ConsumerState<Shell> {
   @override
   void initState() {
     super.initState();
+    const MethodChannel("vidora/engine").invokeMethod("migrateVault").catchError((Object _) => null);
     Engine.init().catchError((Object _) {}); // warm up yt-dlp + FFmpeg (and refresh yt-dlp in background)
     Engine.requestNotifications().catchError((Object _) {});
   }
@@ -49,14 +50,14 @@ class _ShellState extends ConsumerState<Shell> {
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
       value: overlay,
-      child: Scaffold(
+      child: PopScope(canPop: _i == 0, onPopInvokedWithResult: (didPop, _) { if(!didPop) setState(()=>_i=0); }, child: Scaffold(
         body: IndexedStack(index: _i, children: pages),
         bottomNavigationBar: _Tabbar(
           index: _i,
           onTap: (v) => setState(() => _i = v),
           badgeOnDownloads: running,
         ),
-      ),
+      )),
     );
   }
 }

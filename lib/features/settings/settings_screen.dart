@@ -4,6 +4,7 @@ import '../../core/engine/engine.dart';
 import '../../core/settings/settings_provider.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
+import 'download_options.dart';
 import '../vault/vault_screen.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -32,7 +33,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       final r = await Engine.updateEngine();
       messenger.showSnackBar(SnackBar(content: Text('محرك التحميل: ${r ?? 'محدّث'}')));
     } catch (e) {
-      messenger.showSnackBar(SnackBar(content: Text('فشل التحديث: ${friendlyError(e)}')));
+      messenger.showSnackBar(SnackBar(content: Text('تعذر تحديث المحرك: ${rawError(e)}')));
     } finally {
       if (mounted) setState(() => _updating = false);
     }
@@ -144,6 +145,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               onTap: () => n.setWifiOnly(!s.wifiOnly),
             ),
           ]),
+          const DownloadOptions(),
           VkGroup(header: 'الأمان', children: [
             VkCell(
               leading: _icon(Icons.shield_outlined),
@@ -172,7 +174,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
           VkGroup(header: 'عن التطبيق', children: [
             VkCell(
               leading: _icon(Icons.info_outline_rounded),
-              title: 'Vidora 1.0.0',
+              title: 'ibetoo',
               subtitle: 'حمّل المحتوى المسموح لك بتحميله فقط. مسؤولية الالتزام بحقوق النشر وشروط المواقع على المستخدم.',
             ),
           ]),

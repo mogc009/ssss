@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'vk_tokens.dart';
 
-/// VKUI-like type scale on IBM Plex Sans Arabic (bundled, works offline).
+/// Uses the Android system typeface and its Arabic fallback.
 TextTheme vkTextTheme(VkTokens vk) {
   TextStyle s(double size, FontWeight w, {double h = 1.35, Color? c}) => TextStyle(
         fontSize: size,
@@ -31,7 +31,7 @@ ThemeData buildTheme(Brightness b) {
   return ThemeData(
     useMaterial3: true,
     brightness: b,
-    fontFamily: 'Plex',
+    fontFamily: 'Roboto',
     scaffoldBackgroundColor: vk.bg,
     colorScheme: ColorScheme.fromSeed(seedColor: vk.primary, brightness: b).copyWith(
       primary: vk.primary,
@@ -47,7 +47,7 @@ ThemeData buildTheme(Brightness b) {
     snackBarTheme: SnackBarThemeData(
       behavior: SnackBarBehavior.floating,
       backgroundColor: vk.text,
-      contentTextStyle: TextStyle(fontFamily: 'Plex', fontSize: 14, color: vk.surface),
+      contentTextStyle: TextStyle(fontFamily: 'Roboto', fontSize: 14, color: vk.surface),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Rd.lg)),
     ),
   );

@@ -5,27 +5,48 @@ import '../../core/widgets/components.dart';
 import '../player/player_screen.dart';
 import 'vault_provider.dart';
 
-/// Private vault protected by a 4-digit PIN. Files are moved to app-private storage
-/// and disappear from the gallery until restored.
+/// Locks the vault and closes its private player when the app enters the background.
 class VaultScreen extends ConsumerStatefulWidget {
   const VaultScreen({super.key});
   @override
   ConsumerState<VaultScreen> createState() => _VaultScreenState();
 }
 
-class _VaultScreenState extends ConsumerState<VaultScreen> {
+class _VaultScreenState extends ConsumerState<VaultScreen> with WidgetsBindingObserver {
+  bool _busy=false;
+  int _session=0;
+  @override void initState(){
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    VaultNotifier.channel.invokeMethod('secure',true);
+  }
+  @override void dispose(){
+    WidgetsBinding.instance.removeObserver(this);
+    VaultNotifier.channel.invokeMethod('secure',false);
+    super.dispose();
+  }
+  @override void didChangeAppLifecycleState(AppLifecycleState state){
+    if(state==AppLifecycleState.paused || state==AppLifecycleState.hidden){
+      _session++;
+      final route=ModalRoute.of(context);
+      if(route!=null) Navigator.of(context).popUntil((r)=>r==route || r.isFirst);
+      setState(() { _unlocked=false; _pin=''; _firstPin=null; });
+    }
+  }
   bool _unlocked = false;
   String _pin = '';
   String? _firstPin; // when creating a PIN
   String? _msg;
 
   void _tap(String d) async {
-    if (_pin.length >= 4) return;
+    final session=_session;
+    final digits=ref.read(vaultProvider).digits;
+    if (_busy || _pin.length >= digits) return;
     setState(() {
       _pin += d;
       _msg = null;
     });
-    if (_pin.length < 4) return;
+    if (_pin.length < digits) return;
 
     final v = ref.read(vaultProvider);
     final n = ref.read(vaultProvider.notifier);
@@ -37,7 +58,8 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
           _msg = 'أعد كتابة الرقم السري للتأكيد';
         });
       } else if (_firstPin == _pin) {
-        await n.setPin(_pin);
+        _busy=true; try { await n.setPin(_pin); } finally { _busy=false; }
+        if(session!=_session) return;
         if (mounted) setState(() => _unlocked = true);
       } else {
         setState(() {
@@ -47,14 +69,15 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
         });
       }
     } else {
-      final ok = await n.check(_pin);
+      _busy=true; late bool ok; try { ok=await n.check(_pin); } finally { _busy=false; }
+      if(session!=_session) return;
       if (!mounted) return;
       if (ok) {
         setState(() => _unlocked = true);
       } else {
         setState(() {
           _pin = '';
-          _msg = 'الرقم السري غير صحيح';
+          _msg = 'راجع الرقم. بعد ٥ محاولات استنى شوية وجرب تاني';
         });
       }
     }
@@ -87,7 +110,7 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
     final vk = context.vk;
     final creating = !v.hasPin;
     final title = creating
-        ? (_firstPin == null ? 'أنشئ رقمًا سريًا (4 أرقام)' : 'أكّد الرقم السري')
+        ? (_firstPin == null ? 'أنشئ رقمًا سريًا (٦ أرقام)' : 'أكّد الرقم السري')
         : 'أدخل الرقم السري';
     return Column(mainAxisAlignment: MainAxisAlignment.center, children: [
       Container(
@@ -98,9 +121,14 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
       ),
       const SizedBox(height: Sp.lg),
       Text(title, style: context.tt.titleMedium),
+      if (!creating) IconButton(icon:const Icon(Icons.fingerprint),onPressed:() async {
+        final session=_session;
+        final ok=await VaultNotifier.channel.invokeMethod<bool>('bio');
+        if(mounted && session==_session && ok==true) setState(()=>_unlocked=true);
+      }),
       const SizedBox(height: Sp.lg),
       Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-        for (var i = 0; i < 4; i++)
+        for (var i = 0; i < v.digits; i++)
           Container(
             margin: const EdgeInsets.symmetric(horizontal: 8),
             width: 16,
@@ -169,7 +197,7 @@ class _VaultScreenState extends ConsumerState<VaultScreen> {
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(
-                builder: (_) => PlayerScreen(title: it.title, source: it.path, isFile: true, audio: it.audio, thumbnail: it.thumbnail),
+                builder: (_) => PlayerScreen(title: it.title, source: Uri(scheme:"content",host:"com.vidora.vidora.vault",pathSegments:[it.path.split("/").last]).toString(), audio: it.audio, thumbnail: it.thumbnail),
               ),
             ),
             trailing: PopupMenuButton<String>(

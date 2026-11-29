@@ -33,7 +33,7 @@ String friendlyError(Object e) {
     return 'مفيش اتصال بالإنترنت أو الاتصال ضعيف';
   }
   if (l.contains('sign in to confirm') || l.contains('not a bot')) {
-    return 'المنصة طلبت تأكيد إنك مش روبوت. حدّث المحرك من الإعدادات وجرب تاني';
+    return 'المنصة طلبت تأكيد إنك مش روبوت. كمّل التحقق على الموقع، وبعدها استورد cookies.txt لحسابك من الإعدادات';
   }
   if (l.contains('private video') || l.contains('login required')) return 'المحتوى خاص أو محتاج تسجيل دخول';
   if (l.contains('unsupported url')) return 'الرابط ده غير مدعوم';

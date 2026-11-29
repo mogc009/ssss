@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/engine/engine.dart';
+import '../../core/engine/links.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../formats/format_sheet.dart';
@@ -31,8 +32,9 @@ class _SearchScreenState extends State<SearchScreen> {
     final q = _c.text.trim();
     if (q.isEmpty) return;
     FocusScope.of(context).unfocus();
-    if (q.startsWith('http')) {
-      showFormatSheet(context, q);
+    final link=extractMediaLink(q);
+    if (link!=null) {
+      showFormatSheet(context, link);
       return;
     }
     setState(() {

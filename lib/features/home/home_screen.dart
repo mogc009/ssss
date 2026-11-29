@@ -1,11 +1,11 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/engine/links.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../downloads/downloads_provider.dart';
 import '../formats/format_sheet.dart';
-import '../player/player_screen.dart';
 import '../vault/vault_screen.dart';
 
 class _Site {
@@ -36,18 +36,27 @@ class HomeScreen extends ConsumerStatefulWidget {
 
 class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObserver {
   final _c = TextEditingController();
-  String? _clip;
+  String? _clip, _dismissed;
+  static const share = MethodChannel('ibetoo/share');
+  String? extract(String? text) => extractMediaLink(text);
+  Future<void> _consumeShare() async {
+    final url = extract(await share.invokeMethod<String>('take'));
+    if(mounted && url != null) _analyze(url);
+  }
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    share.setMethodCallHandler((_) => _consumeShare());
+    WidgetsBinding.instance.addPostFrameCallback((_) => _consumeShare());
     _checkClipboard();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    share.setMethodCallHandler(null);
     _c.dispose();
     super.dispose();
   }
@@ -61,12 +70,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final d = await Clipboard.getData(Clipboard.kTextPlain);
     final t = d?.text?.trim();
     if (!mounted) return;
-    setState(() => _clip = (t != null && t.startsWith('http') && Uri.tryParse(t) != null) ? t : null);
+    final link = extract(t);
+    setState(() => _clip = link == _dismissed ? null : link);
   }
 
   void _analyze(String url) {
-    final u = url.trim();
-    if (u.isEmpty) return;
+    final u = extract(url);
+    if (u == null) return;
     FocusScope.of(context).unfocus();
     showFormatSheet(context, u);
   }
@@ -98,7 +108,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               child: const Icon(Icons.download_rounded, color: Colors.white),
             ),
             const SizedBox(width: Sp.md),
-            Text('Vidora', style: context.tt.titleLarge?.copyWith(color: Colors.white)),
+            Text('ibetoo', style: context.tt.titleLarge?.copyWith(color: Colors.white)),
           ]),
           const SizedBox(height: Sp.xl),
           Text('حمّل أي فيديو أو أغنية', style: context.tt.headlineSmall?.copyWith(color: Colors.white)),
@@ -112,10 +122,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               keyboardType: TextInputType.url,
               textInputAction: TextInputAction.go,
               onSubmitted: _analyze,
-              style: TextStyle(fontFamily: 'Plex', fontSize: 15, color: VkTokens.light.text),
+              style: TextStyle(fontFamily: 'Roboto', fontSize: 15, color: VkTokens.light.text),
               decoration: InputDecoration(
                 hintText: 'الصق الرابط هنا',
-                hintStyle: TextStyle(fontFamily: 'Plex', fontSize: 15, color: VkTokens.light.textSecondary),
+                hintStyle: TextStyle(fontFamily: 'Roboto', fontSize: 15, color: VkTokens.light.textSecondary),
                 border: InputBorder.none,
                 contentPadding: const EdgeInsets.symmetric(horizontal: Sp.lg, vertical: 14),
                 suffixIcon: IconButton(
@@ -154,7 +164,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                       Text(_clip!, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
                     ]),
                   ),
-                  Icon(Icons.chevron_left_rounded, color: vk.primary),
+                  IconButton(tooltip: 'إغلاق', icon: const Icon(Icons.close), onPressed: () => setState(() { _dismissed=_clip; _clip=null; })),
                 ]),
               ),
             ),
@@ -177,9 +187,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             final s = _sites[i];
             return InkWell(
               borderRadius: BorderRadius.circular(Rd.xl),
-              onTap: () => ScaffoldMessenger.of(context).showSnackBar(
-                SnackBar(content: Text('افتح ${s.name} ← مشاركة ← نسخ الرابط، وارجع هنا وهنلقطه تلقائيًا')),
-              ),
+              onTap: () => DownloadsNotifier.channel.invokeMethod('web','https://www.${s.name.toLowerCase()}.${s.name == 'Twitch' ? 'tv' : 'com'}/'),
               child: SizedBox(
                 width: 64,
                 child: Column(children: [
@@ -233,12 +241,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               titleLines: 1,
               onTap: d.path == null
                   ? null
-                  : () => Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (_) => PlayerScreen(title: d.title, source: d.path!, audio: d.audio, thumbnail: d.thumbnail),
-                        ),
-                      ),
+                  : () => DownloadsNotifier.channel.invokeMethod('play',{'uri':d.path,'audio':d.audio}),
               trailing: Icon(d.audio ? Icons.music_note_rounded : Icons.play_circle_fill_rounded, color: vk.primary),
             ),
         ]),
