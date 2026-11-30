@@ -6,6 +6,10 @@ on:
         description: 'Create the first permanent signing key (only if you have no previous release key)'
         type: boolean
         default: false
+      include_armv7:
+        description: 'Also include 32-bit ARM (much larger APK, only for very old phones)'
+        type: boolean
+        default: false
 concurrency:
   group: ibetoo-android-release
   cancel-in-progress: false
@@ -25,7 +29,10 @@ jobs:
           flutter-version: '3.35.7'
           cache: true
       - run: flutter create --no-pub --platforms=android --org com.vidora --project-name vidora .
-      - run: python3 tools/patch_android.py
+      - name: Patch Android project
+        env:
+          IBETOO_ABIS: ${{ inputs.include_armv7 && 'arm64-v8a,armeabi-v7a' || 'arm64-v8a' }}
+        run: python3 tools/patch_android.py
       - run: rm -f test/widget_test.dart
       - run: flutter pub get
       - run: flutter analyze lib test --no-fatal-infos --no-fatal-warnings
@@ -38,6 +45,7 @@ jobs:
           KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
           SIGNING_PASSWORD: ${{ secrets.IBETOO_SIGNING_PASSWORD }}
           INITIALIZE: ${{ inputs.initialize_key }}
+          ARMV7: ${{ inputs.include_armv7 }}
         run: |
           set -euo pipefail
           umask 077
@@ -74,12 +82,14 @@ jobs:
           fi
           keytool -list -keystore "$KEYSTORE_PATH" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" >/dev/null
           code=$((1000 + GITHUB_RUN_NUMBER))
-          flutter build apk --release --target-platform android-arm,android-arm64 --build-number="$code" --build-name="1.1.$GITHUB_RUN_NUMBER" --dart-define="RELEASE_REPO=$GITHUB_REPOSITORY" --dart-define="RELEASE_CODE=$code"
+          if [[ "$ARMV7" == true ]]; then platforms=android-arm,android-arm64; abis="armeabi-v7a arm64-v8a"; else platforms=android-arm64; abis="arm64-v8a"; fi
+          flutter build apk --release --target-platform "$platforms" --split-debug-info=build/symbols --build-number="$code" --build-name="1.1.$GITHUB_RUN_NUMBER" --dart-define="RELEASE_REPO=$GITHUB_REPOSITORY" --dart-define="RELEASE_CODE=$code"
           (cd android && ./gradlew :app:testDebugUnitTest)
           cp build/app/outputs/flutter-apk/app-release.apk ibetoo.apk
           verifier=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           "$verifier" verify --verbose ibetoo.apk
-          for abi in armeabi-v7a arm64-v8a; do unzip -Z1 ibetoo.apk "lib/$abi/libflutter.so"; done
+          ls -lh ibetoo.apk
+          for abi in $abis; do unzip -Z1 ibetoo.apk "lib/$abi/libflutter.so"; done
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.1.${{ github.run_number }}
