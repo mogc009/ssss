@@ -5,6 +5,7 @@ import '../../core/engine/engine.dart';
 import '../../core/settings/settings_provider.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
+import '../collections/collections_provider.dart';
 import '../collections/collections_screen.dart';
 import '../downloads/downloads_provider.dart';
 
@@ -71,7 +72,6 @@ class FormatSheet extends ConsumerStatefulWidget {
 class _FormatSheetState extends ConsumerState<FormatSheet> {
   MediaInfo? _loaded;
   Object? _error;
-  bool _loading = true;
   Future<PlaylistInfo>? _playlist;
   bool _playlistMode = false;
   int _selected = -1;
@@ -104,20 +104,17 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
   }
 
   void _startLoad({bool refresh = false}) {
-    _loading = true;
     _error = null;
     Engine.info(widget.url, refresh: refresh).then((i) {
       if (!mounted) return;
       setState(() {
         _loaded = i;
-        _loading = false;
         _initSelection(i);
       });
     }, onError: (Object e) {
       if (!mounted) return;
       setState(() {
         _error = e;
-        _loading = false;
       });
     });
   }
@@ -489,6 +486,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
     ];
 
     final sel = (_selected >= 0 && _selected < o.length) ? o[_selected] : null;
+    final selBytes = sel?.bytes;
     final overCap = _cap != null && sel != null && sel.bytes != null && sel.bytes! > _cap!;
 
     Widget section(String label, List<int> idx) {
@@ -531,7 +529,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
                   const SizedBox(width: Sp.sm),
                   Expanded(
                     child: Text(
-                      'أصغر جودة متاحة (${fmtBytes(sel?.bytes)}) أكبر من الحد المطلوب (${fmtBytes(_cap)}). هنسألك قبل التحميل.',
+                      'أصغر جودة متاحة (${fmtBytes(selBytes)}) أكبر من الحد المطلوب (${fmtBytes(_cap)}). هنسألك قبل التحميل.',
                       style: context.tt.bodySmall?.copyWith(color: vk.text),
                     ),
                   ),
