@@ -517,7 +517,7 @@ class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen>
                 child: Padding(
                   padding: const EdgeInsets.all(Sp.md),
                   child: Row(children: [
-                    const Icon(Icons.play_circle_fill_rounded, color: vk.onPrimary, size: 36),
+                    Icon(Icons.play_circle_fill_rounded, color: vk.onPrimary, size: 36),
                     const SizedBox(width: Sp.md),
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
