@@ -317,7 +317,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
   Widget build(BuildContext context) {
     final vk = context.vk;
     return Container(
-      decoration: BoxDecoration(color: vk.surface, borderRadius: const BorderRadius.vertical(top: Radius.circular(24))),
+      decoration: BoxDecoration(color: vk.surface, borderRadius: const BorderRadius.vertical(top: Radius.circular(Rd.sheet))),
       constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.94),
       child: Column(mainAxisSize: MainAxisSize.min, children: [
         Padding(
@@ -380,7 +380,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
             if (info?.preview != null && !_previewing)
               Padding(
                 padding: const EdgeInsets.only(top: 4),
-                child: Text('اضغط على الصورة لمعاينة الفيديو قبل التحميل', style: context.tt.labelSmall?.copyWith(color: vk.primary)),
+                child: Text('اضغط على الصورة لمعاينة الفيديو قبل التحميل', style: context.tt.labelSmall?.copyWith(color: vk.accent)),
               ),
             if (_previewErr != null)
               Padding(
@@ -597,7 +597,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
               border: Border.all(color: sel ? vk.primary : Colors.transparent, width: 1.2),
             ),
             child: Row(children: [
-              Icon(o.audio ? Icons.music_note_rounded : Icons.play_circle_outline_rounded, color: sel ? vk.primary : vk.textSecondary),
+              Icon(o.audio ? Icons.music_note_rounded : Icons.play_circle_outline_rounded, color: sel ? vk.accent : vk.textSecondary),
               const SizedBox(width: Sp.md),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -620,7 +620,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
                   color: sel ? vk.primary : Colors.transparent,
                   border: Border.all(color: sel ? vk.primary : vk.textSecondary, width: 1.6),
                 ),
-                child: sel ? const Icon(Icons.check_rounded, size: 15, color: Colors.white) : null,
+                child: sel ? Icon(Icons.check_rounded, size: 15, color: vk.onPrimary) : null,
               ),
             ]),
           ),
@@ -681,7 +681,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
                       color: on ? vk.primary : Colors.black38,
                       border: Border.all(color: Colors.white, width: 1.5),
                     ),
-                    child: on ? const Icon(Icons.check_rounded, size: 14, color: Colors.white) : null,
+                    child: on ? Icon(Icons.check_rounded, size: 14, color: vk.onPrimary) : null,
                   ),
                 ),
                 if (it.video)
@@ -777,7 +777,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
                   width: 48,
                   height: 48,
                   decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.lg)),
-                  child: Icon(Icons.queue_music_rounded, color: vk.primary),
+                  child: Icon(Icons.queue_music_rounded, color: vk.accent),
                 ),
                 const SizedBox(width: Sp.md),
                 Expanded(

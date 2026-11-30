@@ -1,32 +1,113 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
 import '../../core/settings/settings_provider.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../downloads/downloads_provider.dart';
-import '../player/player_screen.dart';
 import 'collections_provider.dart';
 
-Future<String?> _askText(BuildContext context, String title, {String initial = '', String hint = '', bool ltr = false}) {
-  final c = TextEditingController(text: initial);
-  return showDialog<String>(
+/// Text prompt shown as a bottom sheet (new collection, rename, add link, import playlist).
+Future<String?> _askText(
+  BuildContext context,
+  String title, {
+  String initial = '',
+  String hint = '',
+  bool ltr = false,
+  String action = 'تم',
+  IconData icon = Icons.folder_rounded,
+  String? subtitle,
+}) {
+  return showModalBottomSheet<String>(
     context: context,
-    builder: (ctx) => AlertDialog(
-      title: Text(title),
-      content: TextField(
-        controller: c,
-        autofocus: true,
-        textDirection: ltr ? TextDirection.ltr : null,
-        decoration: InputDecoration(hintText: hint),
-        onSubmitted: (v) => Navigator.pop(ctx, v),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('تم')),
-      ],
-    ),
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => _TextSheet(title: title, initial: initial, hint: hint, ltr: ltr, action: action, icon: icon, subtitle: subtitle),
   );
+}
+
+class _TextSheet extends StatefulWidget {
+  final String title, initial, hint, action;
+  final String? subtitle;
+  final bool ltr;
+  final IconData icon;
+  const _TextSheet({
+    required this.title,
+    required this.initial,
+    required this.hint,
+    required this.ltr,
+    required this.action,
+    required this.icon,
+    this.subtitle,
+  });
+  @override
+  State<_TextSheet> createState() => _TextSheetState();
+}
+
+class _TextSheetState extends State<_TextSheet> {
+  late final TextEditingController _c = TextEditingController(text: widget.initial);
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  void _submit() {
+    if (_c.text.trim().isEmpty) return;
+    Navigator.pop(context, _c.text);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vk = context.vk;
+    final media = MediaQuery.of(context);
+    return AnimatedPadding(
+      duration: Mo.toggle,
+      padding: EdgeInsets.only(bottom: media.viewInsets.bottom),
+      child: Container(
+        decoration: BoxDecoration(color: vk.surface, borderRadius: const BorderRadius.vertical(top: Radius.circular(Rd.sheet))),
+        padding: EdgeInsets.fromLTRB(Sp.lg, Sp.md, Sp.lg, Sp.lg + media.viewPadding.bottom),
+        child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(color: vk.borderStrong, borderRadius: BorderRadius.circular(2)))),
+          const SizedBox(height: Sp.lg),
+          Row(children: [
+            Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.xl)),
+              child: Icon(widget.icon, color: vk.accent),
+            ),
+            const SizedBox(width: Sp.md),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Text(widget.title, style: context.tt.titleMedium),
+                if (widget.subtitle != null) Text(widget.subtitle!, style: context.tt.bodySmall),
+              ]),
+            ),
+          ]),
+          const SizedBox(height: Sp.lg),
+          TextField(
+            controller: _c,
+            autofocus: true,
+            textDirection: widget.ltr ? TextDirection.ltr : null,
+            textInputAction: TextInputAction.done,
+            onSubmitted: (_) => _submit(),
+            style: context.tt.bodyLarge,
+            decoration: InputDecoration(hintText: widget.hint),
+          ),
+          const SizedBox(height: Sp.lg),
+          Row(children: [
+            Expanded(child: VkButton(label: 'إلغاء', mode: VkButtonMode.secondary, onPressed: () => Navigator.pop(context))),
+            const SizedBox(width: Sp.md),
+            Expanded(flex: 2, child: VkButton(label: widget.action, onPressed: _submit)),
+          ]),
+        ]),
+      ),
+    );
+  }
 }
 
 /// Bottom sheet used everywhere (format sheet, downloads, search) to put a link in a collection.
@@ -48,7 +129,7 @@ Future<void> showAddToCollection(
       final vk = ctx.vk;
       final list = ref2.watch(collectionsProvider);
       return Container(
-        decoration: BoxDecoration(color: vk.surface, borderRadius: const BorderRadius.vertical(top: Radius.circular(24))),
+        decoration: BoxDecoration(color: vk.surface, borderRadius: const BorderRadius.vertical(top: Radius.circular(Rd.sheet))),
         padding: EdgeInsets.only(top: Sp.md, bottom: MediaQuery.of(ctx).viewPadding.bottom + Sp.md),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Container(width: 36, height: 4, decoration: BoxDecoration(color: vk.separator, borderRadius: BorderRadius.circular(2))),
@@ -59,16 +140,16 @@ Future<void> showAddToCollection(
             child: ListView(shrinkWrap: true, children: [
               for (final c in list)
                 VkCell(
-                  leading: Icon(Icons.folder_rounded, color: vk.primary),
+                  leading: Icon(Icons.folder_rounded, color: vk.accent),
                   title: c.name,
                   subtitle: '${c.items.length} عنصر',
                   onTap: () => Navigator.pop(ctx, c.id),
                 ),
               VkCell(
-                leading: Icon(Icons.create_new_folder_rounded, color: vk.primary),
+                leading: Icon(Icons.create_new_folder_rounded, color: vk.accent),
                 title: 'مجموعة جديدة',
                 onTap: () async {
-                  final name = await _askText(ctx, 'اسم المجموعة', hint: 'مثلًا: كورس الإنجليزي');
+                  final name = await _askText(ctx, 'مجموعة جديدة', hint: 'مثلًا: كورس الإنجليزي', action: 'إنشاء');
                   if (name == null || name.trim().isEmpty) return;
                   final id = notifier.create(name);
                   if (ctx.mounted) Navigator.pop(ctx, id);
@@ -96,7 +177,7 @@ class CollectionsScreen extends ConsumerWidget {
     final notifier = ref.read(collectionsProvider.notifier);
 
     Future<void> create() async {
-      final name = await _askText(context, 'مجموعة جديدة', hint: 'مثلًا: كورس الإنجليزي');
+      final name = await _askText(context, 'مجموعة جديدة', subtitle: 'رتّب فيها الدروس والفيديوهات والأغاني', hint: 'مثلًا: كورس الإنجليزي', action: 'إنشاء');
       if (name == null || name.trim().isEmpty) return;
       final id = notifier.create(name);
       if (context.mounted) {
@@ -114,7 +195,7 @@ class CollectionsScreen extends ConsumerWidget {
         PanelHeader(
           title: 'مجموعاتي',
           leading: IconButton(icon: const Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.pop(context)),
-          trailing: IconButton(icon: Icon(Icons.add_rounded, color: vk.primary), onPressed: create),
+          trailing: IconButton(icon: Icon(Icons.add_rounded, color: vk.accent), onPressed: create),
         ),
         Expanded(
           child: list.isEmpty
@@ -132,7 +213,7 @@ class CollectionsScreen extends ConsumerWidget {
                           width: 44,
                           height: 44,
                           decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.lg)),
-                          child: Icon(Icons.folder_rounded, color: vk.primary),
+                          child: Icon(Icons.folder_rounded, color: vk.accent),
                         ),
                         title: c.name,
                         titleLines: 1,
@@ -158,8 +239,45 @@ class CollectionDetailScreen extends ConsumerStatefulWidget {
   ConsumerState<CollectionDetailScreen> createState() => _CollectionDetailScreenState();
 }
 
-class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen> {
+class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen> with WidgetsBindingObserver {
   bool _busy = false;
+  static const _native = MethodChannel('vidora/engine');
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _syncPositions();
+  }
+
+  /// The native player stores the last position of every file; pull it back so
+  /// "continue from the last minute" is always current.
+  Future<void> _syncPositions() async {
+    final c = _current();
+    if (c == null) return;
+    final downloads = ref.read(downloadsProvider);
+    final notifier = ref.read(collectionsProvider.notifier);
+    for (final it in c.items) {
+      final f = _fileFor(downloads, it);
+      if (f == null) continue;
+      try {
+        final st = await _native.invokeMapMethod<String, dynamic>('playbackState', {'uri': f.path});
+        final pos = (st?['pos'] as num?)?.toInt() ?? 0;
+        final dur = (st?['dur'] as num?)?.toInt() ?? 0;
+        if (pos > 0 && pos != it.positionMs) notifier.savePosition(c.id, it.id, pos, dur);
+      } catch (_) {}
+    }
+  }
 
   Collection? _current() {
     for (final c in ref.read(collectionsProvider)) {
@@ -179,21 +297,21 @@ class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen>
     if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(m)));
   }
 
+  /// Plays with the native engine (background audio, lock-screen and notification controls),
+  /// queueing the downloaded lessons in the collection's own order.
   Future<void> _play(Collection c, CollectionItem it, DownloadItem file) async {
-    final notifier = ref.read(collectionsProvider.notifier);
-    await Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (_) => PlayerScreen(
-          title: it.title,
-          source: file.path!,
-          audio: file.audio,
-          thumbnail: it.thumbnail,
-          startAt: Duration(milliseconds: it.positionMs),
-          onProgress: (pos, dur) => notifier.savePosition(c.id, it.id, pos, dur),
-        ),
-      ),
-    );
+    final downloads = ref.read(downloadsProvider);
+    final queue = <Map<String, String>>[];
+    for (final x in c.items) {
+      final f = _fileFor(downloads, x);
+      if (f != null && f.audio == file.audio) queue.add({'uri': f.path!, 'title': x.title});
+    }
+    await _native.invokeMethod('play', {
+      'uri': file.path,
+      'audio': file.audio,
+      'start': it.positionMs,
+      'queue': queue,
+    });
   }
 
   Future<void> _downloadOne(CollectionItem it) async {
@@ -223,7 +341,7 @@ class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen>
   }
 
   Future<void> _addLink() async {
-    final text = await _askText(context, 'إضافة رابط', hint: 'الصق رابط فيديو أو أغنية', ltr: true);
+    final text = await _askText(context, 'إضافة رابط', hint: 'الصق رابط فيديو أو أغنية', ltr: true, action: 'إضافة', icon: Icons.link_rounded);
     final url = text?.trim() ?? '';
     if (url.isEmpty) return;
     setState(() => _busy = true);
@@ -243,7 +361,7 @@ class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen>
   }
 
   Future<void> _importPlaylist() async {
-    final text = await _askText(context, 'استيراد قائمة تشغيل', hint: 'رابط قائمة التشغيل', ltr: true);
+    final text = await _askText(context, 'استيراد قائمة تشغيل', hint: 'رابط قائمة التشغيل', ltr: true, action: 'استيراد', icon: Icons.queue_music_rounded);
     final url = text?.trim() ?? '';
     if (url.isEmpty) return;
     setState(() => _busy = true);
@@ -310,7 +428,7 @@ class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen>
       builder: (ctx) {
         final vk = ctx.vk;
         Widget cell(IconData i, String t, VoidCallback f) => VkCell(
-              leading: Icon(i, color: vk.primary),
+              leading: Icon(i, color: vk.accent),
               title: t,
               onTap: () {
                 Navigator.pop(ctx);
@@ -318,7 +436,7 @@ class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen>
               },
             );
         return Container(
-          decoration: BoxDecoration(color: vk.surface, borderRadius: const BorderRadius.vertical(top: Radius.circular(24))),
+          decoration: BoxDecoration(color: vk.surface, borderRadius: const BorderRadius.vertical(top: Radius.circular(Rd.sheet))),
           padding: EdgeInsets.only(top: Sp.md, bottom: MediaQuery.of(ctx).viewPadding.bottom + Sp.md),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Container(width: 36, height: 4, decoration: BoxDecoration(color: vk.separator, borderRadius: BorderRadius.circular(2))),
@@ -363,7 +481,7 @@ class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen>
             icon: const Icon(Icons.more_vert_rounded),
             onSelected: (a) async {
               if (a == 'rename') {
-                final name = await _askText(context, 'اسم المجموعة', initial: col.name);
+                final name = await _askText(context, 'تغيير الاسم', initial: col.name, action: 'حفظ', icon: Icons.edit_rounded);
                 if (name != null) notifier.rename(col.id, name);
               } else if (a == 'delete') {
                 notifier.remove(col.id);
@@ -399,16 +517,16 @@ class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen>
                 child: Padding(
                   padding: const EdgeInsets.all(Sp.md),
                   child: Row(children: [
-                    const Icon(Icons.play_circle_fill_rounded, color: Colors.white, size: 36),
+                    const Icon(Icons.play_circle_fill_rounded, color: vk.onPrimary, size: 36),
                     const SizedBox(width: Sp.md),
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text('كمّل من آخر دقيقة', style: context.tt.labelLarge?.copyWith(color: Colors.white)),
+                        Text('كمّل من آخر دقيقة', style: context.tt.labelLarge?.copyWith(color: vk.onPrimary)),
                         Text(
                           last.positionMs > 0 ? '${last.title} · ${fmtDuration(last.positionMs ~/ 1000)}' : last.title,
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                          style: context.tt.bodySmall?.copyWith(color: Colors.white70),
+                          style: context.tt.bodySmall?.copyWith(color: vk.onPrimary.withAlpha(180)),
                         ),
                       ]),
                     ),
@@ -476,7 +594,7 @@ class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen>
                                     ),
                                 ]),
                               ),
-                              Icon(file == null ? Icons.download_rounded : Icons.play_arrow_rounded, color: vk.primary),
+                              Icon(file == null ? Icons.download_rounded : Icons.play_arrow_rounded, color: vk.accent),
                               IconButton(
                                 icon: Icon(Icons.close_rounded, color: vk.textSecondary, size: 20),
                                 onPressed: () => notifier.removeItem(col.id, it.id),

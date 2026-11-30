@@ -128,14 +128,14 @@ class _Tabbar extends StatelessWidget {
                     child: Icon(
                       i == index ? _items[i].$2 : _items[i].$1,
                       size: 26,
-                      color: i == index ? vk.primary : vk.textSecondary,
+                      color: i == index ? vk.accent : vk.textSecondary,
                     ),
                   )),
                   const SizedBox(height: 2),
                   Text(
                     _items[i].$3,
                     style: context.tt.labelSmall?.copyWith(
-                      color: i == index ? vk.primary : vk.textSecondary,
+                      color: i == index ? vk.accent : vk.textSecondary,
                       fontWeight: i == index ? FontWeight.w600 : FontWeight.w500,
                     ),
                   ),

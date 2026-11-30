@@ -151,17 +151,17 @@ class VkButton extends StatelessWidget {
         fg = vk.onPrimary;
         break;
       case VkButtonMode.secondary:
-        bg = vk.primaryTint;
-        fg = vk.primary;
+        bg = vk.surfaceAlt;
+        fg = vk.text;
         break;
       case VkButtonMode.outline:
         bg = Colors.transparent;
-        fg = vk.primary;
-        side = BorderSide(color: vk.primary, width: 1);
+        fg = vk.text;
+        side = BorderSide(color: vk.borderStrong, width: 1);
         break;
       case VkButtonMode.onBrand:
-        bg = Colors.white;
-        fg = const Color(0xFF0077FF);
+        bg = vk.onPrimary;
+        fg = vk.primary;
         break;
     }
     final style = FilledButton.styleFrom(
@@ -194,9 +194,9 @@ class VkChip extends StatelessWidget {
     final fg = selected ? vk.onPrimary : vk.text;
     return Material(
       color: selected ? vk.primary : vk.surfaceAlt,
-      borderRadius: BorderRadius.circular(Rd.pill),
+      borderRadius: BorderRadius.circular(Rd.lg),
       child: InkWell(
-        borderRadius: BorderRadius.circular(Rd.pill),
+        borderRadius: BorderRadius.circular(Rd.lg),
         onTap: onTap,
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
@@ -231,11 +231,11 @@ class VkTabs extends StatelessWidget {
                 height: 46,
                 alignment: Alignment.center,
                 decoration: BoxDecoration(
-                  border: Border(bottom: BorderSide(color: i == index ? vk.primary : Colors.transparent, width: 2.5)),
+                  border: Border(bottom: BorderSide(color: i == index ? vk.accent : Colors.transparent, width: 2.5)),
                 ),
                 child: Text(
                   labels[i],
-                  style: context.tt.labelLarge?.copyWith(color: i == index ? vk.primary : vk.textSecondary),
+                  style: context.tt.labelLarge?.copyWith(color: i == index ? vk.text : vk.textTertiary),
                 ),
               ),
             ),
@@ -343,7 +343,7 @@ class EmptyState extends StatelessWidget {
             width: 76,
             height: 76,
             decoration: BoxDecoration(color: vk.primaryTint, shape: BoxShape.circle),
-            child: Icon(icon, size: 36, color: vk.primary),
+            child: Icon(icon, size: 36, color: vk.accent),
           ),
           const SizedBox(height: Sp.lg),
           Text(title, textAlign: TextAlign.center, style: context.tt.titleMedium),

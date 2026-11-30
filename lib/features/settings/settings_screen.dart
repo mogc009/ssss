@@ -104,7 +104,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       builder: (ctx) {
         final vk = ctx.vk;
         return Container(
-          decoration: BoxDecoration(color: vk.surface, borderRadius: const BorderRadius.vertical(top: Radius.circular(24))),
+          decoration: BoxDecoration(color: vk.surface, borderRadius: const BorderRadius.vertical(top: Radius.circular(Rd.sheet))),
           padding: EdgeInsets.only(bottom: MediaQuery.of(ctx).viewPadding.bottom + Sp.md, top: Sp.md),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Container(width: 36, height: 4, decoration: BoxDecoration(color: vk.separator, borderRadius: BorderRadius.circular(2))),
@@ -114,7 +114,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             for (final e in items.entries)
               VkCell(
                 title: e.value,
-                trailing: current == e.key ? Icon(Icons.check_rounded, color: vk.primary) : null,
+                trailing: current == e.key ? Icon(Icons.check_rounded, color: vk.accent) : null,
                 onTap: () => Navigator.pop(ctx, e.key),
               ),
           ]),
@@ -129,7 +129,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
       width: 36,
       height: 36,
       decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.md)),
-      child: Icon(i, color: vk.primary, size: 20),
+      child: Icon(i, color: vk.accent, size: 20),
     );
   }
 

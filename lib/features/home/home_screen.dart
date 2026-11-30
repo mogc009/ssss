@@ -111,58 +111,45 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final recent = ref.watch(downloadsProvider).where((d) => d.status == DlStatus.done).take(4).toList();
 
     return ListView(padding: EdgeInsets.zero, children: [
-      // ---- Hero ----
+      // ---- Header: flat surface, brand mark, URL input ----
       Container(
         padding: EdgeInsets.fromLTRB(Sp.lg, top + Sp.lg, Sp.lg, Sp.xl),
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            colors: [Color(0xFF0057D9), Color(0xFF0077FF), Color(0xFF4DA3FF)],
-            begin: Alignment.topRight,
-            end: Alignment.bottomLeft,
-          ),
-          borderRadius: BorderRadius.vertical(bottom: Radius.circular(28)),
-        ),
+        decoration: BoxDecoration(color: vk.surface, border: Border(bottom: BorderSide(color: vk.separator, width: 0.5))),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
             Container(
               width: 40,
               height: 40,
-              decoration: BoxDecoration(color: Colors.white.withAlpha(40), borderRadius: BorderRadius.circular(Rd.lg)),
-              child: const Icon(Icons.download_rounded, color: Colors.white),
+              decoration: BoxDecoration(color: vk.primary, borderRadius: BorderRadius.circular(Rd.lg)),
+              child: Icon(Icons.download_rounded, color: vk.onPrimary),
             ),
             const SizedBox(width: Sp.md),
-            Text('ibetoo', style: context.tt.titleLarge?.copyWith(color: Colors.white)),
+            Text('ibetoo', style: context.tt.titleLarge),
           ]),
           const SizedBox(height: Sp.xl),
-          Text('حمّل أي فيديو أو أغنية', style: context.tt.headlineSmall?.copyWith(color: Colors.white)),
-          const SizedBox(height: 4),
-          Text('الصق الرابط وهنجهزلك كل الجودات', style: context.tt.bodyMedium?.copyWith(color: Colors.white.withAlpha(210))),
+          Text('حمّل أي فيديو أو أغنية', style: context.tt.headlineSmall),
+          const SizedBox(height: Sp.xs),
+          Text('الصق الرابط وهنجهزلك كل الجودات', style: context.tt.bodyMedium?.copyWith(color: vk.textSecondary)),
           const SizedBox(height: Sp.lg),
-          Container(
-            decoration: BoxDecoration(color: Colors.white, borderRadius: BorderRadius.circular(Rd.xl)),
-            child: TextField(
-              controller: _c,
-              keyboardType: TextInputType.url,
-              textInputAction: TextInputAction.go,
-              onSubmitted: _analyze,
-              style: TextStyle(fontFamily: 'Roboto', fontSize: 15, color: VkTokens.light.text),
-              decoration: InputDecoration(
-                hintText: 'الصق الرابط هنا',
-                hintStyle: TextStyle(fontFamily: 'Roboto', fontSize: 15, color: VkTokens.light.textSecondary),
-                border: InputBorder.none,
-                contentPadding: const EdgeInsets.symmetric(horizontal: Sp.lg, vertical: 14),
-                suffixIcon: IconButton(
-                  icon: const Icon(Icons.content_paste_rounded, color: Color(0xFF0077FF)),
-                  onPressed: () async {
-                    final d = await Clipboard.getData(Clipboard.kTextPlain);
-                    if (d?.text != null) _c.text = d!.text!.trim();
-                  },
-                ),
+          TextField(
+            controller: _c,
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.go,
+            onSubmitted: _analyze,
+            style: context.tt.bodyLarge,
+            decoration: InputDecoration(
+              hintText: 'الصق الرابط هنا',
+              suffixIcon: IconButton(
+                icon: Icon(Icons.content_paste_rounded, color: vk.accent),
+                onPressed: () async {
+                  final d = await Clipboard.getData(Clipboard.kTextPlain);
+                  if (d?.text != null) _c.text = d!.text!.trim();
+                },
               ),
             ),
           ),
           const SizedBox(height: Sp.md),
-          VkButton(label: 'تحليل الرابط', icon: Icons.search_rounded, mode: VkButtonMode.onBrand, onPressed: () => _analyze(_c.text)),
+          VkButton(label: 'تحليل الرابط', icon: Icons.search_rounded, onPressed: () => _analyze(_c.text)),
         ]),
       ),
 
@@ -179,11 +166,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               child: Padding(
                 padding: const EdgeInsets.all(Sp.md),
                 child: Row(children: [
-                  Icon(Icons.link_rounded, color: vk.primary),
+                  Icon(Icons.link_rounded, color: vk.accent),
                   const SizedBox(width: Sp.md),
                   Expanded(
                     child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                      Text('لقينا رابط في الحافظة', style: context.tt.labelLarge?.copyWith(color: vk.primary)),
+                      Text('لقينا رابط في الحافظة', style: context.tt.labelLarge?.copyWith(color: vk.accent)),
                       Text(_clip!, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
                     ]),
                   ),
@@ -279,7 +266,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               onTap: d.path == null
                   ? null
                   : () => DownloadsNotifier.channel.invokeMethod('play',{'uri':d.path,'audio':d.audio}),
-              trailing: Icon(d.audio ? Icons.music_note_rounded : Icons.play_circle_fill_rounded, color: vk.primary),
+              trailing: Icon(d.audio ? Icons.music_note_rounded : Icons.play_circle_fill_rounded, color: vk.accent),
             ),
         ]),
       const SizedBox(height: Sp.lg),
@@ -292,7 +279,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
       width: 40,
       height: 40,
       decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.lg)),
-      child: Icon(i, color: vk.primary, size: 22),
+      child: Icon(i, color: vk.accent, size: 22),
     );
   }
 }

@@ -117,7 +117,7 @@ class _VaultScreenState extends ConsumerState<VaultScreen> with WidgetsBindingOb
         width: 72,
         height: 72,
         decoration: BoxDecoration(color: vk.primaryTint, shape: BoxShape.circle),
-        child: Icon(Icons.lock_rounded, color: vk.primary, size: 34),
+        child: Icon(Icons.lock_rounded, color: vk.accent, size: 34),
       ),
       const SizedBox(height: Sp.lg),
       Text(title, style: context.tt.titleMedium),

@@ -121,7 +121,18 @@ class MainActivity : FlutterActivity() {
                 }
                 "play" -> {
                     val uri=Uri.parse(call.argument<String>("uri")!!)
-                    startActivity(Intent(this,PlaybackActivity::class.java).setData(uri).putExtra("audio",call.argument<Boolean>("audio")==true)); result.success(null)
+                    val intent=Intent(this,PlaybackActivity::class.java).setData(uri).putExtra("audio",call.argument<Boolean>("audio")==true)
+                    call.argument<Number>("start")?.let { intent.putExtra("start",it.toLong()) }
+                    call.argument<List<Map<String,Any?>>>("queue")?.let { q ->
+                        intent.putExtra("uris",q.map { it["uri"].toString() }.toTypedArray())
+                        intent.putExtra("titles",q.map { (it["title"] ?: "").toString() }.toTypedArray())
+                    }
+                    startActivity(intent); result.success(null)
+                }
+                "playbackState" -> {
+                    val key=call.argument<String>("uri")!!
+                    val pp=getSharedPreferences("playback",MODE_PRIVATE)
+                    result.success(mapOf("pos" to pp.getLong(key,0L),"dur" to pp.getLong("d:"+key,0L)))
                 }
                 "web" -> {
                     val uri=Uri.parse(call.arguments as String)

@@ -296,7 +296,7 @@ class _SearchScreenState extends State<SearchScreen> {
                   ]),
                 ),
                 IconButton(
-                  icon: Icon(Icons.download_rounded, color: vk.primary),
+                  icon: Icon(Icons.download_rounded, color: vk.accent),
                   onPressed: () => showFormatSheet(context, it.url, seed: it),
                 ),
               ]),

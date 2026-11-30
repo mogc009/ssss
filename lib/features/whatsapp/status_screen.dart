@@ -245,7 +245,7 @@ class _StatusScreenState extends State<StatusScreen> {
                     width: 22,
                     height: 22,
                     decoration: BoxDecoration(shape: BoxShape.circle, color: on ? vk.primary : Colors.black38, border: Border.all(color: Colors.white, width: 1.5)),
-                    child: on ? const Icon(Icons.check_rounded, size: 14, color: Colors.white) : null,
+                    child: on ? Icon(Icons.check_rounded, size: 14, color: vk.onPrimary) : null,
                   ),
                 ),
               ]),

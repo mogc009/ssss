@@ -128,7 +128,7 @@ class _ActiveTile extends ConsumerWidget {
           if (running)
             IconButton(icon: const Icon(Icons.pause_rounded), onPressed: () => n.pause(item.id))
           else
-            IconButton(icon: Icon(Icons.play_arrow_rounded, color: vk.primary), onPressed: () => n.resume(item.id)),
+            IconButton(icon: Icon(Icons.play_arrow_rounded, color: vk.accent), onPressed: () => n.resume(item.id)),
           IconButton(icon: Icon(Icons.close_rounded, color: vk.textSecondary), onPressed: () => n.remove(item)),
         ]),
         if (item.status == DlStatus.error) _FixActions(item: item),

@@ -196,7 +196,7 @@ class BrowserScreenState extends State<BrowserScreen> {
                 filled: true,
                 fillColor: vk.surfaceAlt,
                 contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(Rd.pill), borderSide: BorderSide.none),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(Rd.lg), borderSide: BorderSide.none),
               ),
             ),
           ),
@@ -219,16 +219,19 @@ class BrowserScreenState extends State<BrowserScreen> {
                   child: AnimatedSwitcher(
                     duration: const Duration(milliseconds: 200),
                     transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
-                    child: FloatingActionButton.extended(
-                      key: ValueKey(media),
-                      heroTag: 'browser_download',
-                      elevation: media ? 6 : 2,
-                      backgroundColor: media ? vk.primary : vk.surface,
-                      foregroundColor: media ? Colors.white : vk.primary,
-                      icon: const Icon(Icons.download_rounded),
-                      label: Text(media ? 'تحميل الفيديو' : 'تحميل'),
-                      onPressed: () => showFormatSheet(context, _url!),
-                    ),
+                    child: media
+                        ? FloatingActionButton.small(
+                            key: const ValueKey('dl-on'),
+                            heroTag: 'browser_download',
+                            elevation: 2,
+                            tooltip: 'تحميل',
+                            backgroundColor: vk.primary,
+                            foregroundColor: vk.onPrimary,
+                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Rd.xl)),
+                            onPressed: () => showFormatSheet(context, _url!),
+                            child: const Icon(Icons.arrow_downward_rounded),
+                          )
+                        : const SizedBox.shrink(key: ValueKey('dl-off')),
                   ),
                 ),
               ]),
