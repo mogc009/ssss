@@ -7,19 +7,37 @@ class AppSettings {
   final int maxConcurrent;
   final bool wifiOnly;
   final String quality; // 1080 | 720 | 480 | 360 | audio | best
+  final bool quickShare; // start downloading right after sharing a link
+  final String quickWifi; // quality used by quick share on Wi-Fi
+  final String quickMobile; // quality used by quick share on mobile data
 
   const AppSettings({
     this.themeMode = ThemeMode.system,
     this.maxConcurrent = 2,
     this.wifiOnly = false,
     this.quality = '720',
+    this.quickShare = false,
+    this.quickWifi = '720',
+    this.quickMobile = 'audio',
   });
 
-  AppSettings copyWith({ThemeMode? themeMode, int? maxConcurrent, bool? wifiOnly, String? quality}) => AppSettings(
+  AppSettings copyWith({
+    ThemeMode? themeMode,
+    int? maxConcurrent,
+    bool? wifiOnly,
+    String? quality,
+    bool? quickShare,
+    String? quickWifi,
+    String? quickMobile,
+  }) =>
+      AppSettings(
         themeMode: themeMode ?? this.themeMode,
         maxConcurrent: maxConcurrent ?? this.maxConcurrent,
         wifiOnly: wifiOnly ?? this.wifiOnly,
         quality: quality ?? this.quality,
+        quickShare: quickShare ?? this.quickShare,
+        quickWifi: quickWifi ?? this.quickWifi,
+        quickMobile: quickMobile ?? this.quickMobile,
       );
 }
 
@@ -37,6 +55,9 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
       maxConcurrent: p.getInt('max_concurrent') ?? 2,
       wifiOnly: p.getBool('wifi_only') ?? false,
       quality: p.getString('quality') ?? '720',
+      quickShare: p.getBool('quick_share') ?? false,
+      quickWifi: p.getString('quick_wifi') ?? '720',
+      quickMobile: p.getString('quick_mobile') ?? 'audio',
     );
   }
 
@@ -58,6 +79,21 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
   Future<void> setQuality(String q) async {
     state = state.copyWith(quality: q);
     (await SharedPreferences.getInstance()).setString('quality', q);
+  }
+
+  Future<void> setQuickShare(bool v) async {
+    state = state.copyWith(quickShare: v);
+    (await SharedPreferences.getInstance()).setBool('quick_share', v);
+  }
+
+  Future<void> setQuickWifi(String q) async {
+    state = state.copyWith(quickWifi: q);
+    (await SharedPreferences.getInstance()).setString('quick_wifi', q);
+  }
+
+  Future<void> setQuickMobile(String q) async {
+    state = state.copyWith(quickMobile: q);
+    (await SharedPreferences.getInstance()).setString('quick_mobile', q);
   }
 }
 

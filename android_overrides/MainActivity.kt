@@ -32,12 +32,18 @@ class MainActivity : FlutterActivity() {
     private val prefs by lazy { getSharedPreferences("queue",MODE_PRIVATE) }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
-        if(requestCode !in 5701..5702) return
+        if(requestCode !in 5701..5704) return
         val result=picker ?: return
         picker=null
         val uri=data?.data
         if(resultCode!=RESULT_OK || uri==null){result.success(false); return}
-        if(requestCode==5701) {
+        if(requestCode==5703 || requestCode==5704) {
+            try {
+                contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                prefs.edit().putString(if(requestCode==5704) "wab_tree" else "wa_tree",uri.toString()).apply()
+                result.success(true)
+            } catch(e:Exception){ result.error("FOLDER",e.message,null) }
+        } else if(requestCode==5701) {
             try {
                 contentResolver.takePersistableUriPermission(uri,Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION)
                 prefs.edit().putString("tree",uri.toString()).apply()
@@ -160,6 +166,27 @@ class MainActivity : FlutterActivity() {
                         val folder=call.method=="folder"
                         val pick=if(folder) Intent(Intent.ACTION_OPEN_DOCUMENT_TREE) else Intent(Intent.ACTION_OPEN_DOCUMENT).setType("*/*").addCategory(Intent.CATEGORY_OPENABLE)
                         startActivityForResult(pick,if(folder)5701 else 5702)
+                    }
+                }
+                "fastSearch" -> runtime.background(result) { runtime.fastSearch(call.argument<String>("query")!!) }
+                "retitle" -> { runtime.retitle(call.argument<String>("id")!!,call.argument<String>("title") ?: "",call.argument<String>("thumbnail")); result.success(null) }
+                "statusInfo" -> result.success(runtime.statusInfo(call.argument<Boolean>("business")==true))
+                "statusReset" -> { runtime.statusReset(call.argument<Boolean>("business")==true); result.success(null) }
+                "statusList" -> runtime.background(result) { runtime.statusList(call.argument<Boolean>("business")==true) }
+                "statusThumb" -> runtime.background(result) { runtime.statusThumb(call.argument<String>("uri")!!,call.argument<Boolean>("video")==true) }
+                "statusBytes" -> runtime.background(result) { runtime.statusBytes(call.argument<String>("uri")!!) }
+                "statusSave" -> runtime.background(result) { runtime.statusSave(call.argument<String>("uri")!!,call.argument<String>("name") ?: "status",call.argument<String>("mime") ?: "image/jpeg") }
+                "statusPick" -> {
+                    if(picker!=null) result.error("BUSY","اختيار مفتوح بالفعل",null)
+                    else {
+                        val business=call.argument<Boolean>("business")==true
+                        val folder=if(business) "WhatsApp Business" else "WhatsApp"
+                        val pkg=if(business) "com.whatsapp.w4b" else "com.whatsapp"
+                        val path=if(Build.VERSION.SDK_INT>=30) "Android/media/$pkg/$folder/Media/.Statuses" else "$folder/Media/.Statuses"
+                        val intent=Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+                        intent.putExtra(android.provider.DocumentsContract.EXTRA_INITIAL_URI,android.provider.DocumentsContract.buildDocumentUri("com.android.externalstorage.documents","primary:$path"))
+                        picker=result
+                        startActivityForResult(intent,if(business) 5704 else 5703)
                     }
                 }
                 "inspect" -> runtime.background(result) { runtime.inspectFiles() }

@@ -3,6 +3,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
+import '../collections/collections_screen.dart';
+import '../formats/format_sheet.dart';
 import '../vault/vault_provider.dart';
 import '../vault/vault_screen.dart';
 import 'downloads_provider.dart';
@@ -101,7 +103,7 @@ class _ActiveTile extends ConsumerWidget {
         sub = 'متوقف مؤقتًا · ${(item.progress * 100).toStringAsFixed(0)}%';
         break;
       case DlStatus.error:
-        sub = item.error ?? 'فشل التحميل';
+        sub = item.error == null ? 'فشل التحميل' : friendlyError(item.error!);
         subColor = vk.danger;
         break;
       case DlStatus.done:
@@ -129,6 +131,7 @@ class _ActiveTile extends ConsumerWidget {
             IconButton(icon: Icon(Icons.play_arrow_rounded, color: vk.primary), onPressed: () => n.resume(item.id)),
           IconButton(icon: Icon(Icons.close_rounded, color: vk.textSecondary), onPressed: () => n.remove(item)),
         ]),
+        if (item.status == DlStatus.error) _FixActions(item: item),
         if (item.status == DlStatus.running || item.status == DlStatus.paused) ...[
           const SizedBox(height: Sp.sm),
           ClipRRect(
@@ -141,6 +144,58 @@ class _ActiveTile extends ConsumerWidget {
             ),
           ),
         ],
+      ]),
+    );
+  }
+}
+
+/// Contextual repair actions for a failed download, shown in place instead of a generic message.
+class _FixActions extends ConsumerWidget {
+  final DownloadItem item;
+  const _FixActions({required this.item});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final n = ref.read(downloadsProvider.notifier);
+    final kind = failKind(item.error);
+    final actions = <Widget>[];
+    Widget btn(String label, IconData icon, VoidCallback f) => Padding(
+          padding: const EdgeInsetsDirectional.only(end: Sp.sm, top: Sp.sm),
+          child: VkButton(label: label, icon: icon, mode: VkButtonMode.secondary, expand: false, onPressed: f),
+        );
+    switch (kind) {
+      case FailKind.space:
+        actions.add(btn('اختار مجلد تاني', Icons.folder_open_rounded, () async {
+          final ok = await Engine.pickFolder();
+          if (ok) await n.resume(item.id);
+        }));
+        break;
+      case FailKind.format:
+        actions.add(btn('اعرض الجودات الحالية', Icons.high_quality_rounded, () => showFormatSheet(context, item.url, replaceId: item.id)));
+        break;
+      case FailKind.network:
+        actions.add(btn('كمّل من الجزء المحفوظ', Icons.play_arrow_rounded, () => n.resume(item.id)));
+        break;
+      case FailKind.login:
+        actions.add(btn('استيراد cookies.txt', Icons.cookie_outlined, () async {
+          final ok = await Engine.pickCookies();
+          if (ok) await n.resume(item.id);
+        }));
+        break;
+      case FailKind.other:
+        actions.add(btn('إعادة المحاولة', Icons.refresh_rounded, () => n.resume(item.id)));
+        actions.add(btn('اعرض الجودات', Icons.high_quality_rounded, () => showFormatSheet(context, item.url, replaceId: item.id)));
+        break;
+    }
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Wrap(children: [
+        ...actions,
+        if (kind == FailKind.space)
+          Padding(
+            padding: const EdgeInsets.only(top: Sp.sm),
+            child: Text('فضّي مساحة أو اختار مجلد على كارت الذاكرة', style: context.tt.bodySmall),
+          ),
       ]),
     );
   }
@@ -196,6 +251,9 @@ class _DoneTile extends ConsumerWidget {
             case 'vault':
               _toVault(context, ref);
               break;
+            case 'collection':
+              showAddToCollection(context, ref, title: item.title, url: item.url, thumbnail: item.thumbnail);
+              break;
             case 'remove':
               n.remove(item);
               break;
@@ -207,6 +265,7 @@ class _DoneTile extends ConsumerWidget {
         itemBuilder: (_) => const [
           PopupMenuItem(value: 'external', child: Text('فتح في تطبيق آخر')),
           PopupMenuItem(value: 'vault', child: Text('نقل إلى الخزنة')),
+          PopupMenuItem(value: 'collection', child: Text('إضافة إلى مجموعة')),
           PopupMenuItem(value: 'remove', child: Text('إزالة من القائمة')),
           PopupMenuItem(value: 'delete', child: Text('حذف الملف')),
         ],

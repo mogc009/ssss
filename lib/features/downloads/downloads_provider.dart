@@ -15,6 +15,9 @@ class DownloadItem {
   final DlStatus status;
   final double progress;
   final int eta, createdAt;
+  final String afmt; // mp3 | m4a
+  final int abr; // kbps, 0 = best
+  final int item; // 1-based entry inside a multi-file post, 0 = whole link
 
   const DownloadItem({
     required this.id,
@@ -30,6 +33,9 @@ class DownloadItem {
     this.status = DlStatus.queued,
     this.progress = 0,
     this.eta = 0,
+    this.afmt = 'mp3',
+    this.abr = 0,
+    this.item = 0,
   });
 
   DownloadItem copyWith({DlStatus? status, double? progress, int? eta, String? path, String? error, bool clearError = false}) =>
@@ -47,12 +53,15 @@ class DownloadItem {
         status: status ?? this.status,
         progress: progress ?? this.progress,
         eta: eta ?? this.eta,
+        afmt: afmt,
+        abr: abr,
+        item: item,
       );
 
   Map<String, dynamic> toJson() => {
         'id': id, 'title': title, 'url': url, 'label': label, 'selector': selector, 'audio': audio,
         'createdAt': createdAt, 'thumbnail': thumbnail, 'path': path, 'error': error,
-        'status': status.name, 'progress': progress,
+        'status': status.name, 'progress': progress, 'afmt': afmt, 'abr': abr, 'item': item,
       };
 
   factory DownloadItem.fromJson(Map<String, dynamic> j) => DownloadItem(
@@ -69,6 +78,9 @@ class DownloadItem {
         status: DlStatus.values.firstWhere((s) => s.name == j['status'], orElse: () => DlStatus.paused),
         eta: (j['eta'] as num?)?.toInt() ?? 0,
         progress: (j['progress'] as num?)?.toDouble() ?? 0,
+        afmt: (j['afmt'] as String?) ?? 'mp3',
+        abr: (j['abr'] as num?)?.toInt() ?? 0,
+        item: (j['item'] as num?)?.toInt() ?? 0,
       );
 }
 
@@ -120,18 +132,62 @@ class DownloadsNotifier extends StateNotifier<List<DownloadItem>> {
     state = rows.map((s) => DownloadItem.fromJson(jsonDecode(s))).toList()
       ..sort((a,b) => b.createdAt.compareTo(a.createdAt));
   }
+  String _row(String title, String url, String? thumbnail, DownloadOption option, int item, String id, int created) =>
+      jsonEncode(DownloadItem(
+        id: id,
+        createdAt: created,
+        title: title,
+        url: url,
+        thumbnail: thumbnail,
+        audio: option.audio,
+        selector: option.selector,
+        label: option.label,
+        afmt: option.afmt,
+        abr: option.abr,
+        item: item,
+      ).toJson());
+
   Future<int> enqueueMany(List<SearchItem> items, DownloadOption option) async {
     await ready;
     final batch = <String>[];
-    for(final e in items) {
+    for (final e in items) {
       final created = DateTime.now().microsecondsSinceEpoch + _seq++;
-      batch.add(jsonEncode(DownloadItem(id: '$created', createdAt: created, title: e.title,
-        url: e.url, thumbnail: e.thumbnail, audio: option.audio, selector: option.selector, label: option.label).toJson()));
+      batch.add(_row(e.title, e.url, e.thumbnail, option, 0, '$created', created));
     }
-    return await channel.invokeMethod<int>('insert', {'rows':batch}) ?? 0;
+    return await channel.invokeMethod<int>('insert', {'rows': batch}) ?? 0;
   }
-  Future<int> enqueue({required String title, required String url, String? thumbnail, required DownloadOption option}) =>
-      enqueueMany([SearchItem(title,url,thumbnail,null,null)],option);
+
+  /// Queues one download and returns its id, or null if an identical one already exists.
+  Future<String?> enqueueOne({
+    required String title,
+    required String url,
+    String? thumbnail,
+    required DownloadOption option,
+    int item = 0,
+  }) async {
+    await ready;
+    final created = DateTime.now().microsecondsSinceEpoch + _seq++;
+    final added = await channel.invokeMethod<int>('insert', {
+      'rows': [_row(title, url, thumbnail, option, item, '$created', created)],
+    });
+    return (added ?? 0) > 0 ? '$created' : null;
+  }
+
+  Future<int> enqueue({
+    required String title,
+    required String url,
+    String? thumbnail,
+    required DownloadOption option,
+    int item = 0,
+  }) async => (await enqueueOne(title: title, url: url, thumbnail: thumbnail, option: option, item: item)) == null ? 0 : 1;
+
+  /// Updates the title/thumbnail of a queued row once the real metadata is known.
+  Future<void> retitle(String id, String title, String? thumbnail) async {
+    try {
+      await Engine.retitle(id, title, thumbnail);
+    } catch (_) {}
+  }
+
   Future<void> pause(String id) => Engine.cancel(id);
   Future<void> resume(String id) => channel.invokeMethod('resume',{'id':id});
   Future<void> remove(DownloadItem d,{bool deleteFile=false}) async {

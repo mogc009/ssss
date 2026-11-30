@@ -1,31 +1,17 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/engine/engine.dart';
 import '../../core/engine/links.dart';
+import '../../core/settings/settings_provider.dart';
+import '../browser/browser_screen.dart';
+import '../collections/collections_screen.dart';
+import '../whatsapp/status_screen.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../downloads/downloads_provider.dart';
 import '../formats/format_sheet.dart';
 import '../vault/vault_screen.dart';
-
-class _Site {
-  final String name;
-  final IconData icon;
-  final Color color;
-  const _Site(this.name, this.icon, this.color);
-}
-
-const _sites = <_Site>[
-  _Site('YouTube', Icons.smart_display_rounded, Color(0xFFFF0000)),
-  _Site('Facebook', Icons.facebook, Color(0xFF1877F2)),
-  _Site('Instagram', Icons.camera_alt_rounded, Color(0xFFE1306C)),
-  _Site('TikTok', Icons.music_note_rounded, Color(0xFF111111)),
-  _Site('X', Icons.close_rounded, Color(0xFF14171A)),
-  _Site('SoundCloud', Icons.graphic_eq_rounded, Color(0xFFFF5500)),
-  _Site('Vimeo', Icons.play_circle_fill_rounded, Color(0xFF1AB7EA)),
-  _Site('Twitch', Icons.videogame_asset_rounded, Color(0xFF9146FF)),
-  _Site('Reddit', Icons.forum_rounded, Color(0xFFFF4500)),
-];
 
 class HomeScreen extends ConsumerStatefulWidget {
   final ValueChanged<int> onGoTab;
@@ -41,7 +27,44 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   String? extract(String? text) => extractMediaLink(text);
   Future<void> _consumeShare() async {
     final url = extract(await share.invokeMethod<String>('take'));
-    if(mounted && url != null) _analyze(url);
+    if (!mounted || url == null) return;
+    final s = ref.read(settingsProvider);
+    if (s.quickShare) {
+      await _quickDownload(url);
+    } else {
+      _analyze(url);
+    }
+  }
+
+  /// Quick download from share: uses the saved quality for the current network, starts at once,
+  /// and offers a "change" action that reopens the full sheet for this link.
+  Future<void> _quickDownload(String url) async {
+    final s = ref.read(settingsProvider);
+    final n = ref.read(downloadsProvider.notifier);
+    var wifi = true;
+    try {
+      wifi = await Engine.isWifi();
+    } catch (_) {}
+    if (!wifi && s.wifiOnly) {
+      if (mounted) _analyze(url);
+      return;
+    }
+    final q = wifi ? s.quickWifi : s.quickMobile;
+    final option = DownloadOption.forQuality(q);
+    final host = Uri.tryParse(url)?.host.replaceFirst(RegExp(r'^(www|m)\.'), '') ?? url;
+    final id = await n.enqueueOne(title: host, url: url, option: option);
+    if (!mounted) return;
+    final messenger = ScaffoldMessenger.of(context);
+    if (id == null) {
+      messenger.showSnackBar(const SnackBar(content: Text('الرابط ده في قائمة التحميل بالفعل')));
+      return;
+    }
+    Engine.info(url).then((i) => n.retitle(id, i.title, i.thumbnail), onError: (Object _) {});
+    messenger.showSnackBar(SnackBar(
+      content: Text('بدأ التحميل · ${q == 'audio' ? 'صوت MP3' : (q == 'best' ? 'أعلى جودة' : '${q}p')}${wifi ? ' (واي فاي)' : ' (بيانات)'}'),
+      duration: const Duration(seconds: 6),
+      action: SnackBarAction(label: 'تغيير', onPressed: () => showFormatSheet(context, url, replaceId: id)),
+    ));
   }
 
   @override
@@ -181,13 +204,13 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         child: ListView.separated(
           scrollDirection: Axis.horizontal,
           padding: const EdgeInsets.symmetric(horizontal: Sp.lg),
-          itemCount: _sites.length,
+          itemCount: kSites.length,
           separatorBuilder: (_, __) => const SizedBox(width: Sp.md),
           itemBuilder: (context, i) {
-            final s = _sites[i];
+            final s = kSites[i];
             return InkWell(
               borderRadius: BorderRadius.circular(Rd.xl),
-              onTap: () => DownloadsNotifier.channel.invokeMethod('web','https://www.${s.name.toLowerCase()}.${s.name == 'Twitch' ? 'tv' : 'com'}/'),
+              onTap: () => openInBrowser(s.url),
               child: SizedBox(
                 width: 64,
                 child: Column(children: [
@@ -219,7 +242,21 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           leading: _icon(context, Icons.downloading_rounded),
           title: 'التحميلات',
           trailing: Icon(Icons.chevron_left_rounded, color: vk.textSecondary),
-          onTap: () => widget.onGoTab(2),
+          onTap: () => widget.onGoTab(3),
+        ),
+        VkCell(
+          leading: _icon(context, Icons.video_library_rounded),
+          title: 'مجموعاتي',
+          subtitle: 'كورسات وقوائم أوفلاين ومتابعة من آخر دقيقة',
+          trailing: Icon(Icons.chevron_left_rounded, color: vk.textSecondary),
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CollectionsScreen())),
+        ),
+        VkCell(
+          leading: _icon(context, Icons.chat_rounded),
+          title: 'حالات واتساب',
+          subtitle: 'واتساب وواتساب Business',
+          trailing: Icon(Icons.chevron_left_rounded, color: vk.textSecondary),
+          onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const StatusScreen())),
         ),
         VkCell(
           leading: _icon(context, Icons.shield_outlined),

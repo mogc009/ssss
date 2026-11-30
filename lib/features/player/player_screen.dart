@@ -12,6 +12,8 @@ class PlayerScreen extends StatefulWidget {
   final bool isFile;
   final bool audio;
   final String? thumbnail;
+  final Duration? startAt; // resume position (collections: "continue from last minute")
+  final void Function(int positionMs, int durationMs)? onProgress;
   const PlayerScreen({
     super.key,
     required this.title,
@@ -19,6 +21,8 @@ class PlayerScreen extends StatefulWidget {
     this.isFile = false,
     this.audio = false,
     this.thumbnail,
+    this.startAt,
+    this.onProgress,
   });
 
   @override
@@ -34,6 +38,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
   double _speed = 1;
   bool _landscape = false;
   bool _loop = false;
+  Timer? _report;
+
+  void _emitProgress() {
+    final cb = widget.onProgress;
+    if (cb == null || !_ready) return;
+    cb(_c.value.position.inMilliseconds, _c.value.duration.inMilliseconds);
+  }
 
   @override
   void initState() {
@@ -41,11 +52,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _c = widget.isFile
         ? VideoPlayerController.file(File(widget.source))
         : VideoPlayerController.contentUri(Uri.parse(widget.source));
-    _c.initialize().then((_) {
+    _c.initialize().then((_) async {
+      if (!mounted) return;
+      final start = widget.startAt;
+      if (start != null && start > Duration.zero && start < _c.value.duration) {
+        await _c.seekTo(start);
+      }
       if (!mounted) return;
       setState(() => _ready = true);
       _c.play();
       _scheduleHide();
+      if (widget.onProgress != null) {
+        _report = Timer.periodic(const Duration(seconds: 5), (_) => _emitProgress());
+      }
     }).catchError((Object e) {
       if (mounted) setState(() => _err = e.toString());
     });
@@ -54,6 +73,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void dispose() {
     _hide?.cancel();
+    _report?.cancel();
+    _emitProgress();
     _c.dispose();
     SystemChrome.setPreferredOrientations(DeviceOrientation.values);
     super.dispose();

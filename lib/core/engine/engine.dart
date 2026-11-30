@@ -1,4 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 
 String fmtDuration(int? s) {
@@ -22,20 +26,68 @@ String fmtBytes(int? b) {
 
 String rawError(Object e) => e is PlatformException ? (e.message ?? e.code) : e.toString();
 
-/// Short Arabic explanation for the most common failures. The raw text is always shown below it.
-String friendlyError(Object e) {
-  final l = rawError(e).toLowerCase();
+/// Maps the native update status enum to a readable Arabic message.
+/// ALREADY_UP_TO_DATE is a success state, not an error.
+String friendlyUpdate(String? status) {
+  final s = (status ?? '').toUpperCase();
+  if (s.contains('ALREADY')) return 'المحرك محدّث بالفعل ✅ مفيش تحديث جديد';
+  if (s == 'DONE') return 'تم تحديث المحرك بنجاح ✅';
+  if (s.isEmpty) return 'المحرك محدّث ✅';
+  return 'حالة المحرك: $status';
+}
+
+enum FailKind { space, format, network, login, other }
+
+FailKind failKind(String? raw) {
+  final l = (raw ?? '').toLowerCase();
+  if (l.contains('no space left') || l.contains('enospc') || l.contains('not enough space') || l.contains('disk full')) {
+    return FailKind.space;
+  }
+  if (l.contains('requested format is not available') ||
+      l.contains('format is not available') ||
+      l.contains('no video formats found') ||
+      l.contains('requested format not available')) {
+    return FailKind.format;
+  }
+  if (l.contains('sign in to confirm') ||
+      l.contains('not a bot') ||
+      l.contains('login required') ||
+      l.contains('private video') ||
+      l.contains('cookies')) {
+    return FailKind.login;
+  }
   if (l.contains('unable to resolve host') ||
       l.contains('network is unreachable') ||
       l.contains('failed to resolve') ||
       l.contains('timed out') ||
-      l.contains('connection reset')) {
-    return 'مفيش اتصال بالإنترنت أو الاتصال ضعيف';
+      l.contains('connection reset') ||
+      l.contains('connection refused') ||
+      l.contains('software caused connection abort') ||
+      l.contains('unable to download') ||
+      l.contains('read error') ||
+      l.contains('http error 5')) {
+    return FailKind.network;
   }
-  if (l.contains('sign in to confirm') || l.contains('not a bot')) {
-    return 'المنصة طلبت تأكيد إنك مش روبوت. كمّل التحقق على الموقع، وبعدها استورد cookies.txt لحسابك من الإعدادات';
+  return FailKind.other;
+}
+
+/// Short Arabic explanation for the most common failures. The raw text is always shown below it.
+String friendlyError(Object e) {
+  final raw = rawError(e);
+  final l = raw.toLowerCase();
+  switch (failKind(raw)) {
+    case FailKind.space:
+      return 'المساحة خلصت على الجهاز';
+    case FailKind.format:
+      return 'الجودة اللي اخترتها مبقتش متاحة';
+    case FailKind.network:
+      return 'مفيش اتصال بالإنترنت أو الاتصال ضعيف';
+    case FailKind.login:
+      if (l.contains('private video') || l.contains('login required')) return 'المحتوى خاص أو محتاج تسجيل دخول';
+      return 'المنصة طلبت تأكيد إنك مش روبوت. كمّل التحقق على الموقع، وبعدها استورد cookies.txt لحسابك من الإعدادات';
+    case FailKind.other:
+      break;
   }
-  if (l.contains('private video') || l.contains('login required')) return 'المحتوى خاص أو محتاج تسجيل دخول';
   if (l.contains('unsupported url')) return 'الرابط ده غير مدعوم';
   if (l.contains('video unavailable') || l.contains('not available') || l.contains('removed')) {
     return 'المحتوى غير متاح';
@@ -49,7 +101,86 @@ class DownloadOption {
   final bool audio;
   final String selector;
   final int? bytes;
-  const DownloadOption(this.label, this.audio, this.selector, [this.bytes]);
+  final int? height;
+  final String afmt; // mp3 | m4a (audio only)
+  final int abr; // audio bitrate in kbps, 0 = best
+  const DownloadOption(this.label, this.audio, this.selector, [this.bytes, this.height, this.afmt = 'mp3', this.abr = 0]);
+
+  /// Builds an option from a stored quality preference without needing to analyse the link first.
+  static DownloadOption forQuality(String q) {
+    switch (q) {
+      case 'audio':
+        return const DownloadOption('MP3 · 128K', true, 'ba/b', null, null, 'mp3', 128);
+      case 'best':
+        return const DownloadOption('أفضل جودة', false, 'bv*+ba/b');
+      default:
+        final h = int.tryParse(q) ?? 720;
+        return DownloadOption('${h}p', false, 'bv*[height<=$h]+ba/b[height<=$h]/b', null, h);
+    }
+  }
+}
+
+/// Largest video option that fits under [cap] bytes (options without a known size are skipped).
+DownloadOption? pickWithin(List<DownloadOption> opts, int cap) {
+  DownloadOption? best;
+  for (final o in opts) {
+    if (o.audio || o.bytes == null || o.bytes! > cap) continue;
+    if (best == null || (o.height ?? 0) > (best.height ?? 0)) best = o;
+  }
+  return best;
+}
+
+DownloadOption? smallestVideo(List<DownloadOption> opts) {
+  DownloadOption? best;
+  for (final o in opts) {
+    if (o.audio) continue;
+    if (best == null) {
+      best = o;
+      continue;
+    }
+    if (o.bytes != null && best.bytes != null) {
+      if (o.bytes! < best.bytes!) best = o;
+    } else if ((o.height ?? 0) < (best.height ?? 0)) {
+      best = o;
+    }
+  }
+  return best;
+}
+
+DownloadOption? bestVideo(List<DownloadOption> opts) {
+  DownloadOption? best;
+  for (final o in opts) {
+    if (o.audio) continue;
+    if (best == null || (o.height ?? 0) > (best.height ?? 0)) best = o;
+  }
+  return best;
+}
+
+/// Sensible default for a phone: the biggest option up to 480p, otherwise the smallest one.
+DownloadOption? mobileBest(List<DownloadOption> opts) {
+  DownloadOption? best;
+  for (final o in opts) {
+    if (o.audio || o.height == null || o.height! > 480) continue;
+    if (best == null || o.height! > best.height!) best = o;
+  }
+  return best ?? smallestVideo(opts);
+}
+
+class PostItem {
+  final int index;
+  final String title;
+  final String? thumbnail;
+  final bool video;
+  final int? bytes;
+  final String ext;
+  const PostItem({required this.index, required this.title, this.thumbnail, required this.video, this.bytes, this.ext = ''});
+}
+
+class Preview {
+  final String url;
+  final Map<String, String> headers;
+  final bool hls;
+  const Preview(this.url, this.headers, this.hls);
 }
 
 class MediaInfo {
@@ -57,13 +188,88 @@ class MediaInfo {
   final String? thumbnail, uploader;
   final int? duration;
   final List<DownloadOption> options;
-  MediaInfo(this.url, this.title, this.thumbnail, this.uploader, this.duration, this.options);
+  final List<PostItem> items;
+  final Preview? preview;
+  MediaInfo(this.url, this.title, this.thumbnail, this.uploader, this.duration, this.options,
+      {this.items = const [], this.preview});
+
+  static MediaInfo _post(Map<String, dynamic> j, String url, List<Map> entries) {
+    const imageExt = {'jpg', 'jpeg', 'png', 'webp', 'gif', 'heic'};
+    final items = <PostItem>[];
+    for (var i = 0; i < entries.length; i++) {
+      final e = entries[i];
+      final ext = (e['ext'] ?? '').toString().toLowerCase();
+      final vc = e['vcodec']?.toString();
+      final isImage = imageExt.contains(ext) && (vc == null || vc == 'none');
+      String? thumb = e['thumbnail']?.toString();
+      final th = e['thumbnails'];
+      if (thumb == null && th is List && th.isNotEmpty && th.last is Map) {
+        thumb = (th.last as Map)['url']?.toString();
+      }
+      if (thumb == null && isImage) thumb = e['url']?.toString();
+      items.add(PostItem(
+        index: i + 1,
+        title: (e['title'] ?? 'عنصر ${i + 1}').toString(),
+        thumbnail: thumb,
+        video: !isImage,
+        bytes: ((e['filesize'] ?? e['filesize_approx']) as num?)?.toInt(),
+        ext: ext,
+      ));
+    }
+    return MediaInfo(
+      url,
+      (j['title'] ?? 'منشور').toString(),
+      items.isEmpty ? null : items.first.thumbnail,
+      (j['uploader'] ?? j['channel'])?.toString(),
+      null,
+      const [DownloadOption('الأصلي', false, 'b')],
+      items: items,
+    );
+  }
+
+  static Preview? _pickPreview(List<Map> fmts, Map? topHeaders) {
+    Preview? best;
+    var bestScore = -1000;
+    for (final f in fmts) {
+      final u = f['url']?.toString();
+      final vc = f['vcodec']?.toString();
+      final ac = f['acodec']?.toString();
+      final proto = (f['protocol'] ?? '').toString();
+      if (u == null || !u.startsWith('http')) continue;
+      if (vc == null || vc == 'none' || ac == null || ac == 'none') continue;
+      final hls = proto.contains('m3u8');
+      if (!hls && !proto.startsWith('http')) continue;
+      final h = (f['height'] as num?)?.toInt() ?? 0;
+      var score = 100 - (h - 400).abs() ~/ 10;
+      if (hls) score -= 40;
+      if (score > bestScore) {
+        final raw = (f['http_headers'] as Map?) ?? topHeaders;
+        final headers = <String, String>{};
+        if (raw != null) {
+          raw.forEach((k, v) => headers[k.toString()] = v.toString());
+        }
+        best = Preview(u, headers, hls);
+        bestScore = score;
+      }
+    }
+    return best;
+  }
 
   factory MediaInfo.fromJson(Map<String, dynamic> j, String url) {
-    int? sizeOf(Map f) => ((f['filesize'] ?? f['filesize_approx']) as num?)?.toInt();
     final fmts = ((j['formats'] as List?) ?? const []).whereType<Map>().toList();
+    final entries = ((j['entries'] as List?) ?? const []).whereType<Map>().toList();
+    if (entries.isNotEmpty && fmts.isEmpty) return _post(j, url, entries);
 
-    int? bestAudio;
+    final dur = (j['duration'] as num?)?.toInt();
+    int? sizeOf(Map f) {
+      final s = ((f['filesize'] ?? f['filesize_approx']) as num?)?.toInt();
+      if (s != null && s > 0) return s;
+      final tbr = (f['tbr'] as num?)?.toDouble();
+      if (tbr != null && dur != null && tbr > 0) return (tbr * dur * 125).round();
+      return null;
+    }
+
+    int? bestAudio, bestM4a;
     final bestByHeight = <int, int?>{};
     for (final f in fmts) {
       final vc = f['vcodec'], ac = f['acodec'];
@@ -71,6 +277,7 @@ class MediaInfo {
       if (vc == 'none' && ac != 'none') {
         final s = sizeOf(f);
         if (s != null && (bestAudio == null || s > bestAudio)) bestAudio = s;
+        if (s != null && f['ext'] == 'm4a' && (bestM4a == null || s > bestM4a)) bestM4a = s;
       } else if (h != null && vc != 'none') {
         final s = sizeOf(f);
         final cur = bestByHeight[h];
@@ -86,8 +293,11 @@ class MediaInfo {
           false,
           'bv*[height<=$h]+ba/b[height<=$h]/b',
           bestByHeight[h] == null ? null : bestByHeight[h]! + (bestAudio ?? 0),
+          h,
         ),
-      DownloadOption('MP3 صوت', true, 'ba/b', bestAudio),
+      DownloadOption('M4A · سريع', true, 'ba[ext=m4a]/ba/b', bestM4a ?? bestAudio, null, 'm4a', 0),
+      DownloadOption('MP3 · 128K', true, 'ba/b', dur == null ? bestAudio : dur * 16000, null, 'mp3', 128),
+      DownloadOption('MP3 · 320K', true, 'ba/b', dur == null ? bestAudio : dur * 40000, null, 'mp3', 320),
     ];
     if (heights.isEmpty) {
       opts.insert(0, const DownloadOption('أفضل جودة', false, 'bv*+ba/b'));
@@ -98,8 +308,9 @@ class MediaInfo {
       (j['title'] ?? 'بدون عنوان').toString(),
       j['thumbnail']?.toString(),
       (j['uploader'] ?? j['channel'])?.toString(),
-      (j['duration'] as num?)?.toInt(),
+      dur,
       opts,
+      preview: _pickPreview(fmts, j['http_headers'] as Map?),
     );
   }
 }
@@ -119,12 +330,14 @@ class SearchItem {
     if (thumb == null && th is List && th.isNotEmpty && th.last is Map) {
       thumb = (th.last as Map)['url']?.toString();
     }
+    if (thumb == null && id != null && url.contains('youtube.com')) thumb = 'https://i.ytimg.com/vi/$id/mqdefault.jpg';
+    final d = (j['duration'] as num?)?.toInt();
     return SearchItem(
       (j['title'] ?? '').toString(),
       url,
       thumb,
       (j['uploader'] ?? j['channel'])?.toString(),
-      (j['duration'] as num?)?.toInt(),
+      (d == null || d <= 0) ? null : d,
     );
   }
 }
@@ -152,16 +365,66 @@ class EngineEvent {
       );
 }
 
+class StatusFile {
+  final String uri, name, mime;
+  final int modified, size;
+  const StatusFile(this.uri, this.name, this.mime, this.modified, this.size);
+  bool get video => mime.startsWith('video');
+  factory StatusFile.fromMap(Map m) => StatusFile(
+        m['uri'].toString(),
+        (m['name'] ?? '').toString(),
+        (m['mime'] ?? '').toString(),
+        (m['modified'] as num?)?.toInt() ?? 0,
+        (m['size'] as num?)?.toInt() ?? 0,
+      );
+}
+
+Map<String, dynamic> _parseJson(String s) => jsonDecode(s) as Map<String, dynamic>;
+
+class _CachedInfo {
+  final Future<MediaInfo> future;
+  final DateTime at;
+  _CachedInfo(this.future, this.at);
+}
+
+class _CachedSearch {
+  final List<SearchItem> items;
+  final DateTime at;
+  _CachedSearch(this.items, this.at);
+}
+
 /// Thin Dart wrapper over the native yt-dlp/FFmpeg engine (see MainActivity.kt).
 class Engine {
   static const _m = MethodChannel('vidora/engine');
   static const _e = EventChannel('vidora/progress');
 
+  static final Map<String, _CachedInfo> _infoCache = {};
+  static final Map<String, _CachedSearch> _searchCache = {};
+
   static Future<void> init() => _m.invokeMethod('init');
 
-  static Future<MediaInfo> info(String url) async {
+  static Future<Map<String, dynamic>> _decode(String s) async {
+    // Large yt-dlp dumps (hundreds of KB) are parsed off the UI isolate to avoid jank.
+    if (s.length < 60000) return _parseJson(s);
+    return compute(_parseJson, s);
+  }
+
+  static Future<MediaInfo> _fetchInfo(String url) async {
     final s = await _m.invokeMethod<String>('info', {'url': url});
-    return MediaInfo.fromJson(jsonDecode(s!) as Map<String, dynamic>, url);
+    return MediaInfo.fromJson(await _decode(s!), url);
+  }
+
+  /// Analyses a link. Results are cached for 20 minutes so re-opening the sheet is instant.
+  static Future<MediaInfo> info(String url, {bool refresh = false}) {
+    final c = _infoCache[url];
+    if (!refresh && c != null && DateTime.now().difference(c.at) < const Duration(minutes: 20)) return c.future;
+    final f = _fetchInfo(url);
+    _infoCache[url] = _CachedInfo(f, DateTime.now());
+    if (_infoCache.length > 30) _infoCache.remove(_infoCache.keys.first);
+    f.then((_) {}, onError: (Object _) {
+      if (identical(_infoCache[url]?.future, f)) _infoCache.remove(url);
+    });
+    return f;
   }
 
   static List<SearchItem> _entries(Map<String, dynamic> j) => ((j['entries'] as List?) ?? const [])
@@ -172,12 +435,51 @@ class Engine {
 
   static Future<List<SearchItem>> search(String query) async {
     final s = await _m.invokeMethod<String>('search', {'query': query});
-    return _entries(jsonDecode(s!) as Map<String, dynamic>);
+    return _entries(await _decode(s!));
+  }
+
+  /// Fast path: YouTube results come straight from an HTTP call (no Python start-up).
+  /// Falls back to yt-dlp when the fast path fails or when SoundCloud is selected.
+  static Future<List<SearchItem>> searchWeb(String q, {bool soundcloud = false}) async {
+    final key = '${soundcloud ? 'sc' : 'yt'}|${q.toLowerCase()}';
+    final hit = _searchCache[key];
+    if (hit != null && DateTime.now().difference(hit.at) < const Duration(minutes: 5)) return hit.items;
+    var items = <SearchItem>[];
+    if (!soundcloud) {
+      try {
+        final s = await _m.invokeMethod<String>('fastSearch', {'query': q});
+        final list = jsonDecode(s!) as List;
+        items = list.whereType<Map>().map(SearchItem.fromJson).where((e) => e.url.isNotEmpty).toList();
+      } catch (_) {}
+    }
+    if (items.isEmpty) items = await search('${soundcloud ? 'scsearch' : 'ytsearch'}20:$q');
+    if (items.isNotEmpty) {
+      _searchCache[key] = _CachedSearch(items, DateTime.now());
+      if (_searchCache.length > 20) _searchCache.remove(_searchCache.keys.first);
+    }
+    return items;
+  }
+
+  static Future<List<String>> suggest(String q) async {
+    final http = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+    try {
+      final req = await http.getUrl(
+        Uri.https('suggestqueries.google.com', '/complete/search', {'client': 'firefox', 'ds': 'yt', 'hl': 'ar', 'q': q}),
+      );
+      final res = await req.close().timeout(const Duration(seconds: 4));
+      final body = await utf8.decoder.bind(res).join();
+      final data = jsonDecode(body) as List;
+      return ((data[1] as List?) ?? const []).map((e) => e.toString()).take(8).toList();
+    } catch (_) {
+      return const [];
+    } finally {
+      http.close(force: true);
+    }
   }
 
   static Future<PlaylistInfo> playlist(String url) async {
     final s = await _m.invokeMethod<String>('search', {'query': url});
-    final j = jsonDecode(s!) as Map<String, dynamic>;
+    final j = await _decode(s!);
     return PlaylistInfo((j['title'] ?? 'قائمة تشغيل').toString(), _entries(j));
   }
 
@@ -202,11 +504,31 @@ class Engine {
   static Future<String?> updateEngine() => _m.invokeMethod<String>('updateEngine');
   static Future<void> requestNotifications() => _m.invokeMethod('requestNotif');
   static Future<bool> isWifi() async => (await _m.invokeMethod<bool>('isWifi')) ?? true;
+  static Future<bool> pickFolder() async => (await _m.invokeMethod<bool>('folder')) ?? false;
+  static Future<bool> pickCookies() async => (await _m.invokeMethod<bool>('cookies')) ?? false;
+  static Future<void> retitle(String id, String title, String? thumbnail) =>
+      _m.invokeMethod('retitle', {'id': id, 'title': title, 'thumbnail': thumbnail});
 
   static Future<String?> vaultAdd(String uri, String name) =>
       _m.invokeMethod<String>('vaultAdd', {'uri': uri, 'name': name});
   static Future<String?> vaultRestore(String path) => _m.invokeMethod<String>('vaultRestore', {'path': path});
   static Future<void> vaultDelete(String path) => _m.invokeMethod('vaultDelete', {'path': path});
+
+  // ---- WhatsApp statuses ----
+  static Future<Map<String, dynamic>> statusInfo(bool business) async =>
+      (await _m.invokeMapMethod<String, dynamic>('statusInfo', {'business': business})) ?? <String, dynamic>{};
+  static Future<bool> statusPick(bool business) async => (await _m.invokeMethod<bool>('statusPick', {'business': business})) ?? false;
+  static Future<void> statusReset(bool business) => _m.invokeMethod('statusReset', {'business': business});
+  static Future<List<StatusFile>> statusList(bool business) async {
+    final raw = await _m.invokeListMethod<dynamic>('statusList', {'business': business}) ?? const <dynamic>[];
+    return raw.whereType<Map>().map(StatusFile.fromMap).toList();
+  }
+
+  static Future<Uint8List?> statusThumb(String uri, bool video) =>
+      _m.invokeMethod<Uint8List>('statusThumb', {'uri': uri, 'video': video});
+  static Future<Uint8List?> statusBytes(String uri) => _m.invokeMethod<Uint8List>('statusBytes', {'uri': uri});
+  static Future<String?> statusSave(String uri, String name, String mime) =>
+      _m.invokeMethod<String>('statusSave', {'uri': uri, 'name': name, 'mime': mime});
 
   static Stream<EngineEvent> get progress =>
       _e.receiveBroadcastStream().map((e) => EngineEvent.fromMap(e as Map));
