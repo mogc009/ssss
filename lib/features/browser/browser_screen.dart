@@ -4,23 +4,23 @@ import '../../core/theme/vk_tokens.dart';
 import '../formats/format_sheet.dart';
 
 class SiteShortcut {
-  final String name, url;
+  final String id, name, url;
   final IconData icon;
   final Color color;
-  const SiteShortcut(this.name, this.url, this.icon, this.color);
+  const SiteShortcut(this.id, this.name, this.url, this.icon, this.color);
 }
 
 const kSites = <SiteShortcut>[
-  SiteShortcut('YouTube', 'https://m.youtube.com/', Icons.smart_display_rounded, Color(0xFFFF0000)),
-  SiteShortcut('Facebook', 'https://m.facebook.com/', Icons.facebook, Color(0xFF1877F2)),
-  SiteShortcut('Instagram', 'https://www.instagram.com/', Icons.camera_alt_rounded, Color(0xFFE1306C)),
-  SiteShortcut('TikTok', 'https://www.tiktok.com/', Icons.music_note_rounded, Color(0xFF111111)),
-  SiteShortcut('X', 'https://x.com/', Icons.close_rounded, Color(0xFF14171A)),
-  SiteShortcut('SoundCloud', 'https://m.soundcloud.com/', Icons.graphic_eq_rounded, Color(0xFFFF5500)),
-  SiteShortcut('Vimeo', 'https://vimeo.com/', Icons.play_circle_fill_rounded, Color(0xFF1AB7EA)),
-  SiteShortcut('Dailymotion', 'https://www.dailymotion.com/', Icons.ondemand_video_rounded, Color(0xFF0066DC)),
-  SiteShortcut('Twitch', 'https://m.twitch.tv/', Icons.videogame_asset_rounded, Color(0xFF9146FF)),
-  SiteShortcut('Reddit', 'https://www.reddit.com/', Icons.forum_rounded, Color(0xFFFF4500)),
+  SiteShortcut('youtube', 'YouTube', 'https://m.youtube.com/', Icons.smart_display_rounded, Color(0xFFFF0000)),
+  SiteShortcut('facebook', 'Facebook', 'https://m.facebook.com/', Icons.facebook, Color(0xFF1877F2)),
+  SiteShortcut('instagram', 'Instagram', 'https://www.instagram.com/', Icons.camera_alt_rounded, Color(0xFFE1306C)),
+  SiteShortcut('tiktok', 'TikTok', 'https://www.tiktok.com/', Icons.music_note_rounded, Color(0xFF111111)),
+  SiteShortcut('x', 'X', 'https://x.com/', Icons.close_rounded, Color(0xFF14171A)),
+  SiteShortcut('soundcloud', 'SoundCloud', 'https://m.soundcloud.com/', Icons.graphic_eq_rounded, Color(0xFFFF5500)),
+  SiteShortcut('vimeo', 'Vimeo', 'https://vimeo.com/', Icons.play_circle_fill_rounded, Color(0xFF1AB7EA)),
+  SiteShortcut('dailymotion', 'Dailymotion', 'https://www.dailymotion.com/', Icons.ondemand_video_rounded, Color(0xFF0066DC)),
+  SiteShortcut('twitch', 'Twitch', 'https://m.twitch.tv/', Icons.videogame_asset_rounded, Color(0xFF9146FF)),
+  SiteShortcut('reddit', 'Reddit', 'https://www.reddit.com/', Icons.forum_rounded, Color(0xFFFF4500)),
 ];
 
 class BrowserRequest {
@@ -53,7 +53,8 @@ bool looksLikeMedia(String url) {
 }
 
 class BrowserScreen extends StatefulWidget {
-  const BrowserScreen({super.key});
+  final VoidCallback? onClose;
+  const BrowserScreen({super.key, this.onClose});
   @override
   State<BrowserScreen> createState() => BrowserScreenState();
 }
@@ -146,37 +147,31 @@ class BrowserScreenState extends State<BrowserScreen> {
     _wc.loadRequest(target);
   }
 
-  /// Back inside the page first; at the first page return to the browser home.
+  /// Back inside the page when possible; false means "nothing left to go back to" (the host closes the browser).
   Future<bool> goBackIfPossible() async {
     if (_url == null) return false;
     if (await _wc.canGoBack()) {
       await _wc.goBack();
       return true;
     }
-    if (mounted) {
-      setState(() {
-        _url = null;
-        _addr.clear();
-      });
-    }
-    return true;
+    return false;
+  }
+
+  Future<void> _back() async {
+    if (!await goBackIfPossible()) widget.onClose?.call();
   }
 
   @override
   Widget build(BuildContext context) {
     final vk = context.vk;
-    final top = MediaQuery.of(context).padding.top; // 0 when hosted inside Discover
+    final top = MediaQuery.of(context).padding.top;
     final media = _url != null && looksLikeMedia(_url!);
-    return Column(children: [
+    return Material(color: vk.bg, child: Column(children: [
       Container(
         padding: EdgeInsets.fromLTRB(Sp.sm, top + Sp.sm, Sp.sm, Sp.sm),
         decoration: BoxDecoration(color: vk.surface, border: Border(bottom: BorderSide(color: vk.separator, width: 0.5))),
         child: Row(children: [
-          IconButton(
-            tooltip: 'رجوع',
-            icon: const Icon(Icons.arrow_back_rounded),
-            onPressed: _url == null ? null : goBackIfPossible,
-          ),
+          IconButton(tooltip: 'رجوع', icon: const Icon(Icons.arrow_back_rounded), onPressed: _back),
           Expanded(
             child: TextField(
               controller: _addr,
@@ -205,12 +200,13 @@ class BrowserScreenState extends State<BrowserScreen> {
             icon: const Icon(Icons.refresh_rounded),
             onPressed: _url == null ? null : () => _wc.reload(),
           ),
+          IconButton(tooltip: 'إغلاق', icon: const Icon(Icons.close_rounded), onPressed: widget.onClose),
         ]),
       ),
       if (_url != null && _loading) LinearProgressIndicator(value: _progress <= 0 ? null : _progress / 100, minHeight: 2),
       Expanded(
         child: _url == null
-            ? _home(vk)
+            ? const Center(child: CircularProgressIndicator())
             : Stack(children: [
                 WebViewWidget(controller: _wc),
                 PositionedDirectional(
@@ -236,38 +232,6 @@ class BrowserScreenState extends State<BrowserScreen> {
                 ),
               ]),
       ),
-    ]);
-  }
-
-  Widget _home(VkTokens vk) {
-    return ListView(padding: const EdgeInsets.all(Sp.lg), children: [
-      Text('تصفّح وحمّل من أي موقع', style: context.tt.titleLarge),
-      const SizedBox(height: 4),
-      Text('افتح أي موقع من هنا، وبمجرد ما توصل لفيديو أو أغنية اضغط زر «تحميل» وهتختار الجودة.', style: context.tt.bodyMedium?.copyWith(color: vk.textSecondary)),
-      const SizedBox(height: Sp.xl),
-      GridView.builder(
-        shrinkWrap: true,
-        physics: const NeverScrollableScrollPhysics(),
-        itemCount: kSites.length,
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 4, mainAxisSpacing: Sp.lg, crossAxisSpacing: Sp.sm, childAspectRatio: 0.85),
-        itemBuilder: (_, i) {
-          final s = kSites[i];
-          return InkWell(
-            borderRadius: BorderRadius.circular(Rd.xl),
-            onTap: () => _open(s.url),
-            child: Column(mainAxisSize: MainAxisSize.min, children: [
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(color: s.color.withAlpha(34), shape: BoxShape.circle),
-                child: Icon(s.icon, color: s.color, size: 28),
-              ),
-              const SizedBox(height: 6),
-              Text(s.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.labelSmall),
-            ]),
-          );
-        },
-      ),
-    ]);
+    ]));
   }
 }

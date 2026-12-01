@@ -12,7 +12,7 @@ class AppSettings {
   final String quickMobile; // quality used by quick share on mobile data
 
   const AppSettings({
-    this.themeMode = ThemeMode.system,
+    this.themeMode = ThemeMode.dark,
     this.maxConcurrent = 2,
     this.wifiOnly = false,
     this.quality = '720',
@@ -51,7 +51,7 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     final p = await SharedPreferences.getInstance();
     final tm = p.getString('theme_mode');
     state = AppSettings(
-      themeMode: ThemeMode.values.firstWhere((m) => m.name == tm, orElse: () => ThemeMode.system),
+      themeMode: ThemeMode.values.firstWhere((m) => m.name == tm, orElse: () => ThemeMode.dark),
       maxConcurrent: p.getInt('max_concurrent') ?? 2,
       wifiOnly: p.getBool('wifi_only') ?? false,
       quality: p.getString('quality') ?? '720',

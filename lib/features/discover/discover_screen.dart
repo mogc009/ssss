@@ -1,10 +1,9 @@
 import 'package:flutter/material.dart';
-import '../../core/theme/vk_tokens.dart';
-import '../../core/widgets/components.dart';
 import '../browser/browser_screen.dart';
 import '../search/search_screen.dart';
 
-/// Discover = search + in-app browser in one tab (the browser is only built the first time it is opened).
+/// Discover = ONE screen: a search box that also opens sites. The in-app browser slides over it
+/// (kept alive once opened, so closing and reopening a page is instant).
 class DiscoverScreen extends StatefulWidget {
   const DiscoverScreen({super.key});
   @override
@@ -12,8 +11,8 @@ class DiscoverScreen extends StatefulWidget {
 }
 
 class DiscoverScreenState extends State<DiscoverScreen> {
-  int _tab = 0;
   bool _browserBuilt = false;
+  bool _browserOpen = false;
   final _browser = GlobalKey<BrowserScreenState>();
 
   @override
@@ -32,43 +31,37 @@ class DiscoverScreenState extends State<DiscoverScreen> {
   void _onRequest() {
     if (browserRequest.value == null || !mounted) return;
     setState(() {
-      _tab = 1;
       _browserBuilt = true;
+      _browserOpen = true;
     });
   }
 
-  void _select(int i) => setState(() {
-        _tab = i;
-        if (i == 1) _browserBuilt = true;
-      });
+  void _closeBrowser() {
+    if (mounted) setState(() => _browserOpen = false);
+  }
 
-  /// Back inside the browser first; from the browser's home return to search; then let the shell handle it.
+  /// Back inside the page first; then close the browser; then let the shell handle it.
   Future<bool> goBackIfPossible() async {
-    if (_tab != 1) return false;
+    if (!_browserOpen) return false;
     if (await (_browser.currentState?.goBackIfPossible() ?? Future<bool>.value(false))) return true;
-    setState(() => _tab = 0);
+    _closeBrowser();
     return true;
   }
 
   @override
   Widget build(BuildContext context) {
-    final vk = context.vk;
-    return Column(children: [
-      Container(
-        color: vk.surface,
-        padding: EdgeInsets.only(top: MediaQuery.of(context).padding.top),
-        child: VkTabs(labels: const ['بحث', 'تصفّح'], index: _tab, onChanged: _select),
-      ),
-      Expanded(
-        child: MediaQuery.removePadding(
-          context: context,
-          removeTop: true,
-          child: IndexedStack(index: _tab, children: [
-            const SearchScreen(),
-            _browserBuilt ? BrowserScreen(key: _browser) : const SizedBox.shrink(),
-          ]),
+    return Stack(children: [
+      const Positioned.fill(child: SearchScreen()),
+      if (_browserBuilt)
+        Positioned.fill(
+          child: Offstage(
+            offstage: !_browserOpen,
+            child: TickerMode(
+              enabled: _browserOpen,
+              child: BrowserScreen(key: _browser, onClose: _closeBrowser),
+            ),
+          ),
         ),
-      ),
     ]);
   }
 }

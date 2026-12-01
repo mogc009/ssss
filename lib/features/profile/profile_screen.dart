@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
 import '../../core/theme/vk_tokens.dart';
+import '../../core/widgets/brand_icons.dart';
 import '../../core/widgets/components.dart';
 import '../collections/collections_screen.dart';
 import '../downloads/downloads_provider.dart';
@@ -120,12 +121,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: Sp.lg),
             child: Row(children: [
-              Container(
-                width: 56,
-                height: 56,
-                decoration: BoxDecoration(color: vk.primary, shape: BoxShape.circle),
-                child: Icon(Icons.download_rounded, color: vk.onPrimary, size: 28),
-              ),
+              const BrandMark(size: 56),
               const SizedBox(width: Sp.lg),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

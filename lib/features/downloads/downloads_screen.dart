@@ -16,8 +16,6 @@ class DownloadsScreen extends ConsumerStatefulWidget {
 }
 
 class _DownloadsScreenState extends ConsumerState<DownloadsScreen> with WidgetsBindingObserver {
-  String filter='';
-  bool newest=true;
   final selected=<String>{};
   int bytes=0;
   @override void initState(){super.initState(); WidgetsBinding.instance.addObserver(this);}
@@ -46,22 +44,35 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> with WidgetsB
     final all = ref.watch(downloadsProvider);
     final active = all.where((d) => d.status != DlStatus.done).toList();
     final finished = all.where((d) => d.status == DlStatus.done).toList();
-    final list = _tab == 0 ? active : finished.where((d)=>d.title.toLowerCase().contains(filter.toLowerCase())).toList();
-    if(_tab==1 && !newest) list.sort((a,b)=>a.createdAt.compareTo(b.createdAt));
+    final list = _tab == 0 ? active : finished;
+    final vk = context.vk;
 
     return Column(children: [
-      const PanelHeader(title: 'التحميلات'),
-      VkTabs(
-        labels: ['الجارية (${active.length})', 'المكتملة (${finished.length})'],
-        index: _tab,
-        onChanged: (i) {setState(() => _tab = i); if(i==1) inspect();},
+      // no title header: the tabs sit directly under the status bar
+      Container(
+        color: vk.surface,
+        padding: EdgeInsets.only(top: MediaQuery.of(context).padding.top + Sp.xs),
+        child: VkTabs(
+          labels: ['الجارية (${active.length})', 'المكتملة (${finished.length})'],
+          index: _tab,
+          onChanged: (i) {setState(() => _tab = i); if(i==1) inspect();},
+        ),
       ),
-      if(_tab==1) Row(children:[
-        Expanded(child:TextField(decoration:const InputDecoration(hintText:'فلترة بالعنوان'),onChanged:(v)=>setState(()=>filter=v))),
-        Text(bytes==0?'0 B':fmtBytes(bytes)),
-        IconButton(tooltip:'ترتيب حسب التاريخ',icon:const Icon(Icons.sort),onPressed:()=>setState(()=>newest=!newest)),
-        if(selected.isNotEmpty) IconButton(icon:const Icon(Icons.delete),onPressed:()=>deleteSelected(finished)),
-      ]),
+      if(_tab==1 && (finished.isNotEmpty || selected.isNotEmpty))
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.sm, Sp.sm, 0),
+          child: Row(children:[
+            Icon(Icons.sd_storage_outlined, size: 16, color: vk.textTertiary),
+            const SizedBox(width: Sp.xs),
+            Text(bytes==0?'0 B':fmtBytes(bytes), style: context.tt.bodySmall),
+            const Spacer(),
+            if(selected.isNotEmpty) TextButton.icon(
+              onPressed:()=>deleteSelected(finished),
+              icon: Icon(Icons.delete_outline_rounded, size: 18, color: vk.danger),
+              label: Text('حذف (${selected.length})', style: TextStyle(color: vk.danger)),
+            ),
+          ]),
+        ),
       Expanded(
         child: list.isEmpty
             ? EmptyState(

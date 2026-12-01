@@ -126,16 +126,22 @@ class _Tabbar extends StatelessWidget {
                 child: InkWell(
                   onTap: () => onTap(i),
                   child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    AnimatedScale(
-                      scale: i == index ? 1.1 : 1.0,
+                    AnimatedContainer(
                       duration: Mo.toggle,
-                      curve: Curves.easeOutBack,
+                      curve: Curves.easeOut,
+                      width: i == index ? 56 : 40,
+                      height: 30,
+                      decoration: BoxDecoration(
+                        color: i == index ? vk.primaryTint : Colors.transparent,
+                        borderRadius: BorderRadius.circular(Rd.pill),
+                      ),
+                      alignment: Alignment.center,
                       child: Badge(
                         isLabelVisible: i == 2 && badgeOnDownloads > 0,
                         label: Text('$badgeOnDownloads'),
                         child: Icon(
                           i == index ? _items[i].$2 : _items[i].$1,
-                          size: 24,
+                          size: 23,
                           color: i == index ? vk.accent : vk.textTertiary,
                         ),
                       ),

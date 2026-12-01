@@ -544,7 +544,9 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     private fun statusKey(business:Boolean)=if(business) "wab_tree" else "wa_tree"
     fun statusInfo(business:Boolean):Map<String,Any?> {
         val pkg=if(business) "com.whatsapp.w4b" else "com.whatsapp"
-        val installed=try { packageManager.getPackageInfo(pkg,0); true } catch(e:Exception) { false }
+        // Package visibility (Android 11+) can hide an installed app: also try the launch intent and the saved folder grant.
+        val installed=try { packageManager.getPackageInfo(pkg,0); true } catch(e:Exception) { false } ||
+            packageManager.getLaunchIntentForPackage(pkg)!=null || prefs.getString(statusKey(business),null)!=null
         return mapOf("installed" to installed,"access" to (prefs.getString(statusKey(business),null)!=null),"sdk" to Build.VERSION.SDK_INT)
     }
     fun statusReset(business:Boolean) { prefs.edit().remove(statusKey(business)).apply() }

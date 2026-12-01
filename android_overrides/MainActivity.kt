@@ -171,7 +171,7 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                 }
-                "options" -> result.success(mapOf("rate" to prefs.getInt("rate",0),"subs" to prefs.getBoolean("subs",false),"tree" to prefs.getString("tree",null),"cookies" to File(filesDir,"cookies.txt").isFile))
+                "options" -> result.success(mapOf("abi" to (Build.SUPPORTED_ABIS.firstOrNull() ?: ""),"rate" to prefs.getInt("rate",0),"subs" to prefs.getBoolean("subs",false),"tree" to prefs.getString("tree",null),"cookies" to File(filesDir,"cookies.txt").isFile))
                 "rate" -> { prefs.edit().putInt("rate",(call.arguments as Int).coerceIn(0,100000)).apply(); result.success(true) }
                 "subs" -> { prefs.edit().putBoolean("subs",call.arguments as Boolean).apply(); result.success(true) }
                 "clearCookies" -> { File(filesDir,"cookies.txt").delete(); result.success(true) }

@@ -1,6 +1,7 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../theme/vk_tokens.dart';
+import 'brand_icons.dart';
 
 /// VK-style panel header: centered title, hairline separator, handles the status-bar inset.
 class PanelHeader extends StatelessWidget {
@@ -307,6 +308,10 @@ class MediaThumb extends StatelessWidget {
             CachedNetworkImage(
               imageUrl: url!,
               fit: BoxFit.cover,
+              // decode at display size only (less RAM, faster scrolling) and skip the cross-fade
+              memCacheWidth: (width * MediaQuery.devicePixelRatioOf(context)).round(),
+              fadeInDuration: const Duration(milliseconds: 90),
+              fadeOutDuration: Duration.zero,
               placeholder: (_, __) => placeholder,
               errorWidget: (_, __, ___) => placeholder,
             ),
@@ -351,6 +356,53 @@ class EmptyState extends StatelessWidget {
           Text(subtitle, textAlign: TextAlign.center, style: context.tt.bodyMedium?.copyWith(color: vk.textSecondary)),
           if (action != null) ...[const SizedBox(height: Sp.lg), action!],
         ]),
+      ),
+    );
+  }
+}
+
+
+/// Brand tile with a staggered entrance and a press-down animation.
+class SiteTile extends StatefulWidget {
+  final String id, name;
+  final VoidCallback onTap;
+  final int index;
+  final double logo;
+  const SiteTile({super.key, required this.id, required this.name, required this.onTap, this.index = 0, this.logo = 54});
+  @override
+  State<SiteTile> createState() => _SiteTileState();
+}
+
+class _SiteTileState extends State<SiteTile> {
+  bool _down = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final vk = context.vk;
+    return TweenAnimationBuilder<double>(
+      tween: Tween(begin: 0, end: 1),
+      duration: Duration(milliseconds: 260 + widget.index * 40),
+      curve: Curves.easeOutCubic,
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTapDown: (_) => setState(() => _down = true),
+        onTapUp: (_) => setState(() => _down = false),
+        onTapCancel: () => setState(() => _down = false),
+        onTap: widget.onTap,
+        child: AnimatedScale(
+          scale: _down ? 0.9 : 1,
+          duration: Mo.press,
+          curve: Curves.easeOut,
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            SiteLogo(widget.id, size: widget.logo),
+            const SizedBox(height: 6),
+            Text(widget.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.labelSmall?.copyWith(color: vk.textSecondary)),
+          ]),
+        ),
+      ),
+      builder: (context, v, child) => Opacity(
+        opacity: v,
+        child: Transform.scale(scale: 0.8 + 0.2 * v, child: child),
       ),
     );
   }

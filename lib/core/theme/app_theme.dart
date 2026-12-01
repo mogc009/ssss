@@ -51,7 +51,7 @@ ThemeData buildTheme(Brightness b) {
   return ThemeData(
     useMaterial3: true,
     brightness: b,
-    fontFamily: 'Roboto',
+    fontFamily: 'IBMPlex',
     scaffoldBackgroundColor: vk.bg,
     colorScheme: scheme,
     textTheme: vkTextTheme(vk),
@@ -114,7 +114,7 @@ ThemeData buildTheme(Brightness b) {
       behavior: SnackBarBehavior.floating,
       backgroundColor: vk.surfaceAlt,
       actionTextColor: vk.accent,
-      contentTextStyle: TextStyle(fontFamily: 'Roboto', fontSize: 14, color: vk.text),
+      contentTextStyle: TextStyle(fontFamily: 'IBMPlex', fontSize: 14, color: vk.text),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Rd.lg)),
     ),
     popupMenuTheme: PopupMenuThemeData(

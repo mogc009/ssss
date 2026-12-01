@@ -5,8 +5,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 ANDROID = ROOT / "android"
 PKG = "com.vidora.vidora"
 YTDL = "0.18.1"
-# Only ship the CPU architectures we need: every extra ABI duplicates python + ffmpeg (~40 MB each).
-ABIS = [a.strip() for a in os.environ.get("IBETOO_ABIS", "arm64-v8a").split(",") if a.strip()]
+# ABIs are chosen when gradle runs (IBETOO_ABIS env var): one APK per CPU family keeps each download small.
 
 # 1) Kotlin sources
 kotlin_root = ANDROID / "app/src/main/kotlin"
@@ -62,11 +61,19 @@ for version in (26,33):
     folder=res/f"mipmap-anydpi-v{version}"
     folder.mkdir(exist_ok=True)
     mono='<monochrome android:drawable="@drawable/ibetoo_mark"/>' if version==33 else ''
-    (folder/"ic_launcher.xml").write_text('<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@android:color/white"/><foreground android:drawable="@drawable/ibetoo_mark"/>'+mono+'</adaptive-icon>')
+    (folder/"ic_launcher.xml").write_text('<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@color/ibetoo_bg"/><foreground android:drawable="@drawable/ibetoo_mark"/>'+mono+'</adaptive-icon>')
+(res/"values").mkdir(exist_ok=True)
+(res/"values/ibetoo_colors.xml").write_text('<?xml version="1.0" encoding="utf-8"?><resources><color name="ibetoo_bg">#FCD535</color></resources>')
 (res/"drawable").mkdir(exist_ok=True)
-(res/"drawable/ibetoo_mark.xml").write_text('<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108"><path android:fillColor="#1877F2" android:pathData="M48,28h12v24h12L54,71 36,52h12z M32,73h44v7H32z"/></vector>')
-if "<queries>" not in t:
-    t = t.replace("<application", '<queries><package android:name="com.whatsapp"/><package android:name="com.whatsapp.w4b"/></queries><application', 1)
+# Same glyph as lib/core/widgets/brand_icons.dart (BrandMark): download arrow over a base line, scaled into the adaptive safe zone.
+(res/"drawable/ibetoo_mark.xml").write_text('<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108"><path android:fillColor="#181A20" android:pathData="M48,28h12v24h12L54,71 36,52h12z M32,73h44v7H32z"/></vector>')
+wa_pkgs = '<package android:name="com.whatsapp"/><package android:name="com.whatsapp.w4b"/>'
+if "com.whatsapp.w4b" not in t:
+    if "<queries>" in t:
+        # the Flutter template already ships a <queries> block: extend it instead of skipping
+        t = t.replace("<queries>", "<queries>" + wa_pkgs, 1)
+    else:
+        t = t.replace("<application", "<queries>" + wa_pkgs + "</queries><application", 1)
 mf.write_text(t, encoding="utf-8")
 
 # 4) Gradle (Kotlin DSL or Groovy)
@@ -143,17 +150,16 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 """
-    abi_list = ", ".join('"%s"' % a for a in ABIS)
     extra += '''
 android {
     defaultConfig {
         ndk {
             abiFilters.clear()
-            abiFilters.addAll(listOf(%s))
+            abiFilters.addAll((System.getenv("IBETOO_ABIS") ?: "arm64-v8a").split(",").map { it.trim() }.filter { it.isNotEmpty() })
         }
     }
 }
-''' % abi_list
+'''
     g.write_text(s + extra, encoding="utf-8")
     print("patched", g)
     break

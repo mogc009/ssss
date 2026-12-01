@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -13,7 +14,7 @@ class StatusScreen extends StatefulWidget {
   State<StatusScreen> createState() => _StatusScreenState();
 }
 
-class _StatusScreenState extends State<StatusScreen> {
+class _StatusScreenState extends State<StatusScreen> with WidgetsBindingObserver {
   int _src = 0; // 0 WhatsApp, 1 WhatsApp Business
   int _type = 0; // 0 images, 1 videos
   bool _loading = false;
@@ -22,24 +23,46 @@ class _StatusScreenState extends State<StatusScreen> {
   final _errors = <int, String>{};
   final _thumbs = <String, Future<Uint8List?>>{};
   final _sel = <String>{};
+  Timer? _sync;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+    // keep in sync with WhatsApp while this screen is open (new statuses appear without pull-to-refresh)
+    _sync = Timer.periodic(const Duration(seconds: 12), (_) {
+      if (mounted && !_loading && _sel.isEmpty && _lists[_src] != null) _load(silent: true);
+    });
   }
 
-  Future<void> _load() async {
+  @override
+  void dispose() {
+    _sync?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // coming back from WhatsApp: refresh right away
+    if (state == AppLifecycleState.resumed && mounted) _load(silent: true);
+  }
+
+  Future<void> _load({bool silent = false}) async {
     final src = _src;
     final business = src == 1;
-    setState(() {
-      _loading = true;
-      _errors.remove(src);
-    });
+    if (!silent) {
+      setState(() {
+        _loading = true;
+        _errors.remove(src);
+      });
+    }
     try {
       final info = await Engine.statusInfo(business);
       _info[src] = info;
-      if (info['access'] == true && info['installed'] != false) {
+      // a saved folder grant is enough: never block on the "installed" flag (Android can hide other apps)
+      if (info['access'] == true) {
         _lists[src] = await Engine.statusList(business);
       } else {
         _lists.remove(src);
@@ -52,7 +75,7 @@ class _StatusScreenState extends State<StatusScreen> {
         try {
           await Engine.statusReset(business);
         } catch (_) {}
-      } else {
+      } else if (!silent) {
         _errors[src] = raw;
       }
     }
@@ -172,11 +195,12 @@ class _StatusScreenState extends State<StatusScreen> {
         itemBuilder: (_, __) => const VkSkeleton(height: 100, radius: Rd.lg),
       );
     }
-    if (info != null && info['installed'] == false) {
+    if (info != null && info['installed'] == false && list == null) {
       return EmptyState(
         icon: Icons.phonelink_erase_rounded,
-        title: '$name مش متسطب',
-        subtitle: 'التطبيق ده مش موجود على جهازك، فمفيش حالات نعرضها.',
+        title: 'مش قادرين نلاقي $name',
+        subtitle: 'لو $name متسطب عندك، اختار مجلد الحالات بنفسك وهنعرضها.',
+        action: VkButton(label: 'اختيار المجلد', icon: Icons.folder_open_rounded, expand: false, onPressed: _pick),
       );
     }
     if (list == null) {
