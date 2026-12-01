@@ -67,28 +67,30 @@ for version in (26,33):
 (res/"drawable").mkdir(exist_ok=True)
 # Same glyph as lib/core/widgets/brand_icons.dart (BrandMark): download arrow over a base line, scaled into the adaptive safe zone.
 (res/"drawable/ibetoo_mark.xml").write_text('<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108"><path android:fillColor="#181A20" android:pathData="M48,28h12v24h12L54,71 36,52h12z M32,73h44v7H32z"/></vector>')
-# Video player icons (Material glyphs as tiny vectors: sharp on every screen, a few hundred bytes each).
+# Video player icons: the same SVG glyphs as the Flutter icon set (lib/core/icons/vk_icons.dart),
+# written as stroke vector drawables so the native player and the app look like one product.
+import re as _re
+_dart = (ROOT / "lib/core/icons/vk_icons.dart").read_text(encoding="utf-8")
+_glyphs = {}
+for _m in _re.finditer(r"static const (\w+) = VIcon\('([^']*)'(?:, mode: IcoMode\.(\w+))?(?:, w: ([\d.]+))?", _dart):
+    _glyphs[_m.group(1)] = (_m.group(2), _m.group(3) or "line", _m.group(4) or "1.8")
 PLAYER_ICONS = {
-    "ib_play": "M8,5v14l11,-7z",
-    "ib_pause": "M6,19h4V5H6V19zM14,5v14h4V5H14z",
-    "ib_prev": "M6,6h2v12H6zM9.5,12l8.5,6V6z",
-    "ib_next": "M6,18l8.5,-6L6,6V18zM16,6v12h2V6H16z",
-    "ib_replay": "M12,5V1L7,6l5,5V7c3.31,0 6,2.69 6,6s-2.69,6 -6,6s-6,-2.69 -6,-6H4c0,4.42 3.58,8 8,8s8,-3.58 8,-8S16.42,5 12,5zM10.9,16H10v-3.3L9,13v-0.7l1.8,-0.6h0.1V16zM15.2,14.2c0,1.2 -0.6,1.9 -1.5,1.9s-1.5,-0.7 -1.5,-1.9v-0.7c0,-1.2 0.6,-1.9 1.5,-1.9s1.5,0.7 1.5,1.9z",
-    "ib_forward": "M12,5V1l5,5l-5,5V7c-3.31,0 -6,2.69 -6,6s2.69,6 6,6s6,-2.69 6,-6h2c0,4.42 -3.58,8 -8,8s-8,-3.58 -8,-8S7.58,5 12,5zM10.9,16H10v-3.3L9,13v-0.7l1.8,-0.6h0.1V16zM15.2,14.2c0,1.2 -0.6,1.9 -1.5,1.9s-1.5,-0.7 -1.5,-1.9v-0.7c0,-1.2 0.6,-1.9 1.5,-1.9s1.5,0.7 1.5,1.9z",
-    "ib_back": "M20,11H7.83l5.59,-5.59L12,4l-8,8l8,8l1.41,-1.41L7.83,13H20V11z",
-    "ib_lock": "M18,8h-1V6c0,-2.76 -2.24,-5 -5,-5S7,3.24 7,6v2H6c-1.1,0 -2,0.9 -2,2v10c0,1.1 0.9,2 2,2h12c1.1,0 2,-0.9 2,-2V10C20,8.9 19.1,8 18,8zM9,6c0,-1.66 1.34,-3 3,-3s3,1.34 3,3v2H9V6zM12,17c-1.1,0 -2,-0.9 -2,-2s0.9,-2 2,-2s2,0.9 2,2S13.1,17 12,17z",
-    "ib_pip": "M19,7h-8v6h8V7zM21,3H3C1.9,3 1,3.9 1,5v14c0,1.1 0.9,2 2,2h18c1.1,0 2,-0.9 2,-2V5C23,3.9 22.1,3 21,3zM21,19H3V5h18V19z",
-    "ib_headphones": "M12,1c-4.97,0 -9,4.03 -9,9v7c0,1.66 1.34,3 3,3h3v-8H5v-2c0,-3.87 3.13,-7 7,-7s7,3.13 7,7v2h-4v8h3c1.66,0 3,-1.34 3,-3v-7C21,5.03 16.97,1 12,1z",
-    "ib_aspect": "M19,12h-2v3h-3v2h5V12zM7,9h3V7H5v5h2V9zM21,3H3C1.9,3 1,3.9 1,5v14c0,1.1 0.9,2 2,2h18c1.1,0 2,-0.9 2,-2V5C23,3.9 22.1,3 21,3zM21,19H3V5h18V19z",
-    "ib_rotate": "M16.48,2.52c3.27,1.55 5.61,4.72 5.97,8.48h1.5C23.44,4.84 18.29,0 12,0l-0.66,0.03l3.81,3.81zM10.23,1.75c-0.59,-0.59 -1.54,-0.59 -2.12,0L1.75,8.11c-0.59,0.59 -0.59,1.54 0,2.12l12.02,12.02c0.59,0.59 1.54,0.59 2.12,0l6.36,-6.36c0.59,-0.59 0.59,-1.54 0,-2.12zM14.83,21.19L2.81,9.17l6.36,-6.36l12.02,12.02zM7.52,21.48C4.25,19.94 1.91,16.76 1.55,13H0.05C0.56,19.16 5.71,24 12,24l0.66,-0.03l-3.81,-3.81z",
-    "ib_repeat": "M7,7h10v3l4,-4l-4,-4v3H5v6h2V7zM17,17H7v-3l-4,4l4,4v-3h12v-6h-2V17z",
-    "ib_repeat_one": "M7,7h10v3l4,-4l-4,-4v3H5v6h2V7zM17,17H7v-3l-4,4l4,4v-3h12v-6h-2V17zM13,15V9h-1l-2,1v1h1.5v4H13z",
+    "ib_play": "play_arrow_rounded", "ib_pause": "pause_rounded", "ib_prev": "skip_previous_rounded",
+    "ib_next": "skip_next_rounded", "ib_replay": "replay_10_rounded", "ib_forward": "forward_10_rounded",
+    "ib_back": "arrow_back_rounded", "ib_lock": "lock_rounded", "ib_pip": "pip_rounded",
+    "ib_headphones": "headphones_rounded", "ib_aspect": "aspect_rounded", "ib_rotate": "screen_rotation_rounded",
+    "ib_repeat": "repeat_rounded", "ib_repeat_one": "repeat_one_rounded", "ib_cc": "subtitles_rounded",
+    "ib_close": "close_rounded", "ib_speed": "speed_rounded",
 }
 (res/"drawable").mkdir(exist_ok=True)
-for icon_name, path_data in PLAYER_ICONS.items():
+for icon_name, glyph in PLAYER_ICONS.items():
+    path_data, mode, width = _glyphs[glyph]
+    fill = '#FFFFFFFF' if mode in ("solid", "fill") else '@android:color/transparent'
+    stroke = '' if mode == "fill" else ' android:strokeColor="#FFFFFFFF" android:strokeWidth="' + width + '" android:strokeLineCap="round" android:strokeLineJoin="round"'
     (res/"drawable"/f"{icon_name}.xml").write_text(
         '<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" '
-        'android:viewportWidth="24" android:viewportHeight="24"><path android:fillColor="#FFFFFFFF" android:pathData="' + path_data + '"/></vector>')
+        'android:viewportWidth="24" android:viewportHeight="24"><path android:fillColor="' + fill + '"' + stroke +
+        ' android:pathData="' + path_data + '"/></vector>')
 
 # Launch screen: the brand mark on the app's dark background instead of the template's white flash.
 (res/"values/ibetoo_splash.xml").write_text('<?xml version="1.0" encoding="utf-8"?><resources><color name="ibetoo_splash">#181A20</color></resources>')

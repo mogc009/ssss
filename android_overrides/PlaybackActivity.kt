@@ -10,7 +10,9 @@ import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ClipDrawable
 import android.graphics.drawable.GradientDrawable
+import android.graphics.drawable.LayerDrawable
 import android.graphics.drawable.RippleDrawable
 import android.media.AudioManager
 import android.os.Build
@@ -30,7 +32,9 @@ import android.view.WindowManager
 import android.widget.FrameLayout
 import android.widget.ImageView
 import android.widget.LinearLayout
+import android.widget.HorizontalScrollView
 import android.widget.ProgressBar
+import android.widget.ScrollView
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -38,10 +42,13 @@ import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
+import androidx.media3.common.TrackSelectionOverride
+import androidx.media3.common.Tracks
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import androidx.media3.ui.AspectRatioFrameLayout
+import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
 import com.google.common.util.concurrent.ListenableFuture
 import kotlin.math.abs
@@ -71,6 +78,16 @@ class PlaybackActivity : Activity() {
     private lateinit var hud: TextView
     private lateinit var spinner: ProgressBar
     private lateinit var unlockButton: ImageView
+    private lateinit var ccButton: ImageView
+    private lateinit var extSub: TextView
+    private lateinit var subScrim: View
+    private lateinit var subPanel: ScrollView
+    private var subCues: List<SubCue> = emptyList()
+    private var subDelay = 0L
+    private var subName: String? = null
+    private val autoPicked = HashSet<String>()
+    private val subPrefs by lazy { getSharedPreferences("playback", MODE_PRIVATE) }
+    private class SubCue(val start: Long, val end: Long, val text: String)
     private var controller: MediaController? = null
     private val handler = Handler(Looper.getMainLooper())
     private val audioManager by lazy { getSystemService(Context.AUDIO_SERVICE) as AudioManager }
@@ -110,6 +127,7 @@ class PlaybackActivity : Activity() {
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) { refreshState() }
+        override fun onTracksChanged(tracks: Tracks) { autoPickSubtitle(); refreshCc() }
         override fun onPlayerError(error: PlaybackException) {
             Toast.makeText(this@PlaybackActivity, "تعذر تشغيل الفيديو (" + error.errorCodeName + ")", Toast.LENGTH_LONG).show()
             showControls(true)
@@ -155,7 +173,7 @@ class PlaybackActivity : Activity() {
         layer.addView(scrim(false), FrameLayout.LayoutParams(-1, dp(170), Gravity.BOTTOM))
 
         val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(20), dp(8), 0) }
-        top.addView(icon(R.drawable.ib_back, "رجوع") { finish() })
+        top.addView(icon(R.drawable.ib_back, "رجوع", 44, 11) { finish() })
         titleView = label(15f, true).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
@@ -163,35 +181,30 @@ class PlaybackActivity : Activity() {
         }
         top.addView(titleView, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8); marginEnd = dp(8) })
         if (packageManager.hasSystemFeature("android.software.picture_in_picture")) {
-            top.addView(icon(R.drawable.ib_pip, "نافذة عائمة") { enterPip() })
+            top.addView(icon(R.drawable.ib_pip, "نافذة عائمة", 44, 11) { enterPip() })
         }
-        top.addView(icon(R.drawable.ib_lock, "قفل الشاشة") { setLocked(true) })
+        top.addView(icon(R.drawable.ib_lock, "قفل الشاشة", 44, 11) { setLocked(true) })
         layer.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
         val center = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        prevButton = icon(R.drawable.ib_prev, "السابق", 52, 12) { controller?.seekToPrevious() }
-        nextButton = icon(R.drawable.ib_next, "التالي", 52, 12) { controller?.seekToNextMediaItem() }
-        playButton = icon(R.drawable.ib_play, "تشغيل", 76, 18) { togglePlay() }.apply {
-            background = RippleDrawable(ColorStateList.valueOf(0x50000000), circle(BRAND), null)
-            imageTintList = ColorStateList.valueOf(INK)
+        prevButton = icon(R.drawable.ib_prev, "السابق", 42, 11) { controller?.seekToPrevious() }
+        nextButton = icon(R.drawable.ib_next, "التالي", 42, 11) { controller?.seekToNextMediaItem() }
+        playButton = icon(R.drawable.ib_play, "تشغيل", 60, 16) { togglePlay() }.apply {
+            val glass = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x66000000); setStroke(dp(1), 0x73FFFFFF) }
+            background = RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), glass, null)
         }
         center.addView(prevButton)
-        center.addView(gap(icon(R.drawable.ib_replay, "رجوع 10 ثواني", 56, 12) { seekBy(-10000) }, 12, 12))
+        center.addView(gap(icon(R.drawable.ib_replay, "رجوع 10 ثواني", 46, 11) { seekBy(-10000) }, 14, 14))
         center.addView(playButton)
-        center.addView(gap(icon(R.drawable.ib_forward, "تقديم 10 ثواني", 56, 12) { seekBy(10000) }, 12, 12))
+        center.addView(gap(icon(R.drawable.ib_forward, "تقديم 10 ثواني", 46, 11) { seekBy(10000) }, 14, 14))
         center.addView(nextButton)
         layer.addView(center, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
 
         val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(14), dp(14)) }
         val timeline = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        positionView = label(12.5f, true)
-        durationView = label(12.5f).apply { alpha = 0.8f }
-        seekBar = SeekBar(this).apply {
-            max = 1000
-            progressTintList = ColorStateList.valueOf(BRAND)
-            thumbTintList = ColorStateList.valueOf(BRAND)
-            progressBackgroundTintList = ColorStateList.valueOf(0x66FFFFFF)
-            secondaryProgressTintList = ColorStateList.valueOf(0x99FFFFFF.toInt())
+        positionView = label(11f, true).apply { minWidth = dp(38); gravity = Gravity.CENTER }
+        durationView = label(11f).apply { alpha = 0.75f; minWidth = dp(38); gravity = Gravity.CENTER }
+        seekBar = styledSeek(1000).apply {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
                     val duration = controller?.duration ?: return
@@ -209,37 +222,47 @@ class PlaybackActivity : Activity() {
             })
         }
         timeline.addView(positionView)
-        timeline.addView(seekBar, LinearLayout.LayoutParams(0, dp(40), 1f))
+        timeline.addView(seekBar, LinearLayout.LayoutParams(0, dp(30), 1f))
         timeline.addView(durationView)
         bottom.addView(timeline)
 
         val actions = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        speedView = label(14f, true).apply {
+        speedView = label(12f, true).apply {
             gravity = Gravity.CENTER
-            minWidth = dp(56)
-            minHeight = dp(40)
-            background = GradientDrawable().apply { setColor(0x33FFFFFF); cornerRadius = dp(20).toFloat() }
+            minWidth = dp(46)
+            minHeight = dp(30)
+            background = GradientDrawable().apply { setColor(0x33FFFFFF); cornerRadius = dp(15).toFloat() }
             contentDescription = "سرعة التشغيل"
             text = "1x"
             setOnClickListener { cycleSpeed(); scheduleHide() }
         }
         actions.addView(speedView, LinearLayout.LayoutParams(-2, -2))
         actions.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        repeatButton = icon(R.drawable.ib_repeat, "تكرار") { cycleRepeat() }
+        repeatButton = icon(R.drawable.ib_repeat, "تكرار", 42, 11) { cycleRepeat() }
         actions.addView(repeatButton)
-        actions.addView(icon(R.drawable.ib_headphones, "تشغيل كصوت في الخلفية") {
+        ccButton = icon(R.drawable.ib_cc, "الترجمة", 42, 11) { showSubtitlePanel() }
+        actions.addView(ccButton)
+        actions.addView(icon(R.drawable.ib_headphones, "تشغيل كصوت في الخلفية", 42, 11) {
             setVideoEnabled(false)
             Toast.makeText(this, "الصوت مستمر في الخلفية. تحكم من الإشعار أو شاشة القفل", Toast.LENGTH_SHORT).show()
             moveTaskToBack(true)
         })
-        actions.addView(icon(R.drawable.ib_aspect, "مقاس الصورة") { cycleResize() })
-        actions.addView(icon(R.drawable.ib_rotate, "تدوير الشاشة") {
+        actions.addView(icon(R.drawable.ib_aspect, "مقاس الصورة", 42, 11) { cycleResize() })
+        actions.addView(icon(R.drawable.ib_rotate, "تدوير الشاشة", 42, 11) {
             requestedOrientation = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
                 ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         })
         bottom.addView(actions)
         layer.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         return layer
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() {
+        if (subPanel.visibility == View.VISIBLE) hideSubtitlePanel() else {
+            @Suppress("DEPRECATION")
+            super.onBackPressed()
+        }
     }
 
     override fun onCreate(state: Bundle?) {
@@ -273,7 +296,27 @@ class PlaybackActivity : Activity() {
             visibility = View.GONE
         }
         root.addView(unlockButton, FrameLayout.LayoutParams(dp(60), dp(60), Gravity.CENTER_VERTICAL or Gravity.START).apply { marginStart = dp(24) })
+        extSub = TextView(this).apply {
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(dp(10), dp(4), dp(10), dp(4))
+            layoutDirection = View.LAYOUT_DIRECTION_LTR
+            textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+        }
+        root.addView(extSub, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM).apply {
+            bottomMargin = dp(46); marginStart = dp(48); marginEnd = dp(48)
+        })
+        subScrim = View(this).apply { setBackgroundColor(0x66000000); visibility = View.GONE; setOnClickListener { hideSubtitlePanel() } }
+        root.addView(subScrim, FrameLayout.LayoutParams(-1, -1))
+        subPanel = ScrollView(this).apply {
+            visibility = View.GONE
+            isVerticalScrollBarEnabled = false
+            background = GradientDrawable().apply { setColor(0xF5181A20.toInt()); cornerRadii = floatArrayOf(dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(), dp(22).toFloat(), 0f, 0f, 0f, 0f) }
+        }
+        val panelWidth = minOf(resources.displayMetrics.widthPixels, dp(480))
+        root.addView(subPanel, FrameLayout.LayoutParams(panelWidth, -2, Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM))
         setContentView(root)
+        applySubtitleStyle()
         installGestures()
 
         binding = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
@@ -402,6 +445,320 @@ class PlaybackActivity : Activity() {
     }
 
     // ------------------------------------------------------------------ actions & state
+
+    // ------------------------------------------------------------------ look of the controls
+
+    private fun bar(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(2).toFloat(); setSize(-1, dp(3)) }
+
+    /** A thin track with a small round handle, used for the timeline and the subtitle sliders. */
+    private fun styledSeek(maxValue: Int) = SeekBar(this).apply {
+        max = maxValue
+        splitTrack = false
+        setPadding(dp(10), 0, dp(10), 0)
+        progressDrawable = LayerDrawable(arrayOf(
+            bar(0x40FFFFFF),
+            ClipDrawable(bar(0x66FFFFFF), Gravity.START, ClipDrawable.HORIZONTAL),
+            ClipDrawable(bar(BRAND), Gravity.START, ClipDrawable.HORIZONTAL)
+        )).apply {
+            setId(0, android.R.id.background)
+            setId(1, android.R.id.secondaryProgress)
+            setId(2, android.R.id.progress)
+        }
+        thumb = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(BRAND); setSize(dp(13), dp(13)) }
+        thumbOffset = 0
+    }
+
+    // ------------------------------------------------------------------ subtitles
+
+    private fun subSize() = subPrefs.getInt("sub_size", 100)
+    private fun subStyle() = subPrefs.getString("sub_style", "shadow") ?: "shadow"
+    private fun subColor() = if (subPrefs.getString("sub_color", "white") == "yellow") BRAND else Color.WHITE
+
+    /** Applies the chosen size / colour / background to both the built-in track renderer and the file overlay. */
+    private fun applySubtitleStyle() {
+        val scale = subSize() / 100f
+        val style = subStyle()
+        val fg = subColor()
+        val bg = if (style == "box") 0xB3000000.toInt() else Color.TRANSPARENT
+        val edge = if (style == "shadow") CaptionStyleCompat.EDGE_TYPE_DROP_SHADOW else CaptionStyleCompat.EDGE_TYPE_NONE
+        view.subtitleView?.apply {
+            setApplyEmbeddedStyles(false)
+            setApplyEmbeddedFontSizes(false)
+            setFractionalTextSize(0.0533f * scale)
+            setStyle(CaptionStyleCompat(fg, bg, Color.TRANSPARENT, edge, 0xFF000000.toInt(), Typeface.DEFAULT_BOLD))
+        }
+        extSub.apply {
+            setTextColor(fg)
+            textSize = 17f * scale
+            typeface = Typeface.DEFAULT_BOLD
+            setBackgroundColor(bg)
+            setShadowLayer(if (style == "shadow") 5f else 0f, 0f, 1.5f, Color.BLACK)
+        }
+    }
+
+    private class TextTrack(val group: Tracks.Group, val label: String, val language: String, val selected: Boolean)
+
+    private fun textTracks(): List<TextTrack> {
+        val p = controller ?: return emptyList()
+        return p.currentTracks.groups.filter { it.type == C.TRACK_TYPE_TEXT && it.length > 0 }.mapIndexed { i, g ->
+            val f = g.getTrackFormat(0)
+            val lang = f.language ?: ""
+            val name = f.label?.takeIf { it.isNotBlank() }
+                ?: lang.takeIf { it.isNotBlank() && it != "und" }?.let { java.util.Locale(it).getDisplayLanguage(java.util.Locale("ar")) }
+                ?: ("ترجمة " + (i + 1))
+            TextTrack(g, name, lang, g.isTrackSelected(0))
+        }
+    }
+
+    private fun textDisabled() = controller?.trackSelectionParameters?.disabledTrackTypes?.contains(C.TRACK_TYPE_TEXT) == true
+
+    private fun selectEmbedded(track: TextTrack?) {
+        val p = controller ?: return
+        clearExternal()
+        val params = p.trackSelectionParameters.buildUpon()
+        if (track == null) {
+            params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true)
+        } else {
+            params.setTrackTypeDisabled(C.TRACK_TYPE_TEXT, false)
+            params.setOverrideForType(TrackSelectionOverride(track.group.mediaTrackGroup, 0))
+        }
+        p.trackSelectionParameters = params.build()
+        refreshCc()
+    }
+
+    /** The first time a video with built-in subtitles opens, the Arabic one (if any) is switched on. */
+    private fun autoPickSubtitle() {
+        val p = controller ?: return
+        val id = p.currentMediaItem?.mediaId ?: return
+        val tracks = textTracks()
+        if (tracks.isEmpty() || !autoPicked.add(id)) return
+        tracks.firstOrNull { it.language.startsWith("ar") }?.let { selectEmbedded(it) }
+    }
+
+    private fun externalActive() = subCues.isNotEmpty()
+
+    private fun refreshCc() {
+        val on = externalActive() || (textTracks().any { it.selected } && !textDisabled())
+        ccButton.imageTintList = ColorStateList.valueOf(if (on) BRAND else Color.WHITE)
+    }
+
+    private fun clearExternal() {
+        subCues = emptyList()
+        subName = null
+        extSub.visibility = View.GONE
+        handler.removeCallbacks(subTick)
+    }
+
+    private val subTick = object : Runnable {
+        override fun run() {
+            val p = controller
+            if (p != null && subCues.isNotEmpty()) {
+                val t = p.currentPosition - subDelay
+                var lo = 0
+                var hi = subCues.size - 1
+                var found: SubCue? = null
+                while (lo <= hi) {
+                    val mid = (lo + hi) ushr 1
+                    val c = subCues[mid]
+                    when {
+                        t < c.start -> hi = mid - 1
+                        t > c.end -> lo = mid + 1
+                        else -> { found = c; break }
+                    }
+                }
+                if (found == null) {
+                    if (extSub.visibility != View.GONE) extSub.visibility = View.GONE
+                } else if (extSub.text.toString() != found.text || extSub.visibility != View.VISIBLE) {
+                    extSub.text = found.text
+                    extSub.visibility = View.VISIBLE
+                }
+                handler.postDelayed(this, 100)
+            }
+        }
+    }
+
+    private fun parseSubtitles(raw: String): List<SubCue> {
+        val time = Regex("""(?:(\d+):)?(\d{1,2}):(\d{2})[,.](\d{1,3})""")
+        fun ms(m: MatchResult): Long {
+            val h = m.groupValues[1].ifEmpty { "0" }.toLong()
+            val mi = m.groupValues[2].toLong()
+            val se = m.groupValues[3].toLong()
+            val fr = m.groupValues[4].padEnd(3, '0').take(3).toLong()
+            return ((h * 60 + mi) * 60 + se) * 1000 + fr
+        }
+        val out = ArrayList<SubCue>()
+        for (block in raw.replace("\r", "").replace("﻿", "").split(Regex("\n\\s*\n"))) {
+            val lines = block.split("\n")
+            val at = lines.indexOfFirst { it.contains("-->") }
+            if (at < 0) continue
+            val stamps = time.findAll(lines[at]).toList()
+            if (stamps.size < 2) continue
+            val text = lines.drop(at + 1).joinToString("\n") { it.trim() }
+                .replace(Regex("<[^>]+>"), "").replace(Regex("\\{\\\\[^}]*\\}"), "").trim()
+            if (text.isNotEmpty()) out.add(SubCue(ms(stamps[0]), ms(stamps[1]), text))
+        }
+        out.sortBy { it.start }
+        return out
+    }
+
+    private fun pickSubtitleFile() {
+        hideSubtitlePanel()
+        val open = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE)
+            type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/x-subrip", "text/vtt", "text/plain", "application/octet-stream"))
+        }
+        runCatching { startActivityForResult(open, 71) }
+            .onFailure { Toast.makeText(this, "تعذر فتح منتقي الملفات", Toast.LENGTH_SHORT).show() }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        @Suppress("DEPRECATION")
+        super.onActivityResult(requestCode, resultCode, data)
+        val uri = data?.data ?: return
+        if (requestCode != 71 || resultCode != RESULT_OK) return
+        val cues = runCatching {
+            val bytes = contentResolver.openInputStream(uri)!!.use { it.readBytes() }
+            var text = String(bytes, Charsets.UTF_8)
+            if (text.contains('�')) text = String(bytes, java.nio.charset.Charset.forName("windows-1256"))
+            parseSubtitles(text)
+        }.getOrDefault(emptyList())
+        if (cues.isEmpty()) {
+            Toast.makeText(this, "الملف ده مش ملف ترجمة مفهوم (SRT أو VTT)", Toast.LENGTH_LONG).show()
+            return
+        }
+        val player = controller ?: return
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon().setTrackTypeDisabled(C.TRACK_TYPE_TEXT, true).build()
+        subCues = cues
+        subDelay = 0
+        subName = uri.lastPathSegment?.substringAfterLast('/')?.substringAfterLast(':') ?: "ملف الترجمة"
+        handler.removeCallbacks(subTick)
+        handler.post(subTick)
+        refreshCc()
+        showHud("اتحملت الترجمة (" + cues.size + " سطر)")
+    }
+
+    private fun pill(text: String, selected: Boolean, onClick: () -> Unit) = TextView(this).apply {
+        this.text = text
+        textSize = 13f
+        typeface = Typeface.DEFAULT_BOLD
+        setTextColor(if (selected) INK else Color.WHITE)
+        gravity = Gravity.CENTER
+        setPadding(dp(14), dp(7), dp(14), dp(7))
+        background = GradientDrawable().apply { setColor(if (selected) BRAND else 0x26FFFFFF); cornerRadius = dp(18).toFloat() }
+        layoutParams = LinearLayout.LayoutParams(-2, -2).apply { marginEnd = dp(8) }
+        setOnClickListener { onClick() }
+    }
+
+    private fun heading(text: String) = TextView(this).apply {
+        this.text = text
+        setTextColor(0xB3FFFFFF.toInt())
+        textSize = 12f
+        typeface = Typeface.DEFAULT_BOLD
+        setPadding(0, dp(16), 0, dp(8))
+        textDirection = View.TEXT_DIRECTION_RTL
+    }
+
+    private fun pillRow(vararg pills: View): HorizontalScrollView = HorizontalScrollView(this).apply {
+        isHorizontalScrollBarEnabled = false
+        addView(LinearLayout(context).apply { pills.forEach { addView(it) } })
+    }
+
+    private fun showSubtitlePanel() {
+        hideSubtitlePanel(false)
+        handler.removeCallbacks(autoHide)
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(20))
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        head.addView(TextView(this).apply {
+            text = "الترجمة"
+            setTextColor(Color.WHITE); textSize = 17f; typeface = Typeface.DEFAULT_BOLD
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(icon(R.drawable.ib_close, "إغلاق", 40, 10) { hideSubtitlePanel() })
+        box.addView(head)
+
+        // 1) which subtitles
+        val tracks = textTracks()
+        val none = !externalActive() && (tracks.none { it.selected } || textDisabled())
+        val choices = ArrayList<View>()
+        choices.add(pill("بدون", none) { selectEmbedded(null); showSubtitlePanel() })
+        tracks.forEach { t -> choices.add(pill(t.label, t.selected && !textDisabled() && !externalActive()) { selectEmbedded(t); showSubtitlePanel() }) }
+        choices.add(pill(if (externalActive()) "ملف: " + (subName ?: "") else "ملف من الجهاز…", externalActive()) { pickSubtitleFile() })
+        box.addView(heading("اختيار الترجمة"))
+        box.addView(pillRow(*choices.toTypedArray()))
+        if (tracks.isEmpty() && !externalActive()) {
+            box.addView(TextView(this).apply {
+                text = "الفيديو ده مفيهوش ترجمة مدمجة. تقدر تضيف ملف SRT أو VTT من جهازك."
+                setTextColor(0x99FFFFFF.toInt()); textSize = 12f; setPadding(0, dp(8), 0, 0)
+            })
+        }
+
+        // 2) size
+        val sizeLabel = TextView(this).apply { setTextColor(Color.WHITE); textSize = 13f; typeface = Typeface.DEFAULT_BOLD }
+        fun sizeText() { sizeLabel.text = "حجم الخط  " + subSize() + "%" }
+        sizeText()
+        box.addView(heading("الحجم"))
+        val sizeRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_LTR }
+        sizeRow.addView(TextView(this).apply { text = "ص"; setTextColor(Color.WHITE); textSize = 12f })
+        sizeRow.addView(styledSeek(150).apply {
+            progress = subSize() - 50
+            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                    if (!fromUser) return
+                    subPrefs.edit().putInt("sub_size", 50 + value).apply(); applySubtitleStyle(); sizeText()
+                }
+                override fun onStartTrackingTouch(bar: SeekBar) {}
+                override fun onStopTrackingTouch(bar: SeekBar) {}
+            })
+        }, LinearLayout.LayoutParams(0, dp(30), 1f))
+        sizeRow.addView(TextView(this).apply { text = "ص"; setTextColor(Color.WHITE); textSize = 20f })
+        box.addView(sizeRow)
+        box.addView(sizeLabel)
+
+        // 3) timing (files only: embedded tracks follow the video's own timing)
+        box.addView(heading("التوقيت"))
+        val delayLabel = TextView(this).apply {
+            setTextColor(Color.WHITE); textSize = 14f; typeface = Typeface.DEFAULT_BOLD
+            gravity = Gravity.CENTER; minWidth = dp(76)
+        }
+        fun delayText() { delayLabel.text = (if (subDelay > 0) "+" else "") + String.format(java.util.Locale.US, "%.1f", subDelay / 1000f) + " ث" }
+        delayText()
+        fun nudge(by: Long) { if (!externalActive()) { showHud("التوقيت للملفات الخارجية فقط"); return }; subDelay += by; delayText() }
+        val delayRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_LTR }
+        delayRow.addView(pill("−0.5", false) { nudge(-500) })
+        delayRow.addView(pill("−0.1", false) { nudge(-100) })
+        delayRow.addView(delayLabel)
+        delayRow.addView(pill("+0.1", false) { nudge(100) })
+        delayRow.addView(pill("+0.5", false) { nudge(500) })
+        delayRow.addView(pill("صفر", false) { if (externalActive()) { subDelay = 0; delayText() } })
+        box.addView(delayRow)
+
+        // 4) look
+        box.addView(heading("الشكل"))
+        val lookStyle = subStyle()
+        val lookColor = subPrefs.getString("sub_color", "white")
+        box.addView(pillRow(
+            pill("ظل", lookStyle == "shadow") { subPrefs.edit().putString("sub_style", "shadow").apply(); applySubtitleStyle(); showSubtitlePanel() },
+            pill("خلفية", lookStyle == "box") { subPrefs.edit().putString("sub_style", "box").apply(); applySubtitleStyle(); showSubtitlePanel() },
+            pill("عادي", lookStyle == "plain") { subPrefs.edit().putString("sub_style", "plain").apply(); applySubtitleStyle(); showSubtitlePanel() },
+            pill("أبيض", lookColor != "yellow") { subPrefs.edit().putString("sub_color", "white").apply(); applySubtitleStyle(); showSubtitlePanel() },
+            pill("أصفر", lookColor == "yellow") { subPrefs.edit().putString("sub_color", "yellow").apply(); applySubtitleStyle(); showSubtitlePanel() }
+        ))
+        subPanel.removeAllViews()
+        subPanel.addView(box)
+        subScrim.visibility = View.VISIBLE
+        subPanel.visibility = View.VISIBLE
+    }
+
+    private fun hideSubtitlePanel(reschedule: Boolean = true) {
+        subScrim.visibility = View.GONE
+        subPanel.visibility = View.GONE
+        if (reschedule) scheduleHide()
+    }
 
     private fun showHud(text: String, sticky: Boolean = false) {
         handler.removeCallbacks(hideHud)

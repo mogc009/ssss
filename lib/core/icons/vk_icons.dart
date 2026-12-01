@@ -183,6 +183,8 @@ abstract final class VI {
   static const copy_rounded = VIcon('M11 8.5h6.5a2.5 2.5 0 0 1 2.5 2.5v6.5a2.5 2.5 0 0 1 -2.5 2.5h-6.5a2.5 2.5 0 0 1 -2.5 -2.5v-6.5a2.5 2.5 0 0 1 2.5 -2.5zM15.5 8.5V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v7.5a2 2 0 0 0 2 2h2.5');
   static const pause_filled_rounded = VIcon('M7.5 5.5h3v13h-3zM13.5 5.5h3v13h-3z', mode: IcoMode.solid, w: 1.4);
   static const play_filled_rounded = play_arrow_rounded;
+  static const pip_rounded = VIcon('M5 5h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2zM12.5 11.5h6v4.5h-6z');
+  static const aspect_rounded = VIcon('M4 8V6a1 1 0 0 1 1-1h2M17 5h2a1 1 0 0 1 1 1v2M20 16v2a1 1 0 0 1-1 1h-2M7 19H5a1 1 0 0 1-1-1v-2');
 }
 
 /// Draws a [VIcon]. Reads size and colour from the surrounding [IconTheme] like a normal icon,

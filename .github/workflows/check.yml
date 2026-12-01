@@ -19,3 +19,25 @@ jobs:
       - name: Analyze (errors fail, infos and warnings are listed)
         run: flutter analyze lib test --no-fatal-infos --no-fatal-warnings
       - run: flutter test
+  kotlin:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.7'
+          cache: true
+      - run: flutter create --no-pub --platforms=android --org com.vidora --project-name vidora .
+      - run: python3 tools/patch_android.py
+      - run: rm -f test/widget_test.dart
+      - run: flutter pub get
+      - name: Compile native code
+        env:
+          IBETOO_ABIS: arm64-v8a
+        run: |
+          cd android
+          ./gradlew :app:compileDebugKotlin :app:processDebugResources --no-daemon --console=plain
