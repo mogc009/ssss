@@ -74,17 +74,17 @@ jobs:
             git push origin "$commit:$ref"
           fi
           keytool -list -keystore "$KEYSTORE_PATH" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" >/dev/null
-          # One APK that runs on both 64-bit and 32-bit ARM phones.
+          # One 64-bit ARM APK (every phone with Android 9+ that matters): about half the size.
           code=$((1000 + GITHUB_RUN_NUMBER))
-          export IBETOO_ABIS="arm64-v8a,armeabi-v7a"
-          flutter build apk --release --target-platform android-arm,android-arm64 --split-debug-info=build/symbols --build-number="$code" --build-name="1.1.$GITHUB_RUN_NUMBER" --dart-define="RELEASE_REPO=$GITHUB_REPOSITORY" --dart-define="RELEASE_CODE=$code"
+          export IBETOO_ABIS="arm64-v8a"
+          flutter build apk --release --target-platform android-arm64 --split-debug-info=build/symbols --build-number="$code" --build-name="1.1.$GITHUB_RUN_NUMBER" --dart-define="RELEASE_REPO=$GITHUB_REPOSITORY" --dart-define="RELEASE_CODE=$code"
           cp build/app/outputs/flutter-apk/app-release.apk ibetoo.apk
           verifier=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
           "$verifier" verify --verbose ibetoo.apk
           # Every processor folder in the APK must carry the whole app, or phones of that type crash on start.
           unzip -Z1 ibetoo.apk > "$RUNNER_TEMP/apk-files"
           found=$(grep '^lib/' "$RUNNER_TEMP/apk-files" | cut -d/ -f2 | sort -u | tr '\n' ' ')
-          if [[ "$found" != "arm64-v8a armeabi-v7a " ]]; then echo "::error::Unexpected processor folders: $found"; exit 1; fi
+          if [[ "$found" != "arm64-v8a " ]]; then echo "::error::Unexpected processor folders: $found"; exit 1; fi
           for abi in $found; do
             for so in libflutter.so libapp.so libpython.zip.so libffmpeg.zip.so; do
               grep -qx "lib/$abi/$so" "$RUNNER_TEMP/apk-files" || { echo "::error::Missing lib/$abi/$so"; exit 1; }
