@@ -234,7 +234,7 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: 10),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Ico(icon, size: 22, color: on ? vk.accent : vk.text),
+            Ico(icon, size: 20, color: on ? vk.accent : vk.text),
             const SizedBox(height: 4),
             Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.labelSmall?.copyWith(color: on ? vk.accent : vk.textSecondary)),
           ]),
@@ -360,9 +360,9 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
                     ),
                     const SizedBox(height: Sp.md),
                     Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                      _btn(VI.shuffle_rounded, 'عشوائي', () => n.setShuffle(!p.shuffle), color: p.shuffle ? vk.accent : vk.textSecondary),
+                      _btn(VI.shuffle_rounded, 'عشوائي', () => n.setShuffle(!p.shuffle), size: 20, color: p.shuffle ? vk.accent : vk.textSecondary),
                       const SizedBox(width: 6),
-                      _btn(VI.skip_previous_rounded, 'السابق', p.hasPrev || p.pos > 3000 ? n.prev : null, size: 24),
+                      _btn(VI.skip_previous_rounded, 'السابق', p.hasPrev || p.pos > 3000 ? n.prev : null, size: 22),
                       const SizedBox(width: 10),
                       Pressable(
                         onTap: () {
@@ -370,11 +370,11 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
                           n.toggle();
                         },
                         child: Container(
-                          width: 64,
-                          height: 64,
+                          width: 56,
+                          height: 56,
                           decoration: BoxDecoration(color: vk.primary, shape: BoxShape.circle),
                           child: p.buffering
-                              ? Padding(padding: const EdgeInsets.all(22), child: CircularProgressIndicator(strokeWidth: 2.5, color: vk.onPrimary))
+                              ? Padding(padding: const EdgeInsets.all(18), child: CircularProgressIndicator(strokeWidth: 2.5, color: vk.onPrimary))
                               : AnimatedSwitcher(
                                   duration: const Duration(milliseconds: 180),
                                   transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
@@ -383,9 +383,9 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
                         ),
                       ),
                       const SizedBox(width: 10),
-                      _btn(VI.skip_next_rounded, 'التالي', p.hasNext ? n.next : null, size: 24),
+                      _btn(VI.skip_next_rounded, 'التالي', p.hasNext ? n.next : null, size: 22),
                       const SizedBox(width: 6),
-                      _btn(p.repeat == 1 ? VI.repeat_one_rounded : VI.repeat_rounded, 'تكرار', n.cycleRepeat, color: p.repeat == 0 ? vk.textSecondary : vk.accent),
+                      _btn(p.repeat == 1 ? VI.repeat_one_rounded : VI.repeat_rounded, 'تكرار', n.cycleRepeat, size: 20, color: p.repeat == 0 ? vk.textSecondary : vk.accent),
                     ]),
                   ]),
                 ),

@@ -6,16 +6,19 @@ from PIL import Image, ImageDraw
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 YEL, INK = "#FCD535", "#181A20"
-# Shapes in a 108 viewport, already centred (extent ~ 31 around 54,54).
-DX, DY = -0.75 + 0.0, 2.2
-R = lambda x, y, w, h, r: ("rr", x + DX, y + DY, w, h, r)
+# Shapes in a 108 viewport, centred on (54,54). The whole mark spans ~50 x 52 (inside the 66% adaptive safe zone):
+#  - "i": stem + a down-arrow as its dot (short shaft with a chevron head)
+#  - "b": stem + round bowl
+DY = 1.0
+R = lambda x, y, w, h, r: ("rr", x, y + DY, w, h, r)
+L = lambda pts, w: ("line", [(x, y + DY) for x, y in pts], w)
 SHAPES = [
-    R(25, 50, 12, 31, 4),                         # i stem
-    ("tri", [(21, 25), (41, 25), (31, 40)], 4),   # i dot = download arrow head (rounded join)
-    R(47, 24, 12, 57, 4),                         # b stem
-    ("ring", 67 + DX, 62.5 + DY, 12.5, 11),       # b bowl (stroked circle)
+    R(29, 48, 9, 31, 4.5),                                   # i stem
+    L([(33.5, 30), (33.5, 40.5)], 5.5),                      # arrow shaft (the dot)
+    L([(27.8, 35), (33.5, 41), (39.2, 35)], 5.5),            # arrow head
+    R(48, 28, 9, 41, 4.5),                                   # b stem (ends inside the bowl so the join is smooth)
+    ("ring", 63.5, 63.5 + DY, 11, 9),                        # b bowl (stroked circle, touches the stem)
 ]
-SHAPES[1] = ("tri", [(x + DX, y + DY) for x, y in SHAPES[1][1]], SHAPES[1][2])
 
 def rr_path(x, y, w, h, r):
     return (f"M{x+r:.2f},{y:.2f}h{w-2*r:.2f}a{r},{r} 0 0 1 {r},{r}v{h-2*r:.2f}a{r},{r} 0 0 1 -{r},{r}h-{w-2*r:.2f}"
@@ -30,10 +33,9 @@ def vector_paths(color, shift=(0, 0), scale=1.0):
         if s[0] == "rr":
             _, x, y, w, h, r = s
             out.append(f'<path android:fillColor="{color}" android:pathData="{rr_path((x+sx)*k,(y+sy)*k,w*k,h*k,r*k)}"/>')
-        elif s[0] == "tri":
-            pts = " ".join(f"{(x+sx)*k:.2f},{(y+sy)*k:.2f}" for x, y in s[1])
-            d = "M" + " L".join(pts.split(" ")) + "z"
-            out.append(f'<path android:fillColor="{color}" android:strokeColor="{color}" android:strokeWidth="{s[2]*k:.2f}" android:strokeLineJoin="round" android:pathData="{d}"/>')
+        elif s[0] == "line":
+            d = "M" + " L".join(f"{(x+sx)*k:.2f},{(y+sy)*k:.2f}" for x, y in s[1])
+            out.append(f'<path android:strokeColor="{color}" android:strokeWidth="{s[2]*k:.2f}" android:strokeLineCap="round" android:strokeLineJoin="round" android:fillColor="#00000000" android:pathData="{d}"/>')
         else:
             _, cx, cy, r, w = s
             cx, cy = (cx+sx)*k, (cy+sy)*k
@@ -62,11 +64,15 @@ def render(size, scale, bg=None, rounded=0.0, circle=False, fg=YEL):
         if s[0] == "rr":
             _, x, y, w, h, r = s
             d.rounded_rectangle([*P(x, y), *P(x + w, y + h)], radius=r * k, fill=fg)
-        elif s[0] == "tri":
+        elif s[0] == "line":
+            import math
             pts = [P(x, y) for x, y in s[1]]
-            d.polygon(pts, fill=fg)
-            wd = int(s[2] * k)
-            d.line(pts + [pts[0]], fill=fg, width=wd, joint="curve")
+            wd = s[2] * k
+            for a, b in zip(pts, pts[1:]):
+                dx, dy = b[0] - a[0], b[1] - a[1]
+                ln = math.hypot(dx, dy) or 1
+                nx, ny = -dy / ln * wd / 2, dx / ln * wd / 2
+                d.polygon([(a[0] + nx, a[1] + ny), (b[0] + nx, b[1] + ny), (b[0] - nx, b[1] - ny), (a[0] - nx, a[1] - ny)], fill=fg)
             for p in pts:
                 d.ellipse([p[0] - wd / 2, p[1] - wd / 2, p[0] + wd / 2, p[1] + wd / 2], fill=fg)
         else:
@@ -86,17 +92,17 @@ def write(path, text):
 for dens, px in {"mdpi": 48, "hdpi": 72, "xhdpi": 96, "xxhdpi": 144, "xxxhdpi": 192}.items():
     folder = ROOT / f"android_overrides/icons/mipmap-{dens}"
     folder.mkdir(parents=True, exist_ok=True)
-    render(px, 1.25, INK, rounded=0.22).save(folder / "ic_launcher.png")
-    render(px, 1.2, INK, circle=True).save(folder / "ic_launcher_round.png")
+    render(px, 1.2, INK, rounded=0.22).save(folder / "ic_launcher.png")
+    render(px, 1.12, INK, circle=True).save(folder / "ic_launcher_round.png")
 (ROOT / "assets/brand").mkdir(parents=True, exist_ok=True)
-render(1024, 1.3, INK, rounded=0.22).save(ROOT / "assets/brand/app_icon.png")
+render(1024, 1.2, INK, rounded=0.22).save(ROOT / "assets/brand/app_icon.png")
 
 # --- vector drawables
 write("android_overrides/icons/drawable/ibetoo_mark.xml", vec(108, 108, 108, 108, vector_paths(YEL)))
 write("android_overrides/icons/drawable/ibetoo_mono.xml", vec(108, 108, 108, 108, vector_paths("#FFFFFF")))
-# notification glyph: white silhouette, cropped tight (extent ~ 24..86 -> 62 square)
+# notification glyph: white silhouette, cropped tight (mark spans ~24..84 -> 62 square viewport)
 write("android_overrides/icons/drawable/ic_stat_ibetoo.xml",
-      vec(24, 24, 68, 68, vector_paths("#FFFFFF", shift=(-20, -20))))
+      vec(24, 24, 62, 62, vector_paths("#FFFFFF", shift=(-23, -23))))
 
 # --- Flutter header mark
 dart = """// GENERATED by tools/gen_brand.py - the ibetoo monogram: an 'i' whose dot is a download arrow, and a 'b'.
@@ -123,7 +129,7 @@ class _IbPainter extends CustomPainter {
     if (tile) {
       c.drawRRect(RRect.fromRectAndRadius(Offset.zero & s, Radius.circular(s.width * 0.26)), Paint()..color = const Color(0xFF181A20));
     }
-    final k = s.width / 108 * (tile ? 1.25 : 1.7);
+    final k = s.width / 108 * (tile ? 1.2 : 1.8);
     final o = s.width / 2 - 54 * k;
     Offset p(double x, double y) => Offset(o + x * k, o + y * k);
     final fill = Paint()..color = color;
@@ -132,10 +138,9 @@ for sh in SHAPES:
     if sh[0] == "rr":
         _, x, y, w, h, r = sh
         dart += f"    c.drawRRect(RRect.fromRectAndRadius(Rect.fromPoints(p({x:.2f}, {y:.2f}), p({x+w:.2f}, {y+h:.2f})), Radius.circular({r} * k)), fill);\n"
-    elif sh[0] == "tri":
+    elif sh[0] == "line":
         pts = sh[1]
-        dart += "    final tri = Path()" + "".join(f"..{'moveTo' if i==0 else 'lineTo'}(p({x:.2f}, {y:.2f}).dx, p({x:.2f}, {y:.2f}).dy)" for i, (x, y) in enumerate(pts)) + "..close();\n"
-        dart += f"    c.drawPath(tri, fill);\n    c.drawPath(tri, Paint()..color = color..style = PaintingStyle.stroke..strokeWidth = {sh[2]} * k..strokeJoin = StrokeJoin.round);\n"
+        dart += "    c.drawPath(Path()" + "".join(f"..{'moveTo' if i==0 else 'lineTo'}(p({x:.2f}, {y:.2f}).dx, p({x:.2f}, {y:.2f}).dy)" for i, (x, y) in enumerate(pts)) + f", Paint()..color = color..style = PaintingStyle.stroke..strokeWidth = {sh[2]} * k..strokeCap = StrokeCap.round..strokeJoin = StrokeJoin.round);\n"
     else:
         _, cx, cy, r, w = sh
         dart += f"    c.drawCircle(p({cx:.2f}, {cy:.2f}), {r} * k, Paint()..color = color..style = PaintingStyle.stroke..strokeWidth = {w} * k);\n"

@@ -1,40 +1,14 @@
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
+import 'brand_mark.dart';
 
-/// The app mark: same glyph as the launcher icon (download arrow over a base line on brand yellow).
+/// The app mark: always the same logo as the launcher icon (see brand_mark.dart / tools/gen_brand.py).
 class BrandMark extends StatelessWidget {
   final double size;
   const BrandMark({super.key, this.size = 40});
 
   @override
-  Widget build(BuildContext context) => SizedBox(width: size, height: size, child: CustomPaint(painter: _MarkPainter()));
-}
-
-class _MarkPainter extends CustomPainter {
-  @override
-  void paint(Canvas c, Size s) {
-    final r = RRect.fromRectAndRadius(Offset.zero & s, Radius.circular(s.width * 0.26));
-    c.drawRRect(r, Paint()..color = const Color(0xFFFCD535));
-    // glyph is authored in a 108 viewport (identical to the launcher vector) and enlarged to fill the tile
-    final k = s.width / 108 * 1.25;
-    final o = s.width / 2 - 54 * k;
-    Offset p(double x, double y) => Offset(o + x * k, o + y * k);
-    final path = Path()
-      ..moveTo(p(48, 28).dx, p(48, 28).dy)
-      ..lineTo(p(60, 28).dx, p(60, 28).dy)
-      ..lineTo(p(60, 52).dx, p(60, 52).dy)
-      ..lineTo(p(72, 52).dx, p(72, 52).dy)
-      ..lineTo(p(54, 71).dx, p(54, 71).dy)
-      ..lineTo(p(36, 52).dx, p(36, 52).dy)
-      ..lineTo(p(48, 52).dx, p(48, 52).dy)
-      ..close();
-    final ink = Paint()..color = const Color(0xFF181A20);
-    c.drawPath(path, ink);
-    c.drawRect(Rect.fromPoints(p(32, 73), p(76, 80)), ink);
-  }
-
-  @override
-  bool shouldRepaint(covariant CustomPainter old) => false;
+  Widget build(BuildContext context) => IbMark(size: size, tile: true);
 }
 
 /// Brand logos drawn as vectors (no image assets, so they cost no APK size and stay sharp on any screen).

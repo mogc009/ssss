@@ -23,6 +23,17 @@ class YtVideo {
         (m['thumbnail'] ?? 'https://i.ytimg.com/vi/${m['id']}/mqdefault.jpg').toString(),
       );
 
+  Map<String, dynamic> toMap() => {
+        'id': id,
+        'title': title,
+        'channel': channel,
+        'channelId': channelId,
+        'views': views,
+        'published': published,
+        'duration': duration,
+        'thumbnail': thumbnail,
+      };
+
   /// Same shape the download and listen sheets already understand.
   SearchItem toSearchItem() => SearchItem(title, url, thumbnail, channel.isEmpty ? null : channel, duration > 0 ? duration : null);
 }
@@ -71,7 +82,14 @@ class YtApi {
     signedIn.value = false;
   }
 
-  /// kind: home | subs | channels | search.
+  /// True when a feed call failed because the saved Google session is no longer valid.
+  static bool isAuthError(Object e) => e.toString().contains('AUTH ');
+
+  /// A channel's uploads (the "Videos" tab, newest first); an empty list is a real empty channel.
+  static Future<YtPage> fetchChannel(String channelId, {String? continuation}) =>
+      fetch('channel', query: channelId, continuation: continuation);
+
+  /// kind: home | subs | channels | channel | search.
   static Future<YtPage> fetch(String kind, {String? query, String? continuation}) async {
     final raw = await _m.invokeMethod<String>('ytFeed', {'kind': kind, 'query': query, 'continuation': continuation});
     final j = jsonDecode(raw!) as Map;

@@ -1,4 +1,6 @@
 import '../../core/widgets/brand_mark.dart';
+import '../../core/widgets/ui_kit.dart';
+import '../../core/theme/icon_sizes.dart';
 import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -140,8 +142,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            const IbMark(size: 32, tile: true),
-            const SizedBox(width: Sp.md),
+            const IbMark(size: 34, tile: true),
+            const SizedBox(width: Sp.sm),
             Text('ibetoo', style: context.tt.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
           ]),
           const SizedBox(height: Sp.xl),
@@ -157,34 +159,20 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               border: Border.all(color: vk.separator, width: 0.8),
             ),
             child: Column(children: [
-              TextField(
+              VkUrlField(
                 controller: _c,
-                keyboardType: TextInputType.url,
-                textInputAction: TextInputAction.go,
                 onSubmitted: _analyze,
                 onChanged: (_) {
                   if (_problem != null) setState(() => _problem = null);
                 },
-                style: context.tt.bodyLarge,
-                decoration: InputDecoration(
-                  hintText: 'الصق الرابط هنا',
-                  filled: false,
-                  border: InputBorder.none,
-                  enabledBorder: InputBorder.none,
-                  focusedBorder: InputBorder.none,
-                  prefixIcon: Ico(VI.link_rounded, color: vk.textTertiary),
-                  suffixIcon: IconButton(
-                    tooltip: 'لصق',
-                    icon: Ico(VI.content_paste_rounded, color: vk.accent),
-                    onPressed: () async {
-                      final d = await Clipboard.getData(Clipboard.kTextPlain);
-                      if (d?.text == null || !mounted) return;
-                      _c.text = d!.text!.trim();
-                      setState(() => _problem = null);
-                    },
-                  ),
-                ),
+                onPaste: () async {
+                  final d = await Clipboard.getData(Clipboard.kTextPlain);
+                  if (d?.text == null || !mounted) return;
+                  _c.text = d!.text!.trim();
+                  setState(() => _problem = null);
+                },
               ),
+              const SizedBox(height: Sp.xs),
               VkButton(label: 'تحليل الرابط', icon: VI.bolt_rounded, onPressed: () => _analyze(_c.text)),
             ]),
           ),
@@ -319,16 +307,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         color: vk.surface,
         borderRadius: BorderRadius.circular(Rd.xl),
         child: Container(
-          padding: const EdgeInsets.all(Sp.md),
+          padding: const EdgeInsetsDirectional.fromSTEB(Sp.md, Sp.md, Sp.md, Sp.md),
           decoration: BoxDecoration(borderRadius: BorderRadius.circular(Rd.xl), border: Border.all(color: vk.separator, width: 0.8)),
           child: Row(children: [
-            Container(
-              width: 40,
-              height: 40,
-              decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.lg)),
-              child: Ico(icon, color: vk.accent, size: 20),
-            ),
-            const SizedBox(width: Sp.sm),
+            IconBadge(icon, box: IconSz.badge, size: IconSz.shortcut),
+            const SizedBox(width: Sp.md),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                 Text(title, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.labelLarge),

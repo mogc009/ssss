@@ -14,6 +14,8 @@ import '../formats/format_sheet.dart';
 import '../player/listen.dart';
 import '../search/search_screen.dart';
 import 'yt_api.dart';
+import 'yt_channel_screen.dart';
+import 'yt_channels_view.dart';
 import 'yt_watch_screen.dart';
 
 /// The Discover tab: YouTube drawn by the app itself (no website, no YouTube header or tab bar),
@@ -116,6 +118,16 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
   }
 
   Future<void> _load() async {
+    // the channels tab loads and caches its own data (see yt_channels_view.dart)
+    if (_tab == 'channels' && _query == null) {
+      ++_token;
+      setState(() {
+        _loading = false;
+        _err = null;
+        _next = null;
+      });
+      return;
+    }
     final token = ++_token;
     setState(() {
       _loading = true;
@@ -325,13 +337,17 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
                   decoration: InputDecoration(
                     hintText: 'ابحث في يوتيوب أو الصق رابط',
                     hintStyle: context.tt.bodySmall?.copyWith(color: vk.textSecondary),
-                    prefixIcon: Ico(VI.search_rounded, size: 18, color: vk.textSecondary),
+                    // 20dp icon centred in a 44dp slot, aligned with the placeholder (RTL: sits at the start)
+                    prefixIcon: Center(widthFactor: 1, child: Ico(VI.search_rounded, size: 20, color: vk.textSecondary)),
+                    prefixIconConstraints: const BoxConstraints(minWidth: 44, minHeight: 44),
                     suffixIcon: _c.text.isEmpty
                         ? null
-                        : IconButton(icon: Ico(VI.close_rounded, size: 16, color: vk.textSecondary), onPressed: _clearSearch),
+                        : IconButton(icon: Ico(VI.close_rounded, size: 18, color: vk.textSecondary), onPressed: _clearSearch),
+                    suffixIconConstraints: const BoxConstraints(minWidth: 44, minHeight: 44),
+                    isDense: true,
                     filled: true,
                     fillColor: vk.surfaceAlt,
-                    contentPadding: EdgeInsets.zero,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 12),
                     border: OutlineInputBorder(borderRadius: BorderRadius.circular(22), borderSide: BorderSide.none),
                   ),
                 ),
@@ -384,12 +400,15 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
   }
 
   Widget _body(VkTokens vk) {
+    if (_tab == 'channels' && _query == null && !(_focus.hasFocus && _c.text.trim().isNotEmpty && _suggest.isNotEmpty)) {
+      return const YtChannelsView();
+    }
     if (_focus.hasFocus && _c.text.trim().isNotEmpty && _suggest.isNotEmpty) {
       return ListView(padding: const EdgeInsets.only(top: Sp.xs), children: [
         for (final s in _suggest)
           ListTile(
             dense: true,
-            leading: Ico(VI.search_rounded, size: 18, color: vk.textSecondary),
+            leading: Ico(VI.search_rounded, size: 20, color: vk.textSecondary),
             title: Text(s),
             onTap: () => _go(s),
           ),
@@ -476,7 +495,7 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
           Padding(
             padding: const EdgeInsetsDirectional.only(end: Sp.md),
             child: GestureDetector(
-              onTap: () => openInBrowser('https://m.youtube.com/channel/${c.id}'),
+              onTap: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => YtChannelScreen(channel: c))),
               child: SizedBox(
                 width: 72,
                 child: Column(children: [

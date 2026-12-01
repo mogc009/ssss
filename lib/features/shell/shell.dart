@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
+import '../../core/theme/icon_sizes.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/effects.dart';
 import '../browser/browser_screen.dart';
@@ -168,23 +169,23 @@ class _Tabbar extends StatelessWidget {
         border: Border(top: BorderSide(color: vk.separator, width: 0.5)),
       ),
       child: SizedBox(
-        height: 64,
+        height: 68,
         child: Stack(children: [
-          // The pill slides from tab to tab (no splash, no flash).
+          // One complete 48 x 32 pill that glides from tab to tab (no splash, no flash, never clipped).
           Positioned.fill(
             child: AnimatedAlign(
-              duration: const Duration(milliseconds: 280),
+              duration: const Duration(milliseconds: 260),
               curve: Curves.easeOutCubic,
               alignment: AlignmentDirectional(-1 + 2 * index / (n - 1), -1),
               child: FractionallySizedBox(
                 widthFactor: 1 / n,
                 child: Padding(
-                  padding: const EdgeInsets.only(top: 9),
+                  padding: const EdgeInsets.only(top: 8),
                   child: Center(
                     child: Container(
-                      width: 52,
-                      height: 30,
-                      decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.pill)),
+                      width: 48,
+                      height: 32,
+                      decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(16)),
                     ),
                   ),
                 ),
@@ -202,26 +203,23 @@ class _Tabbar extends StatelessWidget {
                     behavior: HitTestBehavior.opaque,
                     onTap: () => onTap(i),
                     child: Column(mainAxisAlignment: MainAxisAlignment.start, children: [
-                      const SizedBox(height: 9),
+                      const SizedBox(height: 8),
                       SizedBox(
-                        height: 30,
+                        width: 48,
+                        height: 32,
                         child: Stack(alignment: Alignment.center, clipBehavior: Clip.none, children: [
+                          // Same size and position selected or not; only the colour changes.
                           TweenAnimationBuilder<Color?>(
                             tween: ColorTween(end: i == index ? vk.accent : vk.textTertiary),
-                            duration: const Duration(milliseconds: 220),
-                            builder: (_, c, __) => AnimatedScale(
-                              scale: i == index ? 1.1 : 1.0,
-                              duration: const Duration(milliseconds: 220),
-                              curve: Curves.easeOutBack,
-                              child: Ico(_items[i].$1, size: 20, color: c),
-                            ),
+                            duration: const Duration(milliseconds: 200),
+                            builder: (_, c, __) => Ico(_items[i].$1, size: IconSz.nav, color: c),
                           ),
                           if (i == 2 && badgeOnDownloads > 0)
                             PositionedDirectional(
-                              top: -2,
-                              end: 10,
+                              top: -3,
+                              end: -2,
                               child: Container(
-                                constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+                                constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
                                 padding: const EdgeInsets.symmetric(horizontal: 4),
                                 decoration: BoxDecoration(color: vk.primary, borderRadius: BorderRadius.circular(8), border: Border.all(color: vk.surface, width: 1.5)),
                                 alignment: Alignment.center,
@@ -230,15 +228,16 @@ class _Tabbar extends StatelessWidget {
                             ),
                         ]),
                       ),
-                      const SizedBox(height: 3),
+                      const SizedBox(height: 4),
                       AnimatedDefaultTextStyle(
-                        duration: const Duration(milliseconds: 220),
+                        duration: const Duration(milliseconds: 200),
                         style: (context.tt.labelSmall ?? const TextStyle()).copyWith(
                           fontSize: 10.5,
+                          height: 1.2,
                           color: i == index ? vk.accent : vk.textTertiary,
                           fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
                         ),
-                        child: Text(_items[i].$2),
+                        child: Text(_items[i].$2, maxLines: 1),
                       ),
                     ]),
                   ),

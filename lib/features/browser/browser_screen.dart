@@ -113,7 +113,8 @@ class BrowserScreenState extends State<BrowserScreen> {
   bool _loading = false;
   bool _hasVideo = false;
   bool _canForward = false;
-  Offset _fab = const Offset(16, 24); // distance from the end and bottom edges
+  bool _sslBad = false; // certificate rejected for the current page: never show the secure lock
+  Offset _fab = const Offset(16, 16); // distance from the end and bottom edges
 
   String get _ua => _store.desktop ? _desktopUa : _mobileUa;
 
@@ -132,11 +133,22 @@ class BrowserScreenState extends State<BrowserScreen> {
           if (p >= 10 && p < 30) _cleanYoutube();
           if (p >= 40 && p < 55) _inject();
         },
+        onSslAuthError: (SslAuthError e) {
+          // Invalid certificate: refuse the connection and say so honestly.
+          e.cancel();
+          if (!mounted) return;
+          setState(() {
+            _sslBad = true;
+            _loading = false;
+            _failed = 'شهادة الأمان للموقع غير صالحة، تم إيقاف الاتصال لحمايتك.';
+          });
+        },
         onPageStarted: (u) {
           if (!mounted) return;
           setState(() {
             _loading = true;
             _failed = null;
+            if (u != _url) _sslBad = false;
           });
           chromeHidden.value = false;
           _onUrl(u);
@@ -165,6 +177,7 @@ class BrowserScreenState extends State<BrowserScreen> {
         onWebResourceError: (e) {
           if (mounted && e.isForMainFrame == true) {
             setState(() {
+              if (e.errorType == WebResourceErrorType.failedSslHandshake) _sslBad = true;
               _failed = e.description;
               _loading = false;
             });
@@ -446,11 +459,12 @@ class BrowserScreenState extends State<BrowserScreen> {
 
   Widget _header() {
     final vk = context.vk;
-    final secure = _url?.startsWith('https://') ?? false;
+    final secure = (_url?.startsWith('https://') ?? false) && !_sslBad;
+    final warn = _sslBad;
     return Padding(
       padding: const EdgeInsets.fromLTRB(Sp.xs, Sp.xs, Sp.xs, Sp.sm),
       child: Row(children: [
-        IconButton(tooltip: 'رجوع', icon: const Ico(VI.arrow_back_rounded), onPressed: _back),
+        IconButton(tooltip: 'رجوع', icon: const Ico(VI.arrow_back_rounded, size: 20), onPressed: _back),
         Expanded(
           child: TextField(
             controller: _addr,
@@ -466,13 +480,20 @@ class BrowserScreenState extends State<BrowserScreen> {
               hintText: 'ابحث أو اكتب عنوان موقع',
               hintTextDirection: TextDirection.rtl,
               hintStyle: context.tt.bodyMedium?.copyWith(color: vk.textSecondary),
-              prefixIconConstraints: const BoxConstraints(minWidth: 34, minHeight: 32),
-              prefixIcon: Ico(secure ? VI.lock_rounded : VI.public_rounded, size: 13, color: secure ? vk.success : vk.textSecondary),
+              prefixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 36),
+              prefixIcon: Center(
+                widthFactor: 1,
+                child: Ico(
+                  warn ? VI.error_outline_rounded : (secure ? VI.lock_rounded : VI.public_rounded),
+                  size: 16,
+                  color: warn ? vk.danger : (secure ? vk.success : vk.textSecondary),
+                ),
+              ),
               suffixIcon: _url == null
                   ? null
                   : IconButton(
                       tooltip: _loading ? 'إيقاف' : 'تحديث',
-                      icon: Ico(_loading ? VI.close_rounded : VI.refresh_rounded, size: 18),
+                      icon: Ico(_loading ? VI.close_rounded : VI.refresh_rounded, size: 20),
                       onPressed: () {
                         if (_loading) {
                           _wc.runJavaScript('window.stop()').catchError((Object _) {});
@@ -491,25 +512,33 @@ class BrowserScreenState extends State<BrowserScreen> {
             ),
           ),
         ),
-        if (widget.onTabs != null)
+        if (widget.onTabs != null) ...[
+          const SizedBox(width: Sp.sm),
           Semantics(
             button: true,
             label: 'التبويبات',
             child: InkResponse(
               onTap: widget.onTabs,
-              radius: 22,
-              child: Container(
-                width: 28,
-                height: 28,
-                alignment: Alignment.center,
-                decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: Border.all(color: vk.textSecondary, width: 1.8)),
-                child: Text('${widget.tabCount}', style: TextStyle(color: vk.text, fontSize: 12.5, fontWeight: FontWeight.w800, height: 1.1)),
+              radius: 24,
+              child: SizedBox(
+                width: 40,
+                height: 40,
+                child: Center(
+                  child: Container(
+                    width: 24,
+                    height: 24,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(borderRadius: BorderRadius.circular(7), border: Border.all(color: vk.textSecondary, width: 1.75)),
+                    child: Text('${widget.tabCount}', style: TextStyle(color: vk.text, fontSize: 12, fontWeight: FontWeight.w800, height: 1.0)),
+                  ),
+                ),
               ),
             ),
           ),
+        ],
         PopupMenuButton<String>(
           tooltip: 'القائمة',
-          icon: const Ico(VI.more_vert_rounded),
+          icon: const Ico(VI.more_vert_rounded, size: 20),
           onSelected: _menu,
           itemBuilder: (_) => [
             const PopupMenuItem(value: 'home', child: Text('صفحة البداية')),
@@ -602,8 +631,8 @@ class BrowserScreenState extends State<BrowserScreen> {
                 final size = MediaQuery.of(context).size;
                 final rtl = Directionality.of(context) == TextDirection.rtl;
                 _fab = Offset(
-                  (_fab.dx + (rtl ? delta.dx : -delta.dx)).clamp(4.0, size.width - 64).toDouble(),
-                  (_fab.dy - delta.dy).clamp(4.0, size.height * 0.65).toDouble(),
+                  (_fab.dx + (rtl ? delta.dx : -delta.dx)).clamp(8.0, size.width - 56).toDouble(),
+                  (_fab.dy - delta.dy).clamp(8.0, size.height * 0.65).toDouble(),
                 );
               }),
             ),
@@ -643,16 +672,18 @@ class LayoutPositionedFab extends StatelessWidget {
                 onTap: onTap,
                 child: Badge(
                   isLabelVisible: count > 0,
-                  label: Text('$count'),
+                  label: Text('$count', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, height: 1.0)),
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  largeSize: 16,
                   child: Container(
-                    width: 54,
-                    height: 54,
+                    width: 48,
+                    height: 48,
                     decoration: BoxDecoration(
                       color: vk.primary,
                       shape: BoxShape.circle,
-                      boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 16, offset: Offset(0, 6))],
+                      boxShadow: const [BoxShadow(color: Color(0x55000000), blurRadius: 10, offset: Offset(0, 4))],
                     ),
-                    child: Ico(VI.arrow_downward_rounded, color: vk.onPrimary, size: 22),
+                    child: Ico(VI.arrow_downward_rounded, color: vk.onPrimary, size: 24),
                   ),
                 ),
               ),

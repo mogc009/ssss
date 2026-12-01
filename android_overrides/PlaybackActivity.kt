@@ -37,6 +37,7 @@ import android.widget.LinearLayout
 import android.widget.HorizontalScrollView
 import android.widget.ProgressBar
 import android.widget.ScrollView
+import android.view.WindowInsets
 import android.widget.SeekBar
 import android.widget.TextView
 import android.widget.Toast
@@ -74,6 +75,7 @@ class PlaybackActivity : Activity() {
     private lateinit var nextButton: ImageView
     private lateinit var repeatButton: ImageView
     private lateinit var seekBar: SeekBar
+    private var bottomBar: LinearLayout? = null
     private lateinit var positionView: TextView
     private lateinit var durationView: TextView
     private lateinit var speedView: TextView
@@ -212,10 +214,11 @@ class PlaybackActivity : Activity() {
         layer.addView(center, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
 
         // bottom: times above a thin seek line, then lock / rotate / repeat / audio / speed ... subtitles
-        val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), 0, dp(18), dp(12)) }
-        positionView = label(11f).apply { alpha = 0.9f }
-        durationView = label(11f).apply { alpha = 0.7f }
-        val times = LinearLayout(this)
+        val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(28), 0, dp(28), dp(12)) }
+        bottomBar = bottom
+        positionView = label(11f).apply { alpha = 0.9f; layoutDirection = View.LAYOUT_DIRECTION_LTR }
+        durationView = label(11f).apply { alpha = 0.7f; layoutDirection = View.LAYOUT_DIRECTION_LTR }
+        val times = LinearLayout(this).apply { layoutDirection = View.LAYOUT_DIRECTION_LTR }
         times.addView(positionView)
         times.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         times.addView(durationView)
@@ -237,7 +240,7 @@ class PlaybackActivity : Activity() {
                 }
             })
         }
-        bottom.addView(seekBar, LinearLayout.LayoutParams(-1, dp(26)))
+        bottom.addView(seekBar, LinearLayout.LayoutParams(-1, dp(32)))
 
         val actions = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         actions.addView(icon(R.drawable.ib_lock, "قفل الشاشة", 44, 13) { setLocked(true) })
@@ -274,6 +277,15 @@ class PlaybackActivity : Activity() {
         actions.addView(subPill, LinearLayout.LayoutParams(-2, dp(28)))
         bottom.addView(actions)
         layer.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
+        // 28dp margins plus whatever the cutout / system bars take, so the timeline never touches the notch or edge
+        layer.setOnApplyWindowInsetsListener { _, insets ->
+            val cut = insets.displayCutout
+            val bars = insets.getInsets(WindowInsets.Type.systemBars())
+            val left = maxOf(cut?.safeInsetLeft ?: 0, bars.left)
+            val right = maxOf(cut?.safeInsetRight ?: 0, bars.right)
+            bottom.setPadding(dp(28) + left, 0, dp(28) + right, dp(12))
+            insets
+        }
         return layer
     }
 
@@ -487,7 +499,7 @@ class PlaybackActivity : Activity() {
 
     // ------------------------------------------------------------------ look of the controls
 
-    private fun bar(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(2).toFloat(); setSize(-1, dp(3)) }
+    private fun bar(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(2).toFloat() }
 
     /** A thin track with a small round handle, used for the timeline and the subtitle sliders. */
     private fun styledSeek(maxValue: Int) = SeekBar(this).apply {
@@ -495,16 +507,19 @@ class PlaybackActivity : Activity() {
         splitTrack = false
         setPadding(dp(10), 0, dp(10), 0)
         progressDrawable = LayerDrawable(arrayOf(
-            bar(0x40FFFFFF),
-            ClipDrawable(bar(0x66FFFFFF), Gravity.START, ClipDrawable.HORIZONTAL),
+            bar(0x33FFFFFF),
+            ClipDrawable(bar(0x73FFFFFF), Gravity.START, ClipDrawable.HORIZONTAL),
             ClipDrawable(bar(BRAND), Gravity.START, ClipDrawable.HORIZONTAL)
         )).apply {
             setId(0, android.R.id.background)
             setId(1, android.R.id.secondaryProgress)
             setId(2, android.R.id.progress)
+            // the layers used to stretch over the whole 26dp control; pin each one to a 3dp line in the middle
+            for (i in 0..2) { setLayerHeight(i, dp(3)); setLayerGravity(i, Gravity.CENTER_VERTICAL) }
         }
-        thumb = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(BRAND); setSize(dp(13), dp(13)) }
+        thumb = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(BRAND); setSize(dp(12), dp(12)) }
         thumbOffset = 0
+        layoutDirection = View.LAYOUT_DIRECTION_LTR
     }
 
     // ------------------------------------------------------------------ subtitles

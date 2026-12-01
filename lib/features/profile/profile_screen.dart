@@ -3,9 +3,8 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
-import '../../core/player/play.dart';
 import '../../core/theme/vk_tokens.dart';
-import '../../core/widgets/brand_icons.dart';
+import '../../core/widgets/brand_mark.dart';
 import '../../core/widgets/components.dart';
 import '../collections/collections_screen.dart';
 import '../downloads/downloads_provider.dart';
@@ -58,7 +57,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
 
   void _push(Widget w) => Navigator.push(context, MaterialPageRoute(builder: (_) => w));
 
-  void _text(String title, String body) {
+  void _text(String title, String body, {bool logo = false}) {
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Colors.transparent,
@@ -71,7 +70,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
           child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
             Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(color: vk.borderStrong, borderRadius: BorderRadius.circular(2)))),
             const SizedBox(height: Sp.lg),
-            Text(title, style: ctx.tt.titleMedium),
+            if (logo) ...[Row(children: [const IbMark(size: 36, tile: true), const SizedBox(width: Sp.sm), Text(title, style: ctx.tt.titleMedium)])] else Text(title, style: ctx.tt.titleMedium),
             const SizedBox(height: Sp.sm),
             Text(body, style: ctx.tt.bodyMedium?.copyWith(color: vk.textSecondary)),
           ]),
@@ -99,10 +98,11 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
   Widget _icon(VIcon i) {
     final vk = context.vk;
     return Container(
-      width: 36,
-      height: 36,
-      decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.lg)),
-      child: Ico(i, color: vk.accent, size: 20),
+      width: 38,
+      height: 38,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: vk.accent.withOpacity(0.10), borderRadius: BorderRadius.circular(Rd.lg)),
+      child: Ico(i, color: vk.accent, size: 22),
     );
   }
 
@@ -143,7 +143,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
     );
   }
 
-  Widget _chev() => Ico(VI.chevron_left_rounded, color: context.vk.textTertiary);
+  Widget _chev() => Ico(VI.chevron_left_rounded, color: context.vk.textTertiary, size: 18);
 
   @override
   Widget build(BuildContext context) {
@@ -152,28 +152,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
     final done = all.where((d) => d.status == DlStatus.done).toList();
     final audio = done.where((d) => d.audio).length;
     final active = all.where((d) => d.status == DlStatus.running || d.status == DlStatus.queued).length;
-    final recent = ([...done]..sort((a, b) => b.createdAt.compareTo(a.createdAt))).where((d) => d.path != null).take(3).toList();
     final used = (_total != null && _free != null) ? _total! - _free! : null;
     final usedFrac = (used != null && _total! > 0) ? (used / _total!).clamp(0.0, 1.0).toDouble() : 0.0;
 
     return Column(children: [
       const PanelHeader(title: 'حسابي'),
       Expanded(
-        child: ListView(padding: const EdgeInsets.only(top: Sp.lg, bottom: Sp.xl), children: [
-          Padding(
-            padding: const EdgeInsets.symmetric(horizontal: Sp.lg),
-            child: Row(children: [
-              const BrandMark(size: 56),
-              const SizedBox(width: Sp.lg),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text('ibetoo', style: context.tt.titleLarge),
-                  Text('كل شيء محفوظ على جهازك. مفيش حساب مطلوب.', style: context.tt.bodySmall),
-                ]),
-              ),
-            ]),
-          ),
-          const SizedBox(height: Sp.lg),
+        child: ListView(padding: const EdgeInsets.only(top: Sp.md, bottom: Sp.xl), children: [
           _youtubeAccount(),
           const SizedBox(height: Sp.lg),
           Padding(
@@ -215,25 +200,6 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
                 ]),
               ),
             ),
-          if (recent.isNotEmpty) ...[
-            Padding(
-              padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.xl, Sp.lg, Sp.sm),
-              child: Text('آخر الملفات', style: context.tt.titleMedium),
-            ),
-            for (final d in recent)
-              InkWell(
-                onTap: d.path == null ? null : () => playMedia(uri: d.path!, audio: d.audio),
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: Sp.lg, vertical: Sp.sm),
-                  child: Row(children: [
-                    MediaThumb(url: d.thumbnail, width: 80, height: 45, audio: d.audio),
-                    const SizedBox(width: Sp.md),
-                    Expanded(child: Text(d.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.bodyMedium)),
-                    Ico(VI.play_arrow_rounded, color: vk.accent),
-                  ]),
-                ),
-              ),
-          ],
           const SizedBox(height: Sp.lg),
           VkGroup(children: [
             VkCell(leading: _icon(VI.settings_rounded), title: 'الإعدادات', subtitle: 'التحميل والتشغيل والمظهر والأمان', trailing: _chev(), onTap: () => _push(const SettingsHost())),
@@ -252,7 +218,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
               leading: _icon(VI.info_outline_rounded),
               title: 'عن التطبيق',
               trailing: _chev(),
-              onTap: () => _text('ibetoo', 'حمّل المحتوى المسموح لك بتحميله فقط. مسؤولية الالتزام بحقوق النشر وشروط المواقع على المستخدم.'),
+              onTap: () => _text('ibetoo', 'حمّل المحتوى المسموح لك بتحميله فقط. مسؤولية الالتزام بحقوق النشر وشروط المواقع على المستخدم.', logo: true),
             ),
           ]),
         ]),

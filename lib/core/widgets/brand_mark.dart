@@ -22,16 +22,15 @@ class _IbPainter extends CustomPainter {
     if (tile) {
       c.drawRRect(RRect.fromRectAndRadius(Offset.zero & s, Radius.circular(s.width * 0.26)), Paint()..color = const Color(0xFF181A20));
     }
-    final k = s.width / 108 * (tile ? 1.25 : 1.7);
+    final k = s.width / 108 * (tile ? 1.2 : 1.8);
     final o = s.width / 2 - 54 * k;
     Offset p(double x, double y) => Offset(o + x * k, o + y * k);
     final fill = Paint()..color = color;
-    c.drawRRect(RRect.fromRectAndRadius(Rect.fromPoints(p(24.25, 52.20), p(36.25, 83.20)), Radius.circular(4 * k)), fill);
-    final tri = Path()..moveTo(p(20.25, 27.20).dx, p(20.25, 27.20).dy)..lineTo(p(40.25, 27.20).dx, p(40.25, 27.20).dy)..lineTo(p(30.25, 42.20).dx, p(30.25, 42.20).dy)..close();
-    c.drawPath(tri, fill);
-    c.drawPath(tri, Paint()..color = color..style = PaintingStyle.stroke..strokeWidth = 4 * k..strokeJoin = StrokeJoin.round);
-    c.drawRRect(RRect.fromRectAndRadius(Rect.fromPoints(p(46.25, 26.20), p(58.25, 83.20)), Radius.circular(4 * k)), fill);
-    c.drawCircle(p(66.25, 64.70), 12.5 * k, Paint()..color = color..style = PaintingStyle.stroke..strokeWidth = 11 * k);
+    c.drawRRect(RRect.fromRectAndRadius(Rect.fromPoints(p(29.00, 49.00), p(38.00, 80.00)), Radius.circular(4.5 * k)), fill);
+    c.drawPath(Path()..moveTo(p(33.50, 31.00).dx, p(33.50, 31.00).dy)..lineTo(p(33.50, 41.50).dx, p(33.50, 41.50).dy), Paint()..color = color..style = PaintingStyle.stroke..strokeWidth = 5.5 * k..strokeCap = StrokeCap.round..strokeJoin = StrokeJoin.round);
+    c.drawPath(Path()..moveTo(p(27.80, 36.00).dx, p(27.80, 36.00).dy)..lineTo(p(33.50, 42.00).dx, p(33.50, 42.00).dy)..lineTo(p(39.20, 36.00).dx, p(39.20, 36.00).dy), Paint()..color = color..style = PaintingStyle.stroke..strokeWidth = 5.5 * k..strokeCap = StrokeCap.round..strokeJoin = StrokeJoin.round);
+    c.drawRRect(RRect.fromRectAndRadius(Rect.fromPoints(p(48.00, 29.00), p(57.00, 70.00)), Radius.circular(4.5 * k)), fill);
+    c.drawCircle(p(63.50, 64.50), 11 * k, Paint()..color = color..style = PaintingStyle.stroke..strokeWidth = 9 * k);
   }
 
   @override

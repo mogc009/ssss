@@ -6,6 +6,7 @@ import '../../core/engine/engine.dart';
 import '../../core/engine/links.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
+import '../../core/widgets/ui_kit.dart';
 import '../browser/browser_screen.dart';
 import '../formats/format_sheet.dart';
 import '../player/listen.dart';
@@ -150,36 +151,27 @@ class _SearchScreenState extends State<SearchScreen> {
         padding: EdgeInsets.fromLTRB(Sp.lg, top + Sp.md, Sp.lg, Sp.md),
         child: Row(children: [
           Expanded(
-            child: TextField(
+            child: VkSearchField(
               controller: _c,
               focusNode: _focus,
-              textInputAction: TextInputAction.search,
+              hint: 'ابحث، الصق رابط، أو اكتب اسم موقع',
               onSubmitted: (_) => _go(),
               onChanged: _onChanged,
-              style: context.tt.bodyLarge,
-              decoration: InputDecoration(
-                hintText: 'ابحث، الصق رابط، أو اكتب اسم موقع',
-                hintStyle: context.tt.bodyMedium?.copyWith(color: vk.textSecondary),
-                prefixIcon: Ico(VI.search_rounded, color: vk.textSecondary),
-                suffixIcon: _c.text.isEmpty
-                    ? null
-                    : IconButton(
-                        icon: Ico(VI.close_rounded, color: vk.textSecondary),
-                        onPressed: () {
-                          _c.clear();
-                          _onChanged('');
-                          setState(() {
-                            _searched = false;
-                            _items = const [];
-                          });
-                          _focus.requestFocus();
-                        },
-                      ),
-                filled: true,
-                fillColor: vk.surfaceAlt,
-                contentPadding: const EdgeInsets.symmetric(vertical: 12),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(Rd.xl), borderSide: BorderSide.none),
-              ),
+              trailing: _c.text.isEmpty
+                  ? null
+                  : InkResponse(
+                      radius: 20,
+                      onTap: () {
+                        _c.clear();
+                        _onChanged('');
+                        setState(() {
+                          _searched = false;
+                          _items = const [];
+                        });
+                        _focus.requestFocus();
+                      },
+                      child: Ico(VI.close_rounded, size: 18, color: vk.textSecondary),
+                    ),
             ),
           ),
           const SizedBox(width: Sp.sm),

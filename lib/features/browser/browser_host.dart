@@ -165,7 +165,7 @@ class BrowserHostState extends State<BrowserHost> {
           color: vk.surface,
           padding: EdgeInsets.fromLTRB(Sp.sm, MediaQuery.of(context).padding.top + Sp.sm, Sp.sm, Sp.sm),
           child: Row(children: [
-            IconButton(icon: const Ico(VI.arrow_back_rounded), onPressed: () => setState(() => _switcher = false)),
+            IconButton(icon: const Ico(VI.arrow_back_rounded, size: 20), onPressed: () => setState(() => _switcher = false)),
             Expanded(child: Text('التبويبات (${_tabs.length})', style: context.tt.titleMedium)),
             if (_tabs.length > 1)
               TextButton(

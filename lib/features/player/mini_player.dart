@@ -68,24 +68,25 @@ class MiniPlayer extends ConsumerWidget {
                               Text(
                                 p.stream ? 'بث صوتي · صوت فقط' : (isVideo ? 'فيديو · اضغط لفتح الشاشة' : 'قيد التشغيل'),
                                 maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
                                 style: context.tt.bodySmall?.copyWith(fontSize: 11),
                               ),
                             ]),
                           ),
                           if (p.playing) EqualizerBars(playing: true, color: vk.accent, bars: 3, height: 14),
                           SizedBox(
-                            width: 40,
-                            height: 40,
+                            width: 44,
+                            height: 44,
                             child: IconButton(
                               padding: EdgeInsets.zero,
                               tooltip: p.playing ? 'إيقاف مؤقت' : 'تشغيل',
-                              icon: Ico(p.playing ? VI.pause_rounded : VI.play_arrow_rounded, size: 22),
+                              icon: Ico(p.playing ? VI.pause_rounded : VI.play_arrow_rounded, size: 20),
                               onPressed: notifier.toggle,
                             ),
                           ),
                           SizedBox(
-                            width: 36,
-                            height: 40,
+                            width: 44,
+                            height: 44,
                             child: IconButton(
                               padding: EdgeInsets.zero,
                               tooltip: 'إغلاق',

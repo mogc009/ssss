@@ -83,7 +83,10 @@ object YoutubeFeed {
         }
         try {
             conn.outputStream.use { it.write(body.toString().toByteArray()) }
-            check(conn.responseCode == 200) { "HTTP " + conn.responseCode }
+            val code = conn.responseCode
+            // an expired session answers 401/403 (or bounces to a login page): the app asks for a new sign-in
+            if (auth && (code == 401 || code == 403)) throw IllegalStateException("AUTH " + code)
+            check(code == 200) { "HTTP " + code }
             return JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
         } finally {
             conn.disconnect()
@@ -203,16 +206,23 @@ object YoutubeFeed {
         }
     }
 
-    private fun result(root: JSONObject): String {
+    private fun result(root: JSONObject, allowEmpty: Boolean = false): String {
         val out = JSONArray()
         val token = arrayOfNulls<String>(1)
         walk(root, out, HashSet(), token)
-        check(out.length() > 0) { "empty" }
+        check(allowEmpty || out.length() > 0) { "empty" }
         return JSONObject().put("items", out).put("continuation", token[0] ?: JSONObject.NULL).toString()
     }
 
-    /** kind: home | subs | channels | search | next. Throws when nothing could be read. */
+    /** kind: home | subs | channels | channel | search | next. Throws when nothing could be read. */
     fun fetch(ctx: Context, kind: String, query: String?, continuation: String?): String {
+        if (kind == "channel") {
+            // a channel's "Videos" tab, newest first. `query` carries the channel id.
+            val auth = signedIn(ctx)
+            val body = if (!continuation.isNullOrEmpty()) JSONObject().put("continuation", continuation)
+            else JSONObject().put("browseId", query ?: "").put("params", "EgZ2aWRlb3PyBgQKAjoA")
+            return result(call(ctx, "browse", body, auth), allowEmpty = true)
+        }
         if (!continuation.isNullOrEmpty()) {
             val endpoint = if (kind == "search") "search" else "browse"
             return result(call(ctx, endpoint, JSONObject().put("continuation", continuation), kind != "search" || signedIn(ctx)))

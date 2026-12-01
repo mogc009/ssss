@@ -146,14 +146,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
   Widget _icon(VIcon i) {
     final vk = context.vk;
     return Container(
-      width: 36,
-      height: 36,
-      decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.md)),
-      child: Ico(i, color: vk.accent, size: 20),
+      width: 38,
+      height: 38,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(color: vk.accent.withOpacity(0.10), borderRadius: BorderRadius.circular(Rd.lg)),
+      child: Ico(i, color: vk.accent, size: 22),
     );
   }
 
-  Widget _chev() => Ico(VI.chevron_left_rounded, color: context.vk.textSecondary);
+  Widget _chev() => Ico(VI.chevron_left_rounded, color: context.vk.textSecondary, size: 18);
   Widget _spin() => const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2));
 
   String _qLabel(String q) => _qualityLabels[q] ?? q;
@@ -331,7 +332,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
               leading: _icon(VI.palette_rounded),
               title: 'المظهر والألوان',
               subtitle: s.palette == 'purple' ? 'بنفسجي' : 'ألوان ibetoo',
-              trailing: const Ico(VI.chevron_left_rounded),
+              trailing: const Ico(VI.chevron_left_rounded, size: 18),
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AppearanceScreen())),
             ),
           ]),
