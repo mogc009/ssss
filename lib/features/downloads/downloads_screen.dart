@@ -214,7 +214,7 @@ class _GroupHeader extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(Sp.md, Sp.sm, Sp.xs, Sp.md),
             child: Column(children: [
               Row(children: [
-                Ico(VI.playlist_play_rounded, color: vk.accent, size: 30),
+                Ico(VI.playlist_play_rounded, color: vk.accent, size: 24),
                 const SizedBox(width: Sp.sm),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

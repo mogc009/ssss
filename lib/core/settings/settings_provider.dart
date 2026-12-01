@@ -4,6 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class AppSettings {
   final ThemeMode themeMode;
+  final String palette; // gold | purple
   final int maxConcurrent;
   final bool wifiOnly;
   final String quality; // 1080 | 720 | 480 | 360 | audio | best
@@ -13,6 +14,7 @@ class AppSettings {
 
   const AppSettings({
     this.themeMode = ThemeMode.dark,
+    this.palette = 'gold',
     this.maxConcurrent = 3,
     this.wifiOnly = false,
     this.quality = '720',
@@ -23,6 +25,7 @@ class AppSettings {
 
   AppSettings copyWith({
     ThemeMode? themeMode,
+    String? palette,
     int? maxConcurrent,
     bool? wifiOnly,
     String? quality,
@@ -32,6 +35,7 @@ class AppSettings {
   }) =>
       AppSettings(
         themeMode: themeMode ?? this.themeMode,
+        palette: palette ?? this.palette,
         maxConcurrent: maxConcurrent ?? this.maxConcurrent,
         wifiOnly: wifiOnly ?? this.wifiOnly,
         quality: quality ?? this.quality,
@@ -52,6 +56,7 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     final tm = p.getString('theme_mode');
     state = AppSettings(
       themeMode: ThemeMode.values.firstWhere((m) => m.name == tm, orElse: () => ThemeMode.dark),
+      palette: p.getString('palette') == 'purple' ? 'purple' : 'gold',
       maxConcurrent: p.getInt('max_concurrent') ?? 3,
       wifiOnly: p.getBool('wifi_only') ?? false,
       quality: p.getString('quality') ?? '720',
@@ -64,6 +69,11 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
   Future<void> setTheme(ThemeMode m) async {
     state = state.copyWith(themeMode: m);
     (await SharedPreferences.getInstance()).setString('theme_mode', m.name);
+  }
+
+  Future<void> setPalette(String v) async {
+    state = state.copyWith(palette: v);
+    (await SharedPreferences.getInstance()).setString('palette', v);
   }
 
   Future<void> setMaxConcurrent(int v) async {

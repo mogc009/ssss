@@ -22,6 +22,7 @@ class VidoraApp extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final mode = ref.watch(settingsProvider.select((s) => s.themeMode));
+    final palette = ref.watch(settingsProvider.select((s) => s.palette));
     return MaterialApp(
       title: 'ibetoo',
       debugShowCheckedModeBanner: false,
@@ -30,8 +31,8 @@ class VidoraApp extends ConsumerWidget {
       locale: const Locale('ar'),
       supportedLocales: const [Locale('ar'), Locale('en')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
-      theme: buildTheme(Brightness.light),
-      darkTheme: buildTheme(Brightness.dark),
+      theme: buildTheme(Brightness.light, palette),
+      darkTheme: buildTheme(Brightness.dark, palette),
       themeMode: mode,
       home: const IntroGate(child: Shell()),
     );

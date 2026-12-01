@@ -129,6 +129,7 @@ class BrowserScreenState extends State<BrowserScreen> {
         onProgress: (p) {
           if (!mounted) return;
           _progress.value = p;
+          if (p >= 10 && p < 30) _cleanYoutube();
           if (p >= 40 && p < 55) _inject();
         },
         onPageStarted: (u) {
@@ -139,11 +140,13 @@ class BrowserScreenState extends State<BrowserScreen> {
           });
           chromeHidden.value = false;
           _onUrl(u);
+          _cleanYoutube();
         },
         onPageFinished: (u) async {
           if (!mounted) return;
           setState(() => _loading = false);
           _onUrl(u);
+          _cleanYoutube();
           _inject();
           final title = await _wc.getTitle() ?? '';
           final forward = await _wc.canGoForward();
@@ -212,6 +215,14 @@ class BrowserScreenState extends State<BrowserScreen> {
   void goToStart() => _goHome();
 
   void _report() => widget.onInfo?.call(_title, _url);
+
+  Future<void> _cleanYoutube() async {
+    final u = _url;
+    if (u == null || !u.contains('youtube.com') || u.contains('music.youtube.com')) return;
+    try {
+      await _wc.runJavaScript(kYoutubeCleanScript);
+    } catch (_) {}
+  }
 
   Future<void> _inject() async {
     try {
@@ -455,12 +466,13 @@ class BrowserScreenState extends State<BrowserScreen> {
               hintText: 'ابحث أو اكتب عنوان موقع',
               hintTextDirection: TextDirection.rtl,
               hintStyle: context.tt.bodyMedium?.copyWith(color: vk.textSecondary),
-              prefixIcon: Ico(secure ? VI.lock_rounded : VI.public_rounded, size: 18, color: secure ? vk.success : vk.textSecondary),
+              prefixIconConstraints: const BoxConstraints(minWidth: 34, minHeight: 32),
+              prefixIcon: Ico(secure ? VI.lock_rounded : VI.public_rounded, size: 13, color: secure ? vk.success : vk.textSecondary),
               suffixIcon: _url == null
                   ? null
                   : IconButton(
                       tooltip: _loading ? 'إيقاف' : 'تحديث',
-                      icon: Ico(_loading ? VI.close_rounded : VI.refresh_rounded, size: 20),
+                      icon: Ico(_loading ? VI.close_rounded : VI.refresh_rounded, size: 18),
                       onPressed: () {
                         if (_loading) {
                           _wc.runJavaScript('window.stop()').catchError((Object _) {});
@@ -640,7 +652,7 @@ class LayoutPositionedFab extends StatelessWidget {
                       shape: BoxShape.circle,
                       boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 16, offset: Offset(0, 6))],
                     ),
-                    child: Ico(VI.arrow_downward_rounded, color: vk.onPrimary, size: 30),
+                    child: Ico(VI.arrow_downward_rounded, color: vk.onPrimary, size: 22),
                   ),
                 ),
               ),

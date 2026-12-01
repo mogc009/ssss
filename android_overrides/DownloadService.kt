@@ -84,7 +84,7 @@ object Notifier {
     fun buildProgress(ctx: Context, text: String, progress: Int): Notification {
         manager(ctx)
         return Notification.Builder(ctx, CH_PROGRESS)
-            .setSmallIcon(android.R.drawable.stat_sys_download)
+            .setSmallIcon(R.drawable.ic_stat_ibetoo)
             .setContentTitle("ibetoo")
             .setContentText(text)
             .setOngoing(true)
@@ -106,7 +106,7 @@ object Notifier {
     fun done(ctx: Context, title: String, failed:Boolean=false) {
         try {
             val n = Notification.Builder(ctx, CH_DONE)
-                .setSmallIcon(android.R.drawable.stat_sys_download_done)
+                .setSmallIcon(R.drawable.ic_stat_ibetoo)
                 .setContentTitle(if(failed) "فشل التحميل" else "اكتمل التحميل")
                 .setContentText(title)
                 .setAutoCancel(true)

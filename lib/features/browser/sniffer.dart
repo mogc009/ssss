@@ -48,6 +48,7 @@ Map<String, dynamic>? decodeBridgeMessage(String message) {
 const kSnifferScript = r'''
 (function () {
   if (window.__ibetoo) { window.__ibetoo.scan(); return; }
+  var YT = /(^|\.)youtube\.com$/.test(location.hostname);
   var seen = {}, count = 0, queue = [], page = location.href, hadVideo = false;
   var MEDIA = /\.(mp4|m4v|webm|mov|m3u8|mpd|mp3|m4a|aac|ogg|opus|wav|flac)(\?|#|$)/i;
   var AUDIO = /\.(mp3|m4a|aac|ogg|opus|wav|flac)(\?|#|$)/i;
@@ -79,21 +80,23 @@ const kSnifferScript = r'''
         add(m.currentSrc || m.src, kind, m.poster);
         m.querySelectorAll('source').forEach(function (s) { add(s.src, kind, m.poster); });
       });
-      document.querySelectorAll('meta[property="og:video"],meta[property="og:video:url"],meta[property="og:video:secure_url"]').forEach(function (m) {
+      if (!YT) document.querySelectorAll('meta[property="og:video"],meta[property="og:video:url"],meta[property="og:video:secure_url"]').forEach(function (m) {
         if (MEDIA.test(m.content)) add(m.content, 'v');
       });
-      document.querySelectorAll('a[href]').forEach(function (a) { resource(a.href); });
-      performance.getEntriesByType('resource').forEach(function (r) { resource(r.name); });
-      var og = document.querySelector('meta[property="og:image"]');
-      if (og) add(og.content, 'i');
-      Array.prototype.forEach.call(document.images, function (img) {
-        if (img.naturalWidth >= 200 && img.naturalHeight >= 200) add(img.currentSrc || img.src, 'i');
-      });
+      if (!YT) {
+        document.querySelectorAll('a[href]').forEach(function (a) { resource(a.href); });
+        performance.getEntriesByType('resource').forEach(function (r) { resource(r.name); });
+        var og = document.querySelector('meta[property="og:image"]');
+        if (og) add(og.content, 'i');
+        Array.prototype.forEach.call(document.images, function (img) {
+          if (img.naturalWidth >= 200 && img.naturalHeight >= 200) add(img.currentSrc || img.src, 'i');
+        });
+      }
     } catch (e) {}
     flush();
   }
   var pending = 0;
-  function later() { if (!pending) pending = setTimeout(function () { pending = 0; scan(); }, 700); }
+  function later() { if (!pending) pending = setTimeout(function () { pending = 0; scan(); }, YT ? 2500 : 700); }
   try {
     var open = XMLHttpRequest.prototype.open;
     XMLHttpRequest.prototype.open = function (m, u) { try { resource(String(u)); later(); } catch (e) {} return open.apply(this, arguments); };
@@ -102,14 +105,21 @@ const kSnifferScript = r'''
       window.fetch = function (input) { try { resource(typeof input === 'string' ? input : (input && input.url)); later(); } catch (e) {} return f.apply(this, arguments); };
     }
   } catch (e) {}
-  try { new MutationObserver(later).observe(document.documentElement, { childList: true, subtree: true }); } catch (e) {}
+  // YouTube mutates its page constantly: watching every change there is what made scrolling stutter.
+  if (!YT) { try { new MutationObserver(later).observe(document.documentElement, { childList: true, subtree: true }); } catch (e) {} }
   document.addEventListener('play', later, true);
   document.addEventListener('loadedmetadata', later, true);
-  setInterval(scan, 3000);
+  setInterval(function () { if (!document.hidden) scan(); }, YT ? 6000 : 3000);
 
-  var last = new WeakMap(), travel = 0, hidden = false;
+  var last = new WeakMap(), travel = 0, hidden = false, tick = 0, lastEl = null;
+  // The scroll event can fire many times per frame: handle it once per animation frame.
   document.addEventListener('scroll', function (e) {
-    var el = (e.target === document) ? document.scrollingElement : e.target;
+    lastEl = e.target;
+    if (tick) return;
+    tick = requestAnimationFrame(function () { tick = 0; onScroll(lastEl); });
+  }, { capture: true, passive: true });
+  function onScroll(target) {
+    var el = (target === document) ? document.scrollingElement : target;
     if (!el || el.clientHeight < window.innerHeight * 0.6) return;
     var y = el.scrollTop, before = last.has(el) ? last.get(el) : y;
     last.set(el, y);
@@ -120,7 +130,7 @@ const kSnifferScript = r'''
     if (y < 60 || travel < -30) next = false;
     else if (travel > 50 && el.scrollHeight - el.clientHeight > 240) next = true;
     if (next !== hidden) { hidden = next; post({ type: 'scroll', hide: next }); }
-  }, { capture: true, passive: true });
+  }
   document.addEventListener('contextmenu', function (e) {
     var t = e.target;
     if (t && t.tagName === 'IMG') {
@@ -130,5 +140,46 @@ const kSnifferScript = r'''
   }, true);
   window.__ibetoo = { scan: scan, show: function () { hidden = false; travel = 0; } };
   scan();
+})();
+''';
+
+/// YouTube's own top bar and bottom tabs are hidden: the app supplies its own navigation.
+/// Runs on every YouTube page as early as possible and re-applies itself if the page drops the style.
+const kYoutubeCleanScript = r'''
+(function () {
+  if (!/(^|\.)youtube\.com$/.test(location.hostname) || /^music\./.test(location.hostname)) return;
+  if (window.__ibetooYt) { window.__ibetooYt(); return; }
+  var CSS = [
+    'ytm-mobile-topbar-renderer,ytm-pivot-bar-renderer,#header-bar,header.mobile-topbar-header,.mobile-topbar-header,',
+    'ytm-home-logo,ytm-mealbar-promo-renderer,ytm-promoted-sparkles-web-renderer,ytm-companion-slot,',
+    'ytm-upsell-dialog-renderer,.ytm-app-banner,ytd-masthead,#masthead-container,tp-yt-app-drawer,ytd-mini-guide-renderer,',
+    'ytd-popup-container{display:none!important}',
+    'ytm-app,#app,ytm-browse,ytm-search,ytm-watch,ytm-shorts-player,.page-container,#content{--ytm-topbar-height:0px;',
+    'margin-top:0!important;padding-top:0!important;padding-bottom:0!important}',
+    'body{padding-top:0!important;padding-bottom:0!important;overscroll-behavior:none}',
+    'ytm-chip-cloud-renderer{top:0!important}'
+  ].join('');
+  function apply() {
+    try {
+      var st = document.getElementById('ibetoo-yt');
+      if (!st) {
+        st = document.createElement('style'); st.id = 'ibetoo-yt'; st.textContent = CSS;
+        (document.head || document.documentElement).appendChild(st);
+      }
+    } catch (e) {}
+  }
+  window.__ibetooYt = apply;
+  apply();
+  // The style node lives in <head>; a cheap observer on <head> only (not the whole page) restores it if removed.
+  try {
+    var t = 0;
+    var mo = new MutationObserver(function () {
+      if (t) return;
+      t = setTimeout(function () { t = 0; if (!document.getElementById('ibetoo-yt')) apply(); }, 300);
+    });
+    mo.observe(document.head || document.documentElement, { childList: true });
+  } catch (e) {}
+  document.addEventListener('yt-navigate-finish', apply, true);
+  document.addEventListener('DOMContentLoaded', apply, true);
 })();
 ''';

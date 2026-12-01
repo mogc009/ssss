@@ -1,5 +1,4 @@
 import '../../core/icons/vk_icons.dart';
-import 'dart:ui' show ImageFilter;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -35,9 +34,6 @@ Future<void> openFullPlayer(BuildContext context) async {
 
 String _clock(int ms) => fmtDuration((ms / 1000).round());
 
-const _gold = Color(0xFFFCD535);
-const _ink = Color(0xFF181A20);
-const _soft = Color(0xB3FFFFFF);
 
 /// Immersive music player: blurred artwork backdrop, swipe the cover to change track,
 /// swipe down to close, double tap the cover to jump 10 seconds.
@@ -156,42 +152,11 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
     });
   }
 
-  Widget _backdrop(String? art) {
-    return Stack(fit: StackFit.expand, children: [
-      const DecoratedBox(
-        decoration: BoxDecoration(
-          gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0xFF3A3524), Color(0xFF181A20), Color(0xFF0E0F13)]),
-        ),
-      ),
-      if (art != null && art.isNotEmpty)
-        // A tiny decode is enough under a heavy blur, and the boundary keeps it from repainting.
-        RepaintBoundary(
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 600),
-            child: ImageFiltered(
-              key: ValueKey(art),
-              imageFilter: ImageFilter.blur(sigmaX: 36, sigmaY: 36),
-              child: CachedNetworkImage(
-                imageUrl: art,
-                fit: BoxFit.cover,
-                width: double.infinity,
-                height: double.infinity,
-                memCacheWidth: 120,
-                errorWidget: (_, __, ___) => const SizedBox.shrink(),
-              ),
-            ),
-          ),
-        ),
-      const ColoredBox(color: Color(0x99000000)),
-    ]);
-  }
-
   Widget _cover(String? art, double side, PlayerSnapshot p, PlayerNotifier n) {
+    final vk = context.vk;
     final placeholder = DecoratedBox(
-      decoration: const BoxDecoration(
-        gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFFFCD535), Color(0xFFB8860B)]),
-      ),
-      child: Ico(VI.music_note_rounded, size: side * 0.42, color: _ink),
+      decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [vk.primary, const Color(0xFFB8860B)])),
+      child: Ico(VI.music_note_rounded, size: 48, color: vk.onPrimary),
     );
     return GestureDetector(
       onHorizontalDragUpdate: (d) => setState(() => _swipe += d.delta.dx),
@@ -213,7 +178,7 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
         curve: Curves.easeOutBack,
         transform: Matrix4.translationValues(_swipe * 0.6, 0, 0),
         child: AnimatedScale(
-          scale: p.playing ? 1 : 0.86,
+          scale: p.playing ? 1 : 0.92,
           duration: const Duration(milliseconds: 420),
           curve: Curves.easeOutBack,
           child: Container(
@@ -221,7 +186,7 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
             height: side,
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(28),
-              boxShadow: const [BoxShadow(color: Color(0x80000000), blurRadius: 36, offset: Offset(0, 18))],
+              boxShadow: const [BoxShadow(color: Color(0x40000000), blurRadius: 28, offset: Offset(0, 12))],
             ),
             child: ClipRRect(
               borderRadius: BorderRadius.circular(28),
@@ -246,22 +211,41 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
     );
   }
 
-  Widget _pill(VIcon icon, String label, bool on, VoidCallback tap) => Pressable(
+  /// Plain 44px tap target with a small line icon, as in the approved mock.
+  Widget _btn(VIcon icon, String tip, VoidCallback? tap, {Color? color, double size = 22}) {
+    final vk = context.vk;
+    return SizedBox(
+      width: 44,
+      height: 44,
+      child: IconButton(
+        padding: EdgeInsets.zero,
+        tooltip: tip,
+        onPressed: tap,
+        icon: Ico(icon, size: size, color: tap == null ? vk.textDisabled : (color ?? vk.text)),
+      ),
+    );
+  }
+
+  Widget _action(VIcon icon, String label, bool on, VoidCallback tap) {
+    final vk = context.vk;
+    return Expanded(
+      child: Pressable(
         onTap: tap,
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
-          decoration: BoxDecoration(color: on ? _gold : const Color(0x26FFFFFF), borderRadius: BorderRadius.circular(Rd.pill)),
-          child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Ico(icon, size: 17, color: on ? _ink : Colors.white),
-            const SizedBox(width: 6),
-            Text(label, style: context.tt.labelMedium?.copyWith(color: on ? _ink : Colors.white)),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 10),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Ico(icon, size: 22, color: on ? vk.accent : vk.text),
+            const SizedBox(height: 4),
+            Text(label, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.labelSmall?.copyWith(color: on ? vk.accent : vk.textSecondary)),
           ]),
         ),
-      );
+      ),
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
+    final vk = context.vk;
     final p = ref.watch(playerProvider);
     final n = ref.read(playerProvider.notifier);
     final item = p.active ? ref.watch(downloadsProvider.select((l) => downloadForUri(l, p.uri))) : null;
@@ -279,78 +263,80 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
     final maxMs = p.dur <= 0 ? 1.0 : p.dur.toDouble();
     final value = (_drag ?? p.pos.toDouble()).clamp(0.0, maxMs).toDouble();
     final screen = MediaQuery.of(context).size;
-    final byWidth = screen.width - 64;
-    final byHeight = screen.height * 0.40;
-    final side = (byWidth < byHeight ? byWidth : byHeight).clamp(140.0, 400.0).toDouble();
+    final byWidth = screen.width - 72;
+    final byHeight = screen.height * 0.38;
+    final side = (byWidth < byHeight ? byWidth : byHeight).clamp(140.0, 360.0).toDouble();
     final art = (item?.thumbnail?.isNotEmpty ?? false) ? item!.thumbnail : (p.art.isEmpty ? null : p.art);
     final title = item?.title ?? p.title;
     final subtitle = p.stream
         ? (p.artist.isEmpty ? 'استماع مباشر · صوت فقط' : '${p.artist} · صوت فقط')
         : (item?.label ?? p.artist);
+    final dark = Theme.of(context).brightness == Brightness.dark;
 
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.light.copyWith(statusBarColor: Colors.transparent, systemNavigationBarColor: const Color(0xFF0E0F13)),
+      value: (dark ? SystemUiOverlayStyle.light : SystemUiOverlayStyle.dark).copyWith(statusBarColor: Colors.transparent, systemNavigationBarColor: vk.bg),
       child: Scaffold(
-        backgroundColor: _ink,
+        backgroundColor: vk.bg,
         body: GestureDetector(
           onVerticalDragUpdate: (d) => _pull += d.delta.dy,
           onVerticalDragEnd: (d) {
             if (_pull > 110 || (d.primaryVelocity ?? 0) > 800) Navigator.of(context).maybePop();
             _pull = 0;
           },
-          child: Stack(fit: StackFit.expand, children: [
-            _backdrop(art),
-            SafeArea(
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: Sp.xl),
-                child: Column(children: [
-                  Row(children: [
-                    IconButton(
-                      tooltip: 'تصغير',
-                      icon: const Ico(VI.keyboard_arrow_down_rounded, size: 32, color: Colors.white),
-                      onPressed: () => Navigator.pop(context),
-                    ),
-                    Expanded(
-                      child: Column(children: [
-                        Text(p.stream ? 'بث صوتي' : 'قيد التشغيل', style: context.tt.labelLarge?.copyWith(color: Colors.white)),
-                        if (p.count > 1) Text('${p.index + 1} من ${p.count}', style: context.tt.labelSmall?.copyWith(color: _soft)),
-                      ]),
-                    ),
-                    IconButton(tooltip: 'قائمة التشغيل', icon: const Ico(VI.queue_music_rounded, color: Colors.white), onPressed: _queueSheet),
-                  ]),
-                  const Spacer(),
-                  _cover(art, side, p, n),
-                  const Spacer(),
-                  Row(children: [
-                    Expanded(
-                      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                        Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.titleMedium?.copyWith(color: Colors.white, fontSize: 20)),
-                        if (subtitle.isNotEmpty)
-                          Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodyMedium?.copyWith(color: _soft)),
-                      ]),
-                    ),
-                    const SizedBox(width: Sp.md),
-                    EqualizerBars(playing: p.playing, color: _gold, height: 24),
-                  ]),
-                  if (p.error.isNotEmpty)
-                    TextButton.icon(
-                      onPressed: n.retry,
-                      icon: const Ico(VI.refresh_rounded, color: _gold),
-                      label: const Text('التشغيل اتقطع · حاول تاني', style: TextStyle(color: _gold)),
-                    ),
-                  const SizedBox(height: Sp.sm),
-                  // Timelines read left to right in every language.
-                  Directionality(
-                    textDirection: TextDirection.ltr,
+          child: SafeArea(
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: Sp.xl),
+              child: Column(children: [
+                Row(children: [
+                  _btn(VI.keyboard_arrow_down_rounded, 'تصغير', () => Navigator.pop(context), size: 24),
+                  Expanded(
                     child: Column(children: [
-                      SliderTheme(
+                      Text(p.stream ? 'بث صوتي' : 'قيد التشغيل', style: context.tt.labelMedium?.copyWith(color: vk.textSecondary)),
+                      if (p.count > 1) Text('${p.index + 1} من ${p.count}', style: context.tt.labelSmall?.copyWith(color: vk.textTertiary)),
+                    ]),
+                  ),
+                  _btn(VI.queue_music_rounded, 'قائمة التشغيل', _queueSheet),
+                ]),
+                const Spacer(),
+                _cover(art, side, p, n),
+                const Spacer(),
+                Row(children: [
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.titleMedium?.copyWith(fontSize: 19, fontWeight: FontWeight.w700)),
+                      if (subtitle.isNotEmpty)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 3),
+                          child: Text(subtitle, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall?.copyWith(color: vk.textSecondary)),
+                        ),
+                    ]),
+                  ),
+                  const SizedBox(width: Sp.md),
+                  EqualizerBars(playing: p.playing, color: vk.accent, height: 18),
+                ]),
+                if (p.error.isNotEmpty)
+                  TextButton.icon(
+                    onPressed: n.retry,
+                    icon: Ico(VI.refresh_rounded, size: 18, color: vk.accent),
+                    label: Text('التشغيل اتقطع · حاول تاني', style: TextStyle(color: vk.accent)),
+                  ),
+                const SizedBox(height: Sp.lg),
+                // Timelines read left to right in every language.
+                Directionality(
+                  textDirection: TextDirection.ltr,
+                  child: Column(children: [
+                    SizedBox(
+                      height: 22,
+                      child: SliderTheme(
                         data: SliderTheme.of(context).copyWith(
-                          trackHeight: 5,
-                          activeTrackColor: _gold,
-                          inactiveTrackColor: const Color(0x40FFFFFF),
-                          thumbColor: Colors.white,
-                          overlayColor: _gold.withAlpha(50),
-                          thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+                          trackHeight: 3,
+                          activeTrackColor: vk.primary,
+                          inactiveTrackColor: vk.separator,
+                          thumbColor: vk.primary,
+                          overlayColor: vk.primary.withAlpha(40),
+                          trackShape: const RoundedRectSliderTrackShape(),
+                          thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 6, elevation: 0, pressedElevation: 0),
+                          overlayShape: const RoundSliderOverlayShape(overlayRadius: 14),
                         ),
                         child: Slider(
                           min: 0,
@@ -363,78 +349,60 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
                           },
                         ),
                       ),
-                      Padding(
-                        padding: const EdgeInsets.symmetric(horizontal: Sp.md),
-                        child: Row(children: [
-                          Text(_clock(value.round()), style: context.tt.bodySmall?.copyWith(color: _soft)),
-                          const Spacer(),
-                          Text(_clock(p.dur), style: context.tt.bodySmall?.copyWith(color: _soft)),
-                        ]),
-                      ),
-                      const SizedBox(height: Sp.md),
-                      Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-                        IconButton(
-                          tooltip: 'عشوائي',
-                          icon: Ico(VI.shuffle_rounded, color: p.shuffle ? _gold : _soft),
-                          onPressed: () => n.setShuffle(!p.shuffle),
-                        ),
-                        IconButton(
-                          iconSize: 40,
-                          tooltip: 'السابق',
-                          color: Colors.white,
-                          disabledColor: const Color(0x55FFFFFF),
-                          icon: const Ico(VI.skip_previous_rounded),
-                          onPressed: p.hasPrev || p.pos > 3000 ? n.prev : null,
-                        ),
-                        Pressable(
-                          onTap: () {
-                            HapticFeedback.mediumImpact();
-                            n.toggle();
-                          },
-                          child: Container(
-                            width: 76,
-                            height: 76,
-                            decoration: BoxDecoration(
-                              color: _gold,
-                              shape: BoxShape.circle,
-                              boxShadow: [BoxShadow(color: _gold.withAlpha(p.playing ? 110 : 40), blurRadius: 28)],
-                            ),
-                            child: p.buffering
-                                ? const Padding(padding: EdgeInsets.all(24), child: CircularProgressIndicator(strokeWidth: 3, color: _ink))
-                                : AnimatedSwitcher(
-                                    duration: const Duration(milliseconds: 180),
-                                    transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
-                                    child: Ico(p.playing ? VI.pause_rounded : VI.play_arrow_rounded,
-                                        key: ValueKey(p.playing), size: 44, color: _ink),
-                                  ),
-                          ),
-                        ),
-                        IconButton(
-                          iconSize: 40,
-                          tooltip: 'التالي',
-                          color: Colors.white,
-                          disabledColor: const Color(0x55FFFFFF),
-                          icon: const Ico(VI.skip_next_rounded),
-                          onPressed: p.hasNext ? n.next : null,
-                        ),
-                        IconButton(
-                          tooltip: 'تكرار',
-                          icon: Ico(p.repeat == 1 ? VI.repeat_one_rounded : VI.repeat_rounded, color: p.repeat == 0 ? _soft : _gold),
-                          onPressed: n.cycleRepeat,
-                        ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                      child: Row(children: [
+                        Text(_clock(value.round()), style: context.tt.labelSmall?.copyWith(fontSize: 10.5, color: vk.textSecondary)),
+                        const Spacer(),
+                        Text(_clock(p.dur), style: context.tt.labelSmall?.copyWith(fontSize: 10.5, color: vk.textSecondary)),
                       ]),
+                    ),
+                    const SizedBox(height: Sp.md),
+                    Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+                      _btn(VI.shuffle_rounded, 'عشوائي', () => n.setShuffle(!p.shuffle), color: p.shuffle ? vk.accent : vk.textSecondary),
+                      const SizedBox(width: 6),
+                      _btn(VI.skip_previous_rounded, 'السابق', p.hasPrev || p.pos > 3000 ? n.prev : null, size: 24),
+                      const SizedBox(width: 10),
+                      Pressable(
+                        onTap: () {
+                          HapticFeedback.mediumImpact();
+                          n.toggle();
+                        },
+                        child: Container(
+                          width: 64,
+                          height: 64,
+                          decoration: BoxDecoration(color: vk.primary, shape: BoxShape.circle),
+                          child: p.buffering
+                              ? Padding(padding: const EdgeInsets.all(22), child: CircularProgressIndicator(strokeWidth: 2.5, color: vk.onPrimary))
+                              : AnimatedSwitcher(
+                                  duration: const Duration(milliseconds: 180),
+                                  transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
+                                  child: Ico(p.playing ? VI.pause_rounded : VI.play_arrow_rounded, key: ValueKey(p.playing), size: 26, color: vk.onPrimary),
+                                ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      _btn(VI.skip_next_rounded, 'التالي', p.hasNext ? n.next : null, size: 24),
+                      const SizedBox(width: 6),
+                      _btn(p.repeat == 1 ? VI.repeat_one_rounded : VI.repeat_rounded, 'تكرار', n.cycleRepeat, color: p.repeat == 0 ? vk.textSecondary : vk.accent),
                     ]),
-                  ),
-                  const SizedBox(height: Sp.lg),
-                  Wrap(alignment: WrapAlignment.center, spacing: Sp.sm, runSpacing: Sp.sm, children: [
-                    _pill(VI.speed_rounded, p.speed == 1 ? 'السرعة 1x' : 'السرعة ${p.speed}x', p.speed != 1, _speedSheet),
-                    _pill(VI.bedtime_outlined, p.sleepLeft > 0 ? 'النوم ${_clock(p.sleepLeft)}' : 'مؤقت النوم', p.sleepLeft > 0, _sleepSheet),
                   ]),
-                  const SizedBox(height: Sp.lg),
-                ]),
-              ),
+                ),
+                const SizedBox(height: Sp.xl),
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: Sp.sm),
+                  decoration: BoxDecoration(color: vk.surface, borderRadius: BorderRadius.circular(Rd.xl), border: Border.all(color: vk.separator)),
+                  child: Row(children: [
+                    _action(VI.bedtime_outlined, p.sleepLeft > 0 ? _clock(p.sleepLeft) : 'مؤقت النوم', p.sleepLeft > 0, _sleepSheet),
+                    _action(VI.speed_rounded, p.speed == 1 ? 'السرعة' : '${p.speed}x', p.speed != 1, _speedSheet),
+                    _action(VI.queue_music_rounded, 'القائمة', false, _queueSheet),
+                  ]),
+                ),
+                const SizedBox(height: Sp.lg),
+              ]),
             ),
-          ]),
+          ),
         ),
       ),
     );

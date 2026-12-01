@@ -30,8 +30,8 @@ TextTheme vkTextTheme(VkTokens vk) {
   );
 }
 
-ThemeData buildTheme(Brightness b) {
-  final vk = b == Brightness.dark ? VkTokens.dark : VkTokens.light;
+ThemeData buildTheme(Brightness b, [String palette = 'gold']) {
+  final vk = VkTokens.forPalette(palette, b);
   final scheme = ColorScheme.fromSeed(seedColor: vk.primary, brightness: b).copyWith(
     primary: vk.primary,
     onPrimary: vk.onPrimary,
@@ -58,7 +58,8 @@ ThemeData buildTheme(Brightness b) {
     textTheme: vkTextTheme(vk),
     dividerColor: vk.separator,
     extensions: [vk],
-    splashFactory: InkSparkle.splashFactory,
+    iconTheme: IconThemeData(size: 20, color: vk.text),
+    splashFactory: NoSplash.splashFactory,
     pageTransitionsTheme: const PageTransitionsTheme(builders: {TargetPlatform.android: SmoothPageTransitions()}),
     appBarTheme: AppBarTheme(backgroundColor: vk.bg, foregroundColor: vk.text, elevation: 0, scrolledUnderElevation: 0),
     bottomSheetTheme: BottomSheetThemeData(
@@ -92,7 +93,7 @@ ThemeData buildTheme(Brightness b) {
       ),
     ),
     textButtonTheme: TextButtonThemeData(style: TextButton.styleFrom(foregroundColor: vk.accent)),
-    iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(minimumSize: const Size(48, 48))),
+    iconButtonTheme: IconButtonThemeData(style: IconButton.styleFrom(minimumSize: const Size(44, 44), iconSize: 20)),
     switchTheme: SwitchThemeData(
       thumbColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? vk.onPrimary : vk.textTertiary),
       trackColor: WidgetStateProperty.resolveWith((s) => s.contains(WidgetState.selected) ? vk.primary : vk.surfaceAlt),

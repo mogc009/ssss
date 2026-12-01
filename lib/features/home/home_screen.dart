@@ -1,3 +1,4 @@
+import '../../core/widgets/brand_mark.dart';
 import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -139,7 +140,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         ),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           Row(children: [
-            const BrandMark(size: 38),
+            const IbMark(size: 32, tile: true),
             const SizedBox(width: Sp.md),
             Text('ibetoo', style: context.tt.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
           ]),
@@ -325,7 +326,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               width: 40,
               height: 40,
               decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.lg)),
-              child: Ico(icon, color: vk.accent, size: 22),
+              child: Ico(icon, color: vk.accent, size: 20),
             ),
             const SizedBox(width: Sp.sm),
             Expanded(

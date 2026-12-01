@@ -154,7 +154,7 @@ class _ScheduleManagerState extends ConsumerState<_ScheduleManager> {
                 padding: const EdgeInsets.all(Sp.lg),
                 decoration: BoxDecoration(color: vk.surfaceAlt, borderRadius: BorderRadius.circular(Rd.lg)),
                 child: Row(children: [
-                  Ico(VI.schedule_rounded, color: vk.textTertiary, size: 28),
+                  Ico(VI.schedule_rounded, color: vk.textTertiary, size: 24),
                   const SizedBox(width: Sp.md),
                   Expanded(child: Text('مفيش تحميلات مجدولة. ضيف تحميل من زر الساعة في شاشة الجودات، أو جدول اللي في الانتظار من تحت.', style: context.tt.bodySmall)),
                 ]),

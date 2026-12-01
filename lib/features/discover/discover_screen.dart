@@ -2,9 +2,10 @@ import 'package:flutter/material.dart';
 import '../../core/widgets/effects.dart';
 import '../browser/browser_host.dart';
 import '../browser/browser_screen.dart';
-import '../search/search_screen.dart';
+import '../search/search_screen.dart' show searchRequest;
+import '../youtube/yt_feed_screen.dart';
 
-/// Discover = ONE screen: a search box that also opens sites. The in-app browser slides over it
+/// Discover = ONE screen: the app's own YouTube feed with a search box that also opens sites. The in-app browser slides over it
 /// (kept alive once opened, so closing and reopening a page is instant).
 class DiscoverScreen extends StatefulWidget {
   const DiscoverScreen({super.key});
@@ -61,7 +62,7 @@ class DiscoverScreenState extends State<DiscoverScreen> {
   @override
   Widget build(BuildContext context) {
     return Stack(children: [
-      const Positioned.fill(child: SearchScreen()),
+      const Positioned.fill(child: YtFeedScreen()),
       if (_browserBuilt)
         Positioned.fill(
           child: Offstage(

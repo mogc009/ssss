@@ -241,6 +241,10 @@ class MainActivity : FlutterActivity() {
                         startActivityForResult(pick,if(folder)5701 else 5702)
                     }
                 }
+                "ytFeed" -> runtime.background(result) { YoutubeFeed.fetch(this, call.argument<String>("kind") ?: "home", call.argument<String>("query"), call.argument<String>("continuation")) }
+                "ytSaveCookies" -> result.success(YoutubeFeed.saveCookies(this))
+                "ytSignedIn" -> result.success(YoutubeFeed.signedIn(this))
+                "ytSignOut" -> { YoutubeFeed.signOut(this); result.success(null) }
                 "fastSearch" -> runtime.background(result) { runtime.fastSearch(call.argument<String>("query")!!) }
                 "retitle" -> { runtime.retitle(call.argument<String>("id")!!,call.argument<String>("title") ?: "",call.argument<String>("thumbnail")); result.success(null) }
                 "statusInfo" -> result.success(runtime.statusInfo(call.argument<Boolean>("business")==true))

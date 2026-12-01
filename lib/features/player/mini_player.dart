@@ -51,16 +51,16 @@ class MiniPlayer extends ConsumerWidget {
                 child: Material(
                   color: vk.surfaceElevated,
                   elevation: 6,
-                  borderRadius: BorderRadius.circular(Rd.dialog),
+                  borderRadius: BorderRadius.circular(Rd.xl),
                   clipBehavior: Clip.antiAlias,
                   child: InkWell(
                     onTap: () => isVideo ? notifier.openVideo(p.uri) : openFullPlayer(context),
                     child: Column(mainAxisSize: MainAxisSize.min, children: [
                       SizedBox(
-                        height: 60,
+                        height: 52,
                         child: Row(children: [
                           const SizedBox(width: Sp.sm),
-                          MediaThumb(url: item?.thumbnail ?? (p.art.isEmpty ? null : p.art), width: 44, height: 44, audio: !isVideo),
+                          MediaThumb(url: item?.thumbnail ?? (p.art.isEmpty ? null : p.art), width: 38, height: 38, audio: !isVideo),
                           const SizedBox(width: Sp.md),
                           Expanded(
                             child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -73,19 +73,29 @@ class MiniPlayer extends ConsumerWidget {
                             ]),
                           ),
                           if (p.playing) EqualizerBars(playing: true, color: vk.accent, bars: 3, height: 14),
-                          IconButton(
-                            tooltip: p.playing ? 'إيقاف مؤقت' : 'تشغيل',
-                            icon: Ico(p.playing ? VI.pause_rounded : VI.play_arrow_rounded, size: 30),
-                            onPressed: notifier.toggle,
+                          SizedBox(
+                            width: 40,
+                            height: 40,
+                            child: IconButton(
+                              padding: EdgeInsets.zero,
+                              tooltip: p.playing ? 'إيقاف مؤقت' : 'تشغيل',
+                              icon: Ico(p.playing ? VI.pause_rounded : VI.play_arrow_rounded, size: 22),
+                              onPressed: notifier.toggle,
+                            ),
                           ),
-                          IconButton(
-                            tooltip: 'إغلاق',
-                            icon: Ico(VI.close_rounded, color: vk.textTertiary),
-                            onPressed: notifier.stop,
+                          SizedBox(
+                            width: 36,
+                            height: 40,
+                            child: IconButton(
+                              padding: EdgeInsets.zero,
+                              tooltip: 'إغلاق',
+                              icon: Ico(VI.close_rounded, size: 18, color: vk.textTertiary),
+                              onPressed: notifier.stop,
+                            ),
                           ),
                         ]),
                       ),
-                      LinearProgressIndicator(value: p.progress, minHeight: 2.5, backgroundColor: vk.separator, color: vk.primary),
+                      LinearProgressIndicator(value: p.progress, minHeight: 2, backgroundColor: vk.separator, color: vk.primary),
                     ]),
                   ),
                 ),

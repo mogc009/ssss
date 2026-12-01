@@ -200,7 +200,7 @@ class Ico extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = IconTheme.of(context);
-    final s = size ?? theme.size ?? 24;
+    final s = size ?? theme.size ?? 20;
     final c = color ?? theme.color ?? context.vk.text;
     Widget w = SizedBox(
       width: s,

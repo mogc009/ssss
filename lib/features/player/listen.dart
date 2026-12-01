@@ -73,7 +73,7 @@ class _ListenSheetState extends State<_ListenSheet> {
         padding: const EdgeInsets.all(Sp.lg),
         decoration: BoxDecoration(color: vk.surfaceAlt, borderRadius: BorderRadius.circular(Rd.dialog)),
         child: Row(children: [
-          Ico(icon, color: vk.accent, size: 28),
+          Ico(icon, color: vk.accent, size: 22),
           const SizedBox(width: Sp.md),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -81,7 +81,7 @@ class _ListenSheetState extends State<_ListenSheet> {
               Text(subtitle, style: context.tt.bodySmall),
             ]),
           ),
-          Ico(VI.play_circle_fill_rounded, color: vk.accent, size: 32),
+          Ico(VI.play_circle_fill_rounded, color: vk.accent, size: 24),
         ]),
       ),
     );

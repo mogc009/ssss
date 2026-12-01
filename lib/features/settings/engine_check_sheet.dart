@@ -92,7 +92,7 @@ class _EngineCheckState extends State<_EngineCheck> {
           alignment: Alignment.center,
           child: !_finished
               ? SizedBox(width: 30, height: 30, child: CircularProgressIndicator(strokeWidth: 3, color: tone))
-              : Ico(_ok ? VI.check_rounded : VI.close_rounded, size: 34, color: tone),
+              : Ico(_ok ? VI.check_rounded : VI.close_rounded, size: 28, color: tone),
         ),
         const SizedBox(height: Sp.md),
         Text(!_finished ? 'بنفحص المحرك…' : (_ok ? 'المحرك شغال تمام' : 'المحرك محتاج انتباه'), style: tt.titleMedium),

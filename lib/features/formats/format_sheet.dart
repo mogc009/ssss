@@ -491,7 +491,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
           child: Padding(
             padding: const EdgeInsets.all(Sp.md),
             child: Row(children: [
-              Ico(VI.playlist_play_rounded, color: vk.accent, size: 30),
+              Ico(VI.playlist_play_rounded, color: vk.accent, size: 24),
               const SizedBox(width: Sp.md),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -1044,7 +1044,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
           width: 76,
           height: 76,
           decoration: BoxDecoration(color: vk.danger.withAlpha(30), shape: BoxShape.circle),
-          child: Ico(VI.link_off_rounded, size: 38, color: vk.danger),
+          child: Ico(VI.link_off_rounded, size: 28, color: vk.danger),
         ),
         const SizedBox(height: Sp.md),
         Text(friendlyError(e), textAlign: TextAlign.center, style: context.tt.titleMedium),

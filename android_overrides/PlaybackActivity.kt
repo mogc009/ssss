@@ -20,11 +20,13 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.graphics.Rect
 import android.text.TextUtils
 import android.util.Rational
 import android.view.GestureDetector
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewConfiguration
@@ -79,6 +81,10 @@ class PlaybackActivity : Activity() {
     private lateinit var spinner: ProgressBar
     private lateinit var unlockButton: ImageView
     private lateinit var ccButton: ImageView
+    private lateinit var subPill: TextView
+    private lateinit var lockHint: TextView
+    private lateinit var rootView: FrameLayout
+    private var backCallback: Any? = null
     private lateinit var extSub: TextView
     private lateinit var subScrim: View
     private lateinit var subPanel: ScrollView
@@ -123,14 +129,17 @@ class PlaybackActivity : Activity() {
     }
     private val autoHide = Runnable { if (controller?.isPlaying == true && !scrubbing) showControls(false) }
     private val hideHud = Runnable { hud.animate().alpha(0f).setDuration(220).start() }
-    private val hideUnlock = Runnable { unlockButton.visibility = View.GONE }
+    private val hideUnlock = Runnable {
+        unlockButton.visibility = View.GONE
+        lockHint.visibility = View.GONE
+    }
 
     private val listener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) { refreshState() }
         override fun onTracksChanged(tracks: Tracks) { autoPickSubtitle(); refreshCc() }
         override fun onPlayerError(error: PlaybackException) {
             Toast.makeText(this@PlaybackActivity, "تعذر تشغيل الفيديو (" + error.errorCodeName + ")", Toast.LENGTH_LONG).show()
-            showControls(true)
+            if (!locked) showControls(true)
         }
     }
 
@@ -172,38 +181,45 @@ class PlaybackActivity : Activity() {
         layer.addView(scrim(true), FrameLayout.LayoutParams(-1, dp(120), Gravity.TOP))
         layer.addView(scrim(false), FrameLayout.LayoutParams(-1, dp(170), Gravity.BOTTOM))
 
-        val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(8), dp(20), dp(8), 0) }
-        top.addView(icon(R.drawable.ib_back, "رجوع", 44, 11) { finish() })
-        titleView = label(15f, true).apply {
+        // top bar: back, title, subtitles, picture-in-picture, picture size
+        val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(10), dp(16), dp(10), 0) }
+        top.addView(icon(R.drawable.ib_back, "رجوع", 44, 12) { finish() })
+        titleView = label(14f, true).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             textDirection = View.TEXT_DIRECTION_FIRST_STRONG
         }
-        top.addView(titleView, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(8); marginEnd = dp(8) })
+        top.addView(titleView, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(6); marginEnd = dp(6) })
+        ccButton = icon(R.drawable.ib_cc, "الترجمة", 44, 12) { showSubtitlePanel() }
+        top.addView(ccButton)
         if (packageManager.hasSystemFeature("android.software.picture_in_picture")) {
-            top.addView(icon(R.drawable.ib_pip, "نافذة عائمة", 44, 11) { enterPip() })
+            top.addView(icon(R.drawable.ib_pip, "نافذة عائمة", 44, 12) { enterPip() })
         }
-        top.addView(icon(R.drawable.ib_lock, "قفل الشاشة", 44, 11) { setLocked(true) })
+        top.addView(icon(R.drawable.ib_aspect, "مقاس الصورة", 44, 12) { cycleResize() })
         layer.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
+        // centre: previous, a 60dp glass play button, next (10 s skips live on the double tap)
         val center = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        prevButton = icon(R.drawable.ib_prev, "السابق", 42, 11) { controller?.seekToPrevious() }
-        nextButton = icon(R.drawable.ib_next, "التالي", 42, 11) { controller?.seekToNextMediaItem() }
-        playButton = icon(R.drawable.ib_play, "تشغيل", 60, 16) { togglePlay() }.apply {
-            val glass = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x66000000); setStroke(dp(1), 0x73FFFFFF) }
+        prevButton = icon(R.drawable.ib_prev, "السابق", 44, 10) { controller?.seekToPrevious() }
+        nextButton = icon(R.drawable.ib_next, "التالي", 44, 10) { controller?.seekToNextMediaItem() }
+        playButton = icon(R.drawable.ib_play, "تشغيل", 60, 17) { togglePlay() }.apply {
+            val glass = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(0x29FFFFFF); setStroke(dp(1), 0x40FFFFFF) }
             background = RippleDrawable(ColorStateList.valueOf(0x40FFFFFF), glass, null)
         }
         center.addView(prevButton)
-        center.addView(gap(icon(R.drawable.ib_replay, "رجوع 10 ثواني", 46, 11) { seekBy(-10000) }, 14, 14))
-        center.addView(playButton)
-        center.addView(gap(icon(R.drawable.ib_forward, "تقديم 10 ثواني", 46, 11) { seekBy(10000) }, 14, 14))
+        center.addView(gap(playButton, 34, 34))
         center.addView(nextButton)
         layer.addView(center, FrameLayout.LayoutParams(-1, -2, Gravity.CENTER))
 
-        val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(14), 0, dp(14), dp(14)) }
-        val timeline = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        positionView = label(11f, true).apply { minWidth = dp(38); gravity = Gravity.CENTER }
-        durationView = label(11f).apply { alpha = 0.75f; minWidth = dp(38); gravity = Gravity.CENTER }
+        // bottom: times above a thin seek line, then lock / rotate / repeat / audio / speed ... subtitles
+        val bottom = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(dp(18), 0, dp(18), dp(12)) }
+        positionView = label(11f).apply { alpha = 0.9f }
+        durationView = label(11f).apply { alpha = 0.7f }
+        val times = LinearLayout(this)
+        times.addView(positionView)
+        times.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        times.addView(durationView)
+        bottom.addView(times, LinearLayout.LayoutParams(-1, -2).apply { leftMargin = dp(10); rightMargin = dp(10) })
         seekBar = styledSeek(1000).apply {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
@@ -221,37 +237,41 @@ class PlaybackActivity : Activity() {
                 }
             })
         }
-        timeline.addView(positionView)
-        timeline.addView(seekBar, LinearLayout.LayoutParams(0, dp(30), 1f))
-        timeline.addView(durationView)
-        bottom.addView(timeline)
+        bottom.addView(seekBar, LinearLayout.LayoutParams(-1, dp(26)))
 
         val actions = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
-        speedView = label(12f, true).apply {
-            gravity = Gravity.CENTER
-            minWidth = dp(46)
-            minHeight = dp(30)
-            background = GradientDrawable().apply { setColor(0x33FFFFFF); cornerRadius = dp(15).toFloat() }
-            contentDescription = "سرعة التشغيل"
-            text = "1x"
-            setOnClickListener { cycleSpeed(); scheduleHide() }
-        }
-        actions.addView(speedView, LinearLayout.LayoutParams(-2, -2))
-        actions.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
-        repeatButton = icon(R.drawable.ib_repeat, "تكرار", 42, 11) { cycleRepeat() }
+        actions.addView(icon(R.drawable.ib_lock, "قفل الشاشة", 44, 13) { setLocked(true) })
+        actions.addView(icon(R.drawable.ib_rotate, "تدوير الشاشة", 44, 13) {
+            requestedOrientation = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
+                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+        })
+        repeatButton = icon(R.drawable.ib_repeat, "تكرار", 44, 13) { cycleRepeat() }
         actions.addView(repeatButton)
-        ccButton = icon(R.drawable.ib_cc, "الترجمة", 42, 11) { showSubtitlePanel() }
-        actions.addView(ccButton)
-        actions.addView(icon(R.drawable.ib_headphones, "تشغيل كصوت في الخلفية", 42, 11) {
+        actions.addView(icon(R.drawable.ib_headphones, "تشغيل كصوت في الخلفية", 44, 13) {
             setVideoEnabled(false)
             Toast.makeText(this, "الصوت مستمر في الخلفية. تحكم من الإشعار أو شاشة القفل", Toast.LENGTH_SHORT).show()
             moveTaskToBack(true)
         })
-        actions.addView(icon(R.drawable.ib_aspect, "مقاس الصورة", 42, 11) { cycleResize() })
-        actions.addView(icon(R.drawable.ib_rotate, "تدوير الشاشة", 42, 11) {
-            requestedOrientation = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
-                ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
-        })
+        speedView = label(11.5f, true).apply {
+            gravity = Gravity.CENTER
+            minWidth = dp(44)
+            minHeight = dp(28)
+            background = GradientDrawable().apply { setColor(0x24FFFFFF); cornerRadius = dp(14).toFloat() }
+            contentDescription = "سرعة التشغيل"
+            text = "1x"
+            setOnClickListener { cycleSpeed(); scheduleHide() }
+        }
+        actions.addView(speedView, LinearLayout.LayoutParams(-2, dp(28)).apply { marginStart = dp(6) })
+        actions.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
+        subPill = label(11.5f, true).apply {
+            gravity = Gravity.CENTER
+            minHeight = dp(28)
+            setPadding(dp(12), 0, dp(12), 0)
+            text = "ترجمة"
+            background = GradientDrawable().apply { setColor(0x24FFFFFF); cornerRadius = dp(14).toFloat() }
+            setOnClickListener { showSubtitlePanel() }
+        }
+        actions.addView(subPill, LinearLayout.LayoutParams(-2, dp(28)))
         bottom.addView(actions)
         layer.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
         return layer
@@ -259,6 +279,7 @@ class PlaybackActivity : Activity() {
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
+        if (locked) { pokeLockHint(); return }
         if (subPanel.visibility == View.VISIBLE) hideSubtitlePanel() else {
             @Suppress("DEPRECATION")
             super.onBackPressed()
@@ -274,6 +295,10 @@ class PlaybackActivity : Activity() {
             }
         }
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        rootView = root
+        root.addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ ->
+            if (locked && Build.VERSION.SDK_INT >= 29) v.systemGestureExclusionRects = listOf(Rect(0, 0, r - l, b - t))
+        }
         view = PlayerView(this)
         view.useController = false
         root.addView(view, FrameLayout.LayoutParams(-1, -1))
@@ -282,7 +307,7 @@ class PlaybackActivity : Activity() {
         spinner = ProgressBar(this).apply { indeterminateTintList = ColorStateList.valueOf(BRAND); visibility = View.GONE }
         controls = buildControls()
         root.addView(controls, FrameLayout.LayoutParams(-1, -1))
-        root.addView(spinner, FrameLayout.LayoutParams(dp(96), dp(96), Gravity.CENTER))
+        root.addView(spinner, FrameLayout.LayoutParams(dp(56), dp(56), Gravity.CENTER))
         hud = label(18f, true).apply {
             alpha = 0f
             gravity = Gravity.CENTER
@@ -290,12 +315,27 @@ class PlaybackActivity : Activity() {
             background = GradientDrawable().apply { setColor(0xCC000000.toInt()); cornerRadius = dp(24).toFloat() }
         }
         root.addView(hud, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL or Gravity.TOP).apply { topMargin = dp(88) })
-        unlockButton = icon(R.drawable.ib_lock, "فتح القفل", 60, 16) { setLocked(false) }.apply {
-            background = circle(0xCC000000.toInt())
+        unlockButton = icon(R.drawable.ib_lock, "فتح القفل (ضغطة مطولة)", 44, 13) {}.apply {
+            background = circle(0x99000000.toInt())
             imageTintList = ColorStateList.valueOf(BRAND)
             visibility = View.GONE
+            setOnClickListener { pokeLockHint() }
+            setOnLongClickListener {
+                performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                setLocked(false)
+                true
+            }
         }
-        root.addView(unlockButton, FrameLayout.LayoutParams(dp(60), dp(60), Gravity.CENTER_VERTICAL or Gravity.START).apply { marginStart = dp(24) })
+        root.addView(unlockButton, FrameLayout.LayoutParams(dp(44), dp(44), Gravity.BOTTOM or Gravity.LEFT).apply { leftMargin = dp(24); bottomMargin = dp(24) })
+        lockHint = label(13f).apply {
+            text = "المشغل مقفول. اضغط مطولا على القفل للفتح"
+            alpha = 0.85f
+            gravity = Gravity.CENTER
+            visibility = View.GONE
+            setPadding(dp(16), dp(8), dp(16), dp(8))
+            background = GradientDrawable().apply { setColor(0x99000000.toInt()); cornerRadius = dp(18).toFloat() }
+        }
+        root.addView(lockHint, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM).apply { bottomMargin = dp(30) })
         extSub = TextView(this).apply {
             gravity = Gravity.CENTER
             visibility = View.GONE
@@ -318,6 +358,7 @@ class PlaybackActivity : Activity() {
         setContentView(root)
         applySubtitleStyle()
         installGestures()
+        if (state?.getBoolean("locked") == true) setLocked(true)
 
         binding = MediaController.Builder(this, SessionToken(this, ComponentName(this, PlaybackService::class.java))).buildAsync()
         binding.addListener({
@@ -344,9 +385,7 @@ class PlaybackActivity : Activity() {
             override fun onDown(e: MotionEvent) = true
             override fun onSingleTapConfirmed(e: MotionEvent): Boolean {
                 if (locked) {
-                    unlockButton.visibility = View.VISIBLE
-                    handler.removeCallbacks(hideUnlock)
-                    handler.postDelayed(hideUnlock, 2500)
+                    pokeLockHint()
                 } else if (SystemClock.elapsedRealtime() - lastTapSeek > 600) {
                     showControls(!controlsShown)
                 }
@@ -540,6 +579,8 @@ class PlaybackActivity : Activity() {
     private fun refreshCc() {
         val on = externalActive() || (textTracks().any { it.selected } && !textDisabled())
         ccButton.imageTintList = ColorStateList.valueOf(if (on) BRAND else Color.WHITE)
+        subPill.setTextColor(if (on) BRAND else Color.WHITE)
+        (subPill.background as GradientDrawable).setColor(if (on) 0x2EFCD535 else 0x24FFFFFF)
     }
 
     private fun clearExternal() {
@@ -769,6 +810,7 @@ class PlaybackActivity : Activity() {
     }
 
     private fun showControls(show: Boolean) {
+        if (locked && show) return
         controlsShown = show
         controls.animate().cancel()
         if (show) {
@@ -797,17 +839,60 @@ class PlaybackActivity : Activity() {
             (if (on) View.SYSTEM_UI_FLAG_FULLSCREEN or View.SYSTEM_UI_FLAG_HIDE_NAVIGATION or View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY else 0)
     }
 
+    /** Shows the small unlock button and the hint for a moment (any touch on a locked screen does this). */
+    private fun pokeLockHint() {
+        unlockButton.visibility = View.VISIBLE
+        lockHint.visibility = View.VISIBLE
+        handler.removeCallbacks(hideUnlock)
+        handler.postDelayed(hideUnlock, 2500)
+    }
+
+    /**
+     * A locked screen ignores everything: no controls, no swipes, no back, no picture-in-picture, no edge
+     * gestures (best effort, Android has no real kiosk mode for normal apps). Only a long press on the lock opens it.
+     */
     private fun setLocked(value: Boolean) {
         locked = value
         handler.removeCallbacks(hideUnlock)
         if (value) {
-            showControls(false)
-            unlockButton.visibility = View.VISIBLE
-            handler.postDelayed(hideUnlock, 2500)
+            handler.removeCallbacks(autoHide)
+            hideSubtitlePanel(reschedule = false)
+            controls.animate().cancel()
+            controls.alpha = 0f
+            controls.visibility = View.GONE
+            controlsShown = false
+            handler.removeCallbacks(ticker)
+            immersive(true)
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            if (Build.VERSION.SDK_INT >= 29) {
+                rootView.systemGestureExclusionRects = listOf(Rect(0, 0, rootView.width, rootView.height))
+            }
+            if (Build.VERSION.SDK_INT >= 33 && backCallback == null) {
+                val cb = android.window.OnBackInvokedCallback { pokeLockHint() }
+                backCallback = cb
+                onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY, cb)
+            }
+            pokeLockHint()
         } else {
             unlockButton.visibility = View.GONE
+            lockHint.visibility = View.GONE
+            if (Build.VERSION.SDK_INT >= 29) rootView.systemGestureExclusionRects = emptyList()
+            if (Build.VERSION.SDK_INT >= 33) {
+                (backCallback as? android.window.OnBackInvokedCallback)?.let { onBackInvokedDispatcher.unregisterOnBackInvokedCallback(it) }
+                backCallback = null
+            }
             showControls(true)
         }
+    }
+
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
+        if (locked && (keyCode == KeyEvent.KEYCODE_BACK || keyCode == KeyEvent.KEYCODE_ESCAPE)) { pokeLockHint(); return true }
+        return super.onKeyDown(keyCode, event)
+    }
+
+    override fun onSaveInstanceState(outState: Bundle) {
+        super.onSaveInstanceState(outState)
+        outState.putBoolean("locked", locked)
     }
 
     private fun togglePlay() {
@@ -920,6 +1005,7 @@ class PlaybackActivity : Activity() {
     }
 
     private fun enterPip() {
+        if (locked) return
         val size = controller?.videoSize
         val builder = PictureInPictureParams.Builder()
         if (size != null && size.width > 0 && size.height > 0) {
@@ -934,6 +1020,7 @@ class PlaybackActivity : Activity() {
         if (isInPictureInPictureMode) {
             showControls(false)
             unlockButton.visibility = View.GONE
+            lockHint.visibility = View.GONE
             hud.alpha = 0f
         } else if (!locked) showControls(true)
     }
@@ -959,7 +1046,7 @@ class PlaybackActivity : Activity() {
         super.onUserLeaveHint()
         val p = controller ?: return
         val videoOn = !p.trackSelectionParameters.disabledTrackTypes.contains(C.TRACK_TYPE_VIDEO)
-        if (videoOn && p.isPlaying && packageManager.hasSystemFeature("android.software.picture_in_picture")) enterPip()
+        if (!locked && videoOn && p.isPlaying && packageManager.hasSystemFeature("android.software.picture_in_picture")) enterPip()
     }
 
     /** Leaving the screen never stops playback: video drops its picture and keeps playing as audio. */

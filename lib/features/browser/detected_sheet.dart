@@ -246,7 +246,7 @@ class _DetectedSheetState extends ConsumerState<_DetectedSheet> {
           padding: const EdgeInsets.all(Sp.lg),
           decoration: BoxDecoration(color: vk.surfaceAlt, borderRadius: BorderRadius.circular(Rd.dialog)),
           child: Row(children: [
-            Ico(VI.play_circle_outline_rounded, color: vk.accent, size: 30),
+            Ico(VI.play_circle_outline_rounded, color: vk.accent, size: 24),
             const SizedBox(width: Sp.md),
             Expanded(
               child: Text('افتح الفيديو اللي عايزه الأول، وبعدها اضغط على سهم التحميل تاني عشان تختار الجودة أو تسمعه',

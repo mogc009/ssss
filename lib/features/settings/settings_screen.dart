@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
 import '../../core/settings/settings_provider.dart';
 import '../../core/theme/vk_tokens.dart';
+import 'appearance_screen.dart';
 import '../../core/widgets/components.dart';
 import '../vault/vault_screen.dart';
 import 'download_options.dart';
@@ -326,21 +327,12 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
             ),
           ]),
           VkGroup(header: 'المظهر', children: [
-            Padding(
-              padding: const EdgeInsets.all(Sp.md),
-              child: SizedBox(
-                width: double.infinity,
-                child: SegmentedButton<ThemeMode>(
-                  showSelectedIcon: false,
-                  segments: const [
-                    ButtonSegment(value: ThemeMode.system, label: Text('تلقائي')),
-                    ButtonSegment(value: ThemeMode.light, label: Text('فاتح')),
-                    ButtonSegment(value: ThemeMode.dark, label: Text('داكن')),
-                  ],
-                  selected: {s.themeMode},
-                  onSelectionChanged: (v) => n.setTheme(v.first),
-                ),
-              ),
+            VkCell(
+              leading: _icon(VI.palette_rounded),
+              title: 'المظهر والألوان',
+              subtitle: s.palette == 'purple' ? 'بنفسجي' : 'ألوان ibetoo',
+              trailing: const Ico(VI.chevron_left_rounded),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const AppearanceScreen())),
             ),
           ]),
           VkGroup(header: 'عن التطبيق', children: [

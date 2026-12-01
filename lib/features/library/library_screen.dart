@@ -235,7 +235,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                               child: Stack(fit: StackFit.expand, children: [
                                 MediaThumb(url: d.thumbnail, width: double.infinity, height: double.infinity, audio: d.audio),
                                 if (on) Container(color: vk.primary.withAlpha(110)),
-                                if (on) Center(child: Ico(VI.check_circle_rounded, color: vk.onPrimary, size: 36)),
+                                if (on) Center(child: Ico(VI.check_circle_rounded, color: vk.onPrimary, size: 22)),
                               ]),
                             ),
                           ),

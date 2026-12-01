@@ -295,7 +295,7 @@ class MediaThumb extends StatelessWidget {
     final vk = context.vk;
     final placeholder = Container(
       color: vk.surfaceAlt,
-      child: Ico(audio ? VI.music_note_rounded : VI.movie_outlined, color: vk.textSecondary),
+      child: Center(child: Ico(audio ? VI.music_note_rounded : VI.movie_outlined, color: vk.textTertiary, size: 22)),
     );
     return ClipRRect(
       borderRadius: BorderRadius.circular(Rd.lg),
@@ -310,7 +310,7 @@ class MediaThumb extends StatelessWidget {
               imageUrl: url!,
               fit: BoxFit.cover,
               // decode at display size only (less RAM, faster scrolling) and skip the cross-fade
-              memCacheWidth: (width * MediaQuery.devicePixelRatioOf(context)).round(),
+              memCacheWidth: ((width.isFinite ? width : MediaQuery.sizeOf(context).width / 2) * MediaQuery.devicePixelRatioOf(context)).round(),
               fadeInDuration: const Duration(milliseconds: 90),
               fadeOutDuration: Duration.zero,
               placeholder: (_, __) => placeholder,
@@ -346,10 +346,10 @@ class EmptyState extends StatelessWidget {
         padding: const EdgeInsets.all(Sp.xxl),
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           Container(
-            width: 76,
-            height: 76,
+            width: 64,
+            height: 64,
             decoration: BoxDecoration(color: vk.primaryTint, shape: BoxShape.circle),
-            child: Ico(icon, size: 36, color: vk.accent),
+            child: Ico(icon, size: 28, color: vk.accent),
           ),
           const SizedBox(height: Sp.lg),
           Text(title, textAlign: TextAlign.center, style: context.tt.titleMedium),
@@ -369,7 +369,7 @@ class SiteTile extends StatefulWidget {
   final VoidCallback onTap;
   final int index;
   final double logo;
-  const SiteTile({super.key, required this.id, required this.name, required this.onTap, this.index = 0, this.logo = 54});
+  const SiteTile({super.key, required this.id, required this.name, required this.onTap, this.index = 0, this.logo = 46});
   @override
   State<SiteTile> createState() => _SiteTileState();
 }

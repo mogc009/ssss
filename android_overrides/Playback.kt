@@ -54,6 +54,7 @@ class PlaybackService: MediaSessionService() {
             requireNotNull(packageManager.getLaunchIntentForPackage(packageName)),
             PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         session=MediaSession.Builder(this,player).setSessionActivity(open).build()
+        setMediaNotificationProvider(androidx.media3.session.DefaultMediaNotificationProvider.Builder(this).build().also { it.setSmallIcon(R.drawable.ic_stat_ibetoo) })
         handler.post(checkpoint)
     }
     override fun onGetSession(controllerInfo:MediaSession.ControllerInfo):MediaSession? =

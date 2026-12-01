@@ -25,7 +25,8 @@ icons = ROOT / "android_overrides/icons"
 for d in icons.glob("mipmap-*"):
     target = res / d.name
     target.mkdir(parents=True, exist_ok=True)
-    shutil.copy(d / "ic_launcher.png", target / "ic_launcher.png")
+    for png in d.glob("*.png"):
+        shutil.copy(png, target / png.name)
     # remove adaptive icon xml if the template generated any
 for p in res.glob("mipmap-anydpi*"):
     shutil.rmtree(p)
@@ -46,6 +47,9 @@ if "android.permission.INTERNET" not in t:
 if "extractNativeLibs" not in t:
     t = t.replace("<application", '<application android:extractNativeLibs="true" android:usesCleartextTraffic="false" android:allowBackup="false"', 1)
 t = re.sub(r'android:label="[^"]*"', 'android:label="ibetoo"', t, count=1)
+t = re.sub(r'android:icon="[^"]*"', 'android:icon="@mipmap/ic_launcher" android:roundIcon="@mipmap/ic_launcher_round"', t, count=1)
+if "android:roundIcon" not in t:
+    t = t.replace("<application", '<application android:roundIcon="@mipmap/ic_launcher_round"', 1)
 service = f'    <service android:name="{PKG}.DownloadService" android:exported="false" android:foregroundServiceType="dataSync"/>\n'
 if "DownloadService" not in t:
     t = t.replace("</application>", service + "    </application>", 1)
@@ -63,13 +67,27 @@ t=t.replace("</application>",'<provider android:name="androidx.core.content.File
 for version in (26,33):
     folder=res/f"mipmap-anydpi-v{version}"
     folder.mkdir(exist_ok=True)
-    mono='<monochrome android:drawable="@drawable/ibetoo_mark"/>' if version==33 else ''
-    (folder/"ic_launcher.xml").write_text('<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@color/ibetoo_bg"/><foreground android:drawable="@drawable/ibetoo_mark"/>'+mono+'</adaptive-icon>')
+    mono='<monochrome android:drawable="@drawable/ibetoo_mono"/>' if version==33 else ''
+    for name in ("ic_launcher","ic_launcher_round"):
+        (folder/f"{name}.xml").write_text('<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@color/ibetoo_bg"/><foreground android:drawable="@drawable/ibetoo_mark"/>'+mono+'</adaptive-icon>')
 (res/"values").mkdir(exist_ok=True)
-(res/"values/ibetoo_colors.xml").write_text('<?xml version="1.0" encoding="utf-8"?><resources><color name="ibetoo_bg">#FCD535</color></resources>')
+(res/"values/ibetoo_colors.xml").write_text('<?xml version="1.0" encoding="utf-8"?><resources><color name="ibetoo_bg">#181A20</color></resources>')
 (res/"drawable").mkdir(exist_ok=True)
-# Same glyph as lib/core/widgets/brand_icons.dart (BrandMark): download arrow over a base line, scaled into the adaptive safe zone.
-(res/"drawable/ibetoo_mark.xml").write_text('<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108"><path android:fillColor="#181A20" android:pathData="M48,28h12v24h12L54,71 36,52h12z M32,73h44v7H32z"/></vector>')
+# Brand vectors made by tools/gen_brand.py: the 'ib' mark, its monochrome (themed icon) twin and the notification glyph.
+for f in (ROOT/"android_overrides/icons/drawable").glob("*.xml"):
+    shutil.copy(f, res/"drawable"/f.name)
+# Launch screen: dark background with the mark. Android 12+ uses the system splash (windowSplashScreen*), older versions this layer.
+(res/"drawable/launch_background.xml").write_text('<?xml version="1.0" encoding="utf-8"?><layer-list xmlns:android="http://schemas.android.com/apk/res/android"><item android:drawable="@color/ibetoo_bg"/><item android:gravity="center" android:width="120dp" android:height="120dp"><bitmap android:gravity="center" android:src="@mipmap/ic_launcher"/></item></layer-list>')
+_launch_attrs = '<item name="android:windowBackground">@drawable/launch_background</item><item name="android:forceDarkAllowed">false</item>'
+_normal_attrs = '<item name="android:windowBackground">?android:colorBackground</item>'
+(res/"values/styles.xml").write_text('<?xml version="1.0" encoding="utf-8"?><resources><style name="LaunchTheme" parent="@android:style/Theme.Light.NoTitleBar">'+_launch_attrs+'</style><style name="NormalTheme" parent="@android:style/Theme.Light.NoTitleBar">'+_normal_attrs+'</style></resources>')
+(res/"values-night").mkdir(exist_ok=True)
+(res/"values-night/styles.xml").write_text('<?xml version="1.0" encoding="utf-8"?><resources><style name="LaunchTheme" parent="@android:style/Theme.Black.NoTitleBar">'+_launch_attrs+'</style><style name="NormalTheme" parent="@android:style/Theme.Black.NoTitleBar">'+_normal_attrs+'</style></resources>')
+(res/"values-v31").mkdir(exist_ok=True)
+_splash = '<item name="android:windowSplashScreenBackground">@color/ibetoo_bg</item><item name="android:windowSplashScreenAnimatedIcon">@drawable/ibetoo_mark</item><item name="android:windowSplashScreenIconBackgroundColor">@color/ibetoo_bg</item>'
+for _d, _p in (("values-v31","Theme.DeviceDefault.NoActionBar"),("values-night-v31","Theme.DeviceDefault.NoActionBar")):
+    (res/_d).mkdir(exist_ok=True)
+    (res/_d/"styles.xml").write_text('<?xml version="1.0" encoding="utf-8"?><resources><style name="LaunchTheme" parent="@android:style/'+_p+'">'+_launch_attrs+_splash+'</style><style name="NormalTheme" parent="@android:style/'+_p+'">'+_normal_attrs+'</style></resources>')
 # Video player icons: the same SVG glyphs as the Flutter icon set (lib/core/icons/vk_icons.dart),
 # written as stroke vector drawables so the native player and the app look like one product.
 import re as _re

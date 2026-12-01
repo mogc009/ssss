@@ -1,4 +1,5 @@
 import '../../core/icons/vk_icons.dart';
+import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -21,8 +22,13 @@ class Shell extends ConsumerStatefulWidget {
   ConsumerState<Shell> createState() => _ShellState();
 }
 
-class _ShellState extends ConsumerState<Shell> with SingleTickerProviderStateMixin {
+class _ShellState extends ConsumerState<Shell> with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   int _i = 0;
+  // While the app is in the background (or just returned) the bar must not move: web pages report
+  // scroll state and the system reports transient insets in that moment, which made the bar jump.
+  bool _frozen = false;
+  double _inset = 0;
+  Timer? _thaw;
   final _visited = <int>{0, 1};
   final _discover = GlobalKey<DiscoverScreenState>();
   late final AnimationController _fade = AnimationController(vsync: this, duration: const Duration(milliseconds: 260), value: 1);
@@ -42,7 +48,23 @@ class _ShellState extends ConsumerState<Shell> with SingleTickerProviderStateMix
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      chromeHidden.value = false;
+      _thaw?.cancel();
+      _thaw = Timer(const Duration(milliseconds: 700), () {
+        if (mounted) setState(() => _frozen = false);
+      });
+    } else {
+      _thaw?.cancel();
+      if (!_frozen) setState(() => _frozen = true);
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _thaw?.cancel();
     browserRequest.removeListener(_onBrowserRequest);
     _fade.dispose();
     super.dispose();
@@ -51,6 +73,7 @@ class _ShellState extends ConsumerState<Shell> with SingleTickerProviderStateMix
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     browserRequest.addListener(_onBrowserRequest);
     // Heavy start-up work waits until the opening animation has finished, so it plays smoothly.
     Future<void>.delayed(const Duration(milliseconds: 900), () {
@@ -65,6 +88,8 @@ class _ShellState extends ConsumerState<Shell> with SingleTickerProviderStateMix
     final vk = context.vk;
     final dark = Theme.of(context).brightness == Brightness.dark;
     final running = ref.watch(activeDownloadsProvider);
+    final rawInset = MediaQuery.viewPaddingOf(context).bottom;
+    if (!_frozen || _inset == 0) _inset = rawInset;
 
     final overlay = SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
@@ -103,14 +128,14 @@ class _ShellState extends ConsumerState<Shell> with SingleTickerProviderStateMix
             valueListenable: chromeHidden,
             builder: (context, hidden, _) => Column(mainAxisSize: MainAxisSize.min, children: [
               Collapsible(
-                hidden: hidden && _i == 1,
+                hidden: hidden && _i == 1 && !_frozen,
                 child: Column(mainAxisSize: MainAxisSize.min, children: [
                   const MiniPlayer(),
                   _Tabbar(index: _i, onTap: _go, badgeOnDownloads: running),
                 ]),
               ),
               // The system navigation area keeps its colour even when the tabs are hidden.
-              Container(height: MediaQuery.of(context).padding.bottom, color: vk.surface),
+              Container(height: _inset, color: vk.surface),
             ]),
           ),
         ),
@@ -136,64 +161,90 @@ class _Tabbar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final vk = context.vk;
+    const n = 5;
     return Container(
       decoration: BoxDecoration(
         color: vk.surface,
         border: Border(top: BorderSide(color: vk.separator, width: 0.5)),
       ),
       child: SizedBox(
-        height: 62,
-        child: Row(children: [
-          for (var i = 0; i < _items.length; i++)
-            Expanded(
-              child: Semantics(
-                button: true,
-                selected: i == index,
-                label: _items[i].$2,
-                child: InkResponse(
-                  onTap: () => onTap(i),
-                  radius: 34,
-                  highlightShape: BoxShape.circle,
-                  child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
-                    AnimatedContainer(
-                      duration: Mo.toggle,
-                      curve: Curves.easeOutCubic,
-                      width: i == index ? 52 : 34,
+        height: 64,
+        child: Stack(children: [
+          // The pill slides from tab to tab (no splash, no flash).
+          Positioned.fill(
+            child: AnimatedAlign(
+              duration: const Duration(milliseconds: 280),
+              curve: Curves.easeOutCubic,
+              alignment: AlignmentDirectional(-1 + 2 * index / (n - 1), -1),
+              child: FractionallySizedBox(
+                widthFactor: 1 / n,
+                child: Padding(
+                  padding: const EdgeInsets.only(top: 9),
+                  child: Center(
+                    child: Container(
+                      width: 52,
                       height: 30,
-                      decoration: BoxDecoration(
-                        color: i == index ? vk.primaryTint : Colors.transparent,
-                        borderRadius: BorderRadius.circular(Rd.pill),
-                      ),
-                      alignment: Alignment.center,
-                      child: Stack(clipBehavior: Clip.none, children: [
-                        Ico(_items[i].$1, size: 22, soft: i == index, color: i == index ? vk.accent : vk.textTertiary),
-                        if (i == 2 && badgeOnDownloads > 0)
-                          PositionedDirectional(
-                            top: -5,
-                            end: -9,
-                            child: Container(
-                              constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
-                              padding: const EdgeInsets.symmetric(horizontal: 4),
-                              decoration: BoxDecoration(color: vk.primary, borderRadius: BorderRadius.circular(8), border: Border.all(color: vk.surface, width: 1.5)),
-                              alignment: Alignment.center,
-                              child: Text('$badgeOnDownloads', style: TextStyle(color: vk.onPrimary, fontSize: 9.5, fontWeight: FontWeight.w800, height: 1.1)),
-                            ),
-                          ),
-                      ]),
+                      decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.pill)),
                     ),
-                    const SizedBox(height: 3),
-                    Text(
-                      _items[i].$2,
-                      style: context.tt.labelSmall?.copyWith(
-                        fontSize: 10.5,
-                        color: i == index ? vk.accent : vk.textTertiary,
-                        fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
-                      ),
-                    ),
-                  ]),
+                  ),
                 ),
               ),
             ),
+          ),
+          Row(children: [
+            for (var i = 0; i < n; i++)
+              Expanded(
+                child: Semantics(
+                  button: true,
+                  selected: i == index,
+                  label: _items[i].$2,
+                  child: GestureDetector(
+                    behavior: HitTestBehavior.opaque,
+                    onTap: () => onTap(i),
+                    child: Column(mainAxisAlignment: MainAxisAlignment.start, children: [
+                      const SizedBox(height: 9),
+                      SizedBox(
+                        height: 30,
+                        child: Stack(alignment: Alignment.center, clipBehavior: Clip.none, children: [
+                          TweenAnimationBuilder<Color?>(
+                            tween: ColorTween(end: i == index ? vk.accent : vk.textTertiary),
+                            duration: const Duration(milliseconds: 220),
+                            builder: (_, c, __) => AnimatedScale(
+                              scale: i == index ? 1.1 : 1.0,
+                              duration: const Duration(milliseconds: 220),
+                              curve: Curves.easeOutBack,
+                              child: Ico(_items[i].$1, size: 20, color: c),
+                            ),
+                          ),
+                          if (i == 2 && badgeOnDownloads > 0)
+                            PositionedDirectional(
+                              top: -2,
+                              end: 10,
+                              child: Container(
+                                constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+                                padding: const EdgeInsets.symmetric(horizontal: 4),
+                                decoration: BoxDecoration(color: vk.primary, borderRadius: BorderRadius.circular(8), border: Border.all(color: vk.surface, width: 1.5)),
+                                alignment: Alignment.center,
+                                child: Text('$badgeOnDownloads', style: TextStyle(color: vk.onPrimary, fontSize: 9.5, fontWeight: FontWeight.w800, height: 1.1)),
+                              ),
+                            ),
+                        ]),
+                      ),
+                      const SizedBox(height: 3),
+                      AnimatedDefaultTextStyle(
+                        duration: const Duration(milliseconds: 220),
+                        style: (context.tt.labelSmall ?? const TextStyle()).copyWith(
+                          fontSize: 10.5,
+                          color: i == index ? vk.accent : vk.textTertiary,
+                          fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
+                        ),
+                        child: Text(_items[i].$2),
+                      ),
+                    ]),
+                  ),
+                ),
+              ),
+          ]),
         ]),
       ),
     );

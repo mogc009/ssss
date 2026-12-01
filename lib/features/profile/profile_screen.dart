@@ -12,6 +12,8 @@ import '../downloads/downloads_provider.dart';
 import '../settings/settings_screen.dart';
 import '../vault/vault_screen.dart';
 import '../whatsapp/status_screen.dart';
+import '../youtube/yt_api.dart';
+import '../youtube/yt_login_screen.dart';
 
 /// Local profile: no account is required to download or play anything.
 class ProfileScreen extends ConsumerStatefulWidget {
@@ -28,6 +30,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    YtApi.init();
     _loadStorage();
   }
 
@@ -103,6 +106,43 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
     );
   }
 
+  Widget _youtubeAccount() {
+    final vk = context.vk;
+    return ValueListenableBuilder<bool>(
+      valueListenable: YtApi.signedIn,
+      builder: (context, signed, _) {
+        return Padding(
+          padding: const EdgeInsets.symmetric(horizontal: Sp.lg),
+          child: Container(
+            padding: const EdgeInsets.all(Sp.lg),
+            decoration: BoxDecoration(color: signed ? vk.primaryTint : vk.surface, borderRadius: BorderRadius.circular(Rd.xl), border: Border.all(color: vk.separator, width: 0.5)),
+            child: Row(children: [
+              _icon(signed ? VI.check_rounded : VI.person_rounded),
+              const SizedBox(width: Sp.md),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(signed ? 'حساب Google متصل' : 'سجّل الدخول بحساب Google', style: context.tt.titleSmall),
+                  const SizedBox(height: 2),
+                  Text(signed ? 'ترشيحاتك واشتراكاتك وقنواتك بتظهر في صفحة اكتشف.' : 'علشان تظهر ترشيحاتك واشتراكاتك في اكتشف. اختياري.', style: context.tt.bodySmall),
+                ]),
+              ),
+              TextButton(
+                onPressed: () async {
+                  if (signed) {
+                    await YtApi.signOut();
+                  } else {
+                    await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => const YtLoginScreen()));
+                  }
+                },
+                child: Text(signed ? 'خروج' : 'دخول'),
+              ),
+            ]),
+          ),
+        );
+      },
+    );
+  }
+
   Widget _chev() => Ico(VI.chevron_left_rounded, color: context.vk.textTertiary);
 
   @override
@@ -133,7 +173,9 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
               ),
             ]),
           ),
-          const SizedBox(height: Sp.xl),
+          const SizedBox(height: Sp.lg),
+          _youtubeAccount(),
+          const SizedBox(height: Sp.lg),
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: Sp.lg),
             child: Row(children: [
