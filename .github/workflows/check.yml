@@ -1,0 +1,21 @@
+name: Check
+on:
+  workflow_dispatch:
+concurrency:
+  group: ibetoo-check
+  cancel-in-progress: true
+jobs:
+  analyze:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.7'
+          cache: true
+      - run: flutter create --no-pub --platforms=android --org com.vidora --project-name vidora .
+      - run: rm -f test/widget_test.dart
+      - run: flutter pub get
+      - name: Analyze (errors fail, infos and warnings are listed)
+        run: flutter analyze lib test --no-fatal-infos --no-fatal-warnings
+      - run: flutter test

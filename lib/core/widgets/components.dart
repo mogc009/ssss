@@ -1,3 +1,4 @@
+import '../../core/icons/vk_icons.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import '../theme/vk_tokens.dart';
@@ -128,7 +129,7 @@ enum VkButtonMode { primary, secondary, outline, onBrand }
 
 class VkButton extends StatelessWidget {
   final String label;
-  final IconData? icon;
+  final VIcon? icon;
   final VoidCallback? onPressed;
   final VkButtonMode mode;
   final bool expand;
@@ -178,13 +179,13 @@ class VkButton extends StatelessWidget {
     final text = Text(label);
     return icon == null
         ? FilledButton(style: style, onPressed: onPressed, child: text)
-        : FilledButton.icon(style: style, onPressed: onPressed, icon: Icon(icon, size: 20), label: text);
+        : FilledButton.icon(style: style, onPressed: onPressed, icon: Ico(icon, size: 20), label: text);
   }
 }
 
 class VkChip extends StatelessWidget {
   final String label;
-  final IconData? icon;
+  final VIcon? icon;
   final bool selected;
   final VoidCallback? onTap;
   const VkChip({super.key, required this.label, this.icon, this.selected = false, this.onTap});
@@ -202,7 +203,7 @@ class VkChip extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            if (icon != null) ...[Icon(icon, size: 16, color: fg), const SizedBox(width: 6)],
+            if (icon != null) ...[Ico(icon, size: 16, color: fg), const SizedBox(width: 6)],
             Text(label, style: context.tt.labelMedium?.copyWith(color: fg, fontWeight: FontWeight.w600)),
           ]),
         ),
@@ -294,7 +295,7 @@ class MediaThumb extends StatelessWidget {
     final vk = context.vk;
     final placeholder = Container(
       color: vk.surfaceAlt,
-      child: Icon(audio ? Icons.music_note_rounded : Icons.movie_outlined, color: vk.textSecondary),
+      child: Ico(audio ? VI.music_note_rounded : VI.movie_outlined, color: vk.textSecondary),
     );
     return ClipRRect(
       borderRadius: BorderRadius.circular(Rd.lg),
@@ -332,7 +333,7 @@ class MediaThumb extends StatelessWidget {
 }
 
 class EmptyState extends StatelessWidget {
-  final IconData icon;
+  final VIcon icon;
   final String title, subtitle;
   final Widget? action;
   const EmptyState({super.key, required this.icon, required this.title, required this.subtitle, this.action});
@@ -348,7 +349,7 @@ class EmptyState extends StatelessWidget {
             width: 76,
             height: 76,
             decoration: BoxDecoration(color: vk.primaryTint, shape: BoxShape.circle),
-            child: Icon(icon, size: 36, color: vk.accent),
+            child: Ico(icon, size: 36, color: vk.accent),
           ),
           const SizedBox(height: Sp.lg),
           Text(title, textAlign: TextAlign.center, style: context.tt.titleMedium),

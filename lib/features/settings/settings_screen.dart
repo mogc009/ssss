@@ -1,3 +1,4 @@
+import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
@@ -58,13 +59,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
     } catch (_) {}
   }
 
-  Widget _permission(String key, String title, String subtitle, IconData icon) {
+  Widget _permission(String key, String title, String subtitle, VIcon icon) {
     final on = _perms[key] == true;
     return VkCell(
       leading: _icon(icon),
       title: title,
       subtitle: subtitle,
-      trailing: on ? Icon(Icons.check_circle_rounded, color: context.vk.success) : Text('تفعيل', style: context.tt.labelLarge?.copyWith(color: context.vk.accent)),
+      trailing: on ? Ico(VI.check_circle_rounded, color: context.vk.success) : Text('تفعيل', style: context.tt.labelLarge?.copyWith(color: context.vk.accent)),
       onTap: () => _opt('openSettings', key),
     );
   }
@@ -148,7 +149,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
             for (final e in items.entries)
               VkCell(
                 title: e.value,
-                trailing: current == e.key ? Icon(Icons.check_rounded, color: vk.accent) : null,
+                trailing: current == e.key ? Ico(VI.check_rounded, color: vk.accent) : null,
                 onTap: () => Navigator.pop(ctx, e.key),
               ),
           ]),
@@ -157,17 +158,17 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
     );
   }
 
-  Widget _icon(IconData i) {
+  Widget _icon(VIcon i) {
     final vk = context.vk;
     return Container(
       width: 36,
       height: 36,
       decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.md)),
-      child: Icon(i, color: vk.accent, size: 20),
+      child: Ico(i, color: vk.accent, size: 20),
     );
   }
 
-  Widget _chev() => Icon(Icons.chevron_left_rounded, color: context.vk.textSecondary);
+  Widget _chev() => Ico(VI.chevron_left_rounded, color: context.vk.textSecondary);
   Widget _spin() => const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2));
 
   String _qLabel(String q) => _qualityLabels[q] ?? q;
@@ -186,13 +187,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
     return Column(children: [
       PanelHeader(
         title: 'الإعدادات',
-        leading: Navigator.canPop(context) ? IconButton(icon: const Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.pop(context)) : null,
+        leading: Navigator.canPop(context) ? IconButton(icon: const Ico(VI.arrow_back_rounded), onPressed: () => Navigator.pop(context)) : null,
       ),
       Expanded(
         child: ListView(padding: const EdgeInsets.only(top: Sp.md, bottom: Sp.xl), children: [
           VkGroup(header: 'التحميل', children: [
             VkCell(
-              leading: _icon(Icons.high_quality_rounded),
+              leading: _icon(VI.high_quality_rounded),
               title: 'الجودة المفضلة',
               subtitle: _qLabel(s.quality),
               trailing: _chev(),
@@ -202,24 +203,24 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
               },
             ),
             VkCell(
-              leading: _icon(Icons.folder_rounded),
+              leading: _icon(VI.folder_rounded),
               title: 'مجلد التحميل',
               subtitle: tree == null ? 'الموسيقى والأفلام (على أندرويد 9 اختار مجلد)' : 'مجلد مخصص',
-              trailing: tree == null ? _chev() : IconButton(icon: const Icon(Icons.restore_rounded), tooltip: 'رجوع للافتراضي', onPressed: () => _opt('clearFolder')),
+              trailing: tree == null ? _chev() : IconButton(icon: const Ico(VI.restore_rounded), tooltip: 'رجوع للافتراضي', onPressed: () => _opt('clearFolder')),
               onTap: () => _opt('folder'),
             ),
             VkCell(
-              leading: _icon(Icons.layers_rounded),
+              leading: _icon(VI.layers_rounded),
               title: 'عدد التحميلات المتزامنة',
               subtitle: 'لحد 8 مع بعض',
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                IconButton(icon: const Icon(Icons.remove_circle_outline_rounded), onPressed: () => n.setMaxConcurrent(s.maxConcurrent - 1)),
+                IconButton(icon: const Ico(VI.remove_circle_outline_rounded), onPressed: () => n.setMaxConcurrent(s.maxConcurrent - 1)),
                 Text('${s.maxConcurrent}', style: context.tt.titleSmall),
-                IconButton(icon: const Icon(Icons.add_circle_outline_rounded), onPressed: () => n.setMaxConcurrent(s.maxConcurrent + 1)),
+                IconButton(icon: const Ico(VI.add_circle_outline_rounded), onPressed: () => n.setMaxConcurrent(s.maxConcurrent + 1)),
               ]),
             ),
             VkCell(
-              leading: _icon(Icons.rocket_launch_rounded),
+              leading: _icon(VI.rocket_launch_rounded),
               title: 'تسريع التحميل',
               subtitle: '$connections اتصالات لكل ملف',
               trailing: _chev(),
@@ -230,21 +231,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
               },
             ),
             VkCell(
-              leading: _icon(Icons.autorenew_rounded),
+              leading: _icon(VI.autorenew_rounded),
               title: 'إعادة المحاولة تلقائيًا',
               subtitle: 'لو النت قطع يكمّل لوحده',
               trailing: Switch(value: _opts['autoRetry'] != false, onChanged: (v) => _opt('autoRetry', v)),
               onTap: () => _opt('autoRetry', _opts['autoRetry'] == false),
             ),
             VkCell(
-              leading: _icon(Icons.wifi_rounded),
+              leading: _icon(VI.wifi_rounded),
               title: 'واي فاي فقط',
               subtitle: 'لا تحمّل ببيانات الموبايل',
               trailing: Switch(value: s.wifiOnly, onChanged: n.setWifiOnly),
               onTap: () => n.setWifiOnly(!s.wifiOnly),
             ),
             VkCell(
-              leading: _icon(Icons.speed_rounded),
+              leading: _icon(VI.speed_rounded),
               title: 'حد السرعة لكل تحميل',
               subtitle: rate == 0 ? 'بلا حد' : '$rate KB/s',
               trailing: _chev(),
@@ -254,7 +255,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
               },
             ),
             VkCell(
-              leading: _icon(Icons.subtitles_rounded),
+              leading: _icon(VI.subtitles_rounded),
               title: 'تضمين الترجمة',
               subtitle: 'العربية والإنجليزية لو متاحة',
               trailing: Switch(value: _opts['subs'] == true, onChanged: (v) => _opt('subs', v)),
@@ -263,7 +264,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
           ]),
           VkGroup(header: 'التحميل السريع من المشاركة', children: [
             VkCell(
-              leading: _icon(Icons.bolt_rounded),
+              leading: _icon(VI.bolt_rounded),
               title: 'ابدأ التحميل فور المشاركة',
               subtitle: 'شارك الرابط من أي تطبيق وهيبدأ بجودتك المحفوظة، مع زر «تغيير»',
               trailing: Switch(value: s.quickShare, onChanged: n.setQuickShare),
@@ -271,7 +272,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
             ),
             if (s.quickShare) ...[
               VkCell(
-                leading: _icon(Icons.wifi_rounded),
+                leading: _icon(VI.wifi_rounded),
                 title: 'على الواي فاي',
                 subtitle: _qLabel(s.quickWifi),
                 trailing: _chev(),
@@ -281,7 +282,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
                 },
               ),
               VkCell(
-                leading: _icon(Icons.signal_cellular_alt_rounded),
+                leading: _icon(VI.signal_cellular_alt_rounded),
                 title: 'على باقة الموبايل',
                 subtitle: _qLabel(s.quickMobile),
                 trailing: _chev(),
@@ -294,21 +295,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
           ]),
           VkGroup(header: 'الحساب والجلسة', children: [
             VkCell(
-              leading: _icon(Icons.cookie_outlined),
+              leading: _icon(VI.cookie_outlined),
               title: 'استيراد cookies.txt',
               subtitle: hasCookies ? 'ملف الجلسة موجود' : 'للمحتوى اللي حسابك يقدر يفتحه (صيغة Netscape)',
-              trailing: hasCookies ? IconButton(icon: const Icon(Icons.delete_outline_rounded), tooltip: 'حذف', onPressed: () => _opt('clearCookies')) : _chev(),
+              trailing: hasCookies ? IconButton(icon: const Ico(VI.delete_outline_rounded), tooltip: 'حذف', onPressed: () => _opt('clearCookies')) : _chev(),
               onTap: () => _opt('cookies'),
             ),
           ]),
           VkGroup(header: 'الصلاحيات', children: [
-            _permission('notifications', 'الإشعارات', 'متابعة التحميل والتحكم في التشغيل', Icons.notifications_active_rounded),
-            _permission('battery', 'العمل في الخلفية', 'استثني ibetoo من توفير البطارية عشان التحميل والصوت مايقفوش', Icons.battery_charging_full_rounded),
-            _permission('install', 'تثبيت التحديثات', 'مطلوبة لتحديث التطبيق من جواه', Icons.install_mobile_rounded),
+            _permission('notifications', 'الإشعارات', 'متابعة التحميل والتحكم في التشغيل', VI.notifications_active_rounded),
+            _permission('battery', 'العمل في الخلفية', 'استثني ibetoo من توفير البطارية عشان التحميل والصوت مايقفوش', VI.battery_charging_full_rounded),
+            _permission('install', 'تثبيت التحديثات', 'مطلوبة لتحديث التطبيق من جواه', VI.install_mobile_rounded),
           ]),
           VkGroup(header: 'المساحة', children: [
             VkCell(
-              leading: _icon(Icons.cleaning_services_rounded),
+              leading: _icon(VI.cleaning_services_rounded),
               title: 'مساحة التطبيق وتنظيفها',
               subtitle: 'اعرف إيه اللي واخد مساحة واحذف المؤقت',
               trailing: _chev(),
@@ -317,7 +318,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
           ]),
           VkGroup(header: 'الأمان', children: [
             VkCell(
-              leading: _icon(Icons.shield_outlined),
+              leading: _icon(VI.shield_outlined),
               title: 'الخزنة الخاصة',
               subtitle: 'ملفات محمية برقم سري',
               trailing: _chev(),
@@ -326,14 +327,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
           ]),
           VkGroup(header: 'محرك التحميل', children: [
             VkCell(
-              leading: _icon(Icons.system_update_alt_rounded),
+              leading: _icon(VI.system_update_alt_rounded),
               title: 'تحديث المحرك (yt-dlp)',
               subtitle: 'لو موقع وقف يحمّل، حدّث المحرك',
               trailing: _updating ? _spin() : null,
               onTap: _updating ? null : _update,
             ),
             VkCell(
-              leading: _icon(Icons.bug_report_outlined),
+              leading: _icon(VI.bug_report_outlined),
               title: 'فحص المحرك',
               subtitle: 'يختبر التحليل ويعرض سبب أي خطأ',
               trailing: _testing ? _spin() : null,
@@ -360,14 +361,14 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
           ]),
           VkGroup(header: 'عن التطبيق', children: [
             VkCell(
-              leading: _icon(Icons.system_update_rounded),
+              leading: _icon(VI.system_update_rounded),
               title: 'تحديث ibetoo',
               subtitle: 'من GitHub Releases',
               trailing: _appUpdating ? _spin() : null,
               onTap: _appUpdating ? null : _updateApp,
             ),
             VkCell(
-              leading: _icon(Icons.info_outline_rounded),
+              leading: _icon(VI.info_outline_rounded),
               title: 'ibetoo',
               subtitle: 'حمّل المحتوى المسموح لك بتحميله فقط. مسؤولية الالتزام بحقوق النشر وشروط المواقع على المستخدم.',
             ),

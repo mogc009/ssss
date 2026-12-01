@@ -1,3 +1,4 @@
+import '../../core/icons/vk_icons.dart';
 import 'dart:ui' show ImageFilter;
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -92,7 +93,7 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
         for (final s in const [0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0])
           VkCell(
             title: s == 1.0 ? 'عادي (1x)' : '${s}x',
-            trailing: (cur - s).abs() < 0.01 ? Icon(Icons.check_rounded, color: ctx.vk.accent) : null,
+            trailing: (cur - s).abs() < 0.01 ? Ico(VI.check_rounded, color: ctx.vk.accent) : null,
             onTap: () {
               n.setSpeed(s);
               Navigator.pop(ctx);
@@ -109,7 +110,7 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
       return ListView(shrinkWrap: true, children: [
         for (final m in const [10, 15, 30, 45, 60, 90])
           VkCell(
-            leading: Icon(Icons.bedtime_outlined, color: ctx.vk.accent),
+            leading: Ico(VI.bedtime_outlined, color: ctx.vk.accent),
             title: 'بعد $m دقيقة',
             onTap: () {
               n.sleepIn(m);
@@ -118,7 +119,7 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
           ),
         if (left > 0)
           VkCell(
-            leading: Icon(Icons.timer_off_outlined, color: ctx.vk.danger),
+            leading: Ico(VI.timer_off_outlined, color: ctx.vk.danger),
             title: 'إلغاء المؤقت (باقي ${_clock(left)})',
             onTap: () {
               n.sleepIn(0);
@@ -142,7 +143,7 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
         itemBuilder: (_, i) => VkCell(
           leading: SizedBox(
             width: 28,
-            child: i == cur ? Icon(Icons.equalizer_rounded, color: vk.accent) : Text('${i + 1}', textAlign: TextAlign.center, style: ctx.tt.bodySmall),
+            child: i == cur ? Ico(VI.equalizer_rounded, color: vk.accent) : Text('${i + 1}', textAlign: TextAlign.center, style: ctx.tt.bodySmall),
           ),
           title: items[i].title,
           titleLines: 1,
@@ -190,7 +191,7 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
       decoration: const BoxDecoration(
         gradient: LinearGradient(begin: Alignment.topLeft, end: Alignment.bottomRight, colors: [Color(0xFFFCD535), Color(0xFFB8860B)]),
       ),
-      child: Icon(Icons.music_note_rounded, size: side * 0.42, color: _ink),
+      child: Ico(VI.music_note_rounded, size: side * 0.42, color: _ink),
     );
     return GestureDetector(
       onHorizontalDragUpdate: (d) => setState(() => _swipe += d.delta.dx),
@@ -245,14 +246,14 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
     );
   }
 
-  Widget _pill(IconData icon, String label, bool on, VoidCallback tap) => Pressable(
+  Widget _pill(VIcon icon, String label, bool on, VoidCallback tap) => Pressable(
         onTap: tap,
         child: AnimatedContainer(
           duration: const Duration(milliseconds: 200),
           padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
           decoration: BoxDecoration(color: on ? _gold : const Color(0x26FFFFFF), borderRadius: BorderRadius.circular(Rd.pill)),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            Icon(icon, size: 17, color: on ? _ink : Colors.white),
+            Ico(icon, size: 17, color: on ? _ink : Colors.white),
             const SizedBox(width: 6),
             Text(label, style: context.tt.labelMedium?.copyWith(color: on ? _ink : Colors.white)),
           ]),
@@ -306,7 +307,7 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
                   Row(children: [
                     IconButton(
                       tooltip: 'تصغير',
-                      icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 32, color: Colors.white),
+                      icon: const Ico(VI.keyboard_arrow_down_rounded, size: 32, color: Colors.white),
                       onPressed: () => Navigator.pop(context),
                     ),
                     Expanded(
@@ -315,7 +316,7 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
                         if (p.count > 1) Text('${p.index + 1} من ${p.count}', style: context.tt.labelSmall?.copyWith(color: _soft)),
                       ]),
                     ),
-                    IconButton(tooltip: 'قائمة التشغيل', icon: const Icon(Icons.queue_music_rounded, color: Colors.white), onPressed: _queueSheet),
+                    IconButton(tooltip: 'قائمة التشغيل', icon: const Ico(VI.queue_music_rounded, color: Colors.white), onPressed: _queueSheet),
                   ]),
                   const Spacer(),
                   _cover(art, side, p, n),
@@ -334,7 +335,7 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
                   if (p.error.isNotEmpty)
                     TextButton.icon(
                       onPressed: n.retry,
-                      icon: const Icon(Icons.refresh_rounded, color: _gold),
+                      icon: const Ico(VI.refresh_rounded, color: _gold),
                       label: const Text('التشغيل اتقطع · حاول تاني', style: TextStyle(color: _gold)),
                     ),
                   const SizedBox(height: Sp.sm),
@@ -374,7 +375,7 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
                       Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
                         IconButton(
                           tooltip: 'عشوائي',
-                          icon: Icon(Icons.shuffle_rounded, color: p.shuffle ? _gold : _soft),
+                          icon: Ico(VI.shuffle_rounded, color: p.shuffle ? _gold : _soft),
                           onPressed: () => n.setShuffle(!p.shuffle),
                         ),
                         IconButton(
@@ -382,7 +383,7 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
                           tooltip: 'السابق',
                           color: Colors.white,
                           disabledColor: const Color(0x55FFFFFF),
-                          icon: const Icon(Icons.skip_previous_rounded),
+                          icon: const Ico(VI.skip_previous_rounded),
                           onPressed: p.hasPrev || p.pos > 3000 ? n.prev : null,
                         ),
                         Pressable(
@@ -403,7 +404,7 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
                                 : AnimatedSwitcher(
                                     duration: const Duration(milliseconds: 180),
                                     transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
-                                    child: Icon(p.playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
+                                    child: Ico(p.playing ? VI.pause_rounded : VI.play_arrow_rounded,
                                         key: ValueKey(p.playing), size: 44, color: _ink),
                                   ),
                           ),
@@ -413,12 +414,12 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
                           tooltip: 'التالي',
                           color: Colors.white,
                           disabledColor: const Color(0x55FFFFFF),
-                          icon: const Icon(Icons.skip_next_rounded),
+                          icon: const Ico(VI.skip_next_rounded),
                           onPressed: p.hasNext ? n.next : null,
                         ),
                         IconButton(
                           tooltip: 'تكرار',
-                          icon: Icon(p.repeat == 1 ? Icons.repeat_one_rounded : Icons.repeat_rounded, color: p.repeat == 0 ? _soft : _gold),
+                          icon: Ico(p.repeat == 1 ? VI.repeat_one_rounded : VI.repeat_rounded, color: p.repeat == 0 ? _soft : _gold),
                           onPressed: n.cycleRepeat,
                         ),
                       ]),
@@ -426,8 +427,8 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
                   ),
                   const SizedBox(height: Sp.lg),
                   Wrap(alignment: WrapAlignment.center, spacing: Sp.sm, runSpacing: Sp.sm, children: [
-                    _pill(Icons.speed_rounded, p.speed == 1 ? 'السرعة 1x' : 'السرعة ${p.speed}x', p.speed != 1, _speedSheet),
-                    _pill(Icons.bedtime_outlined, p.sleepLeft > 0 ? 'النوم ${_clock(p.sleepLeft)}' : 'مؤقت النوم', p.sleepLeft > 0, _sleepSheet),
+                    _pill(VI.speed_rounded, p.speed == 1 ? 'السرعة 1x' : 'السرعة ${p.speed}x', p.speed != 1, _speedSheet),
+                    _pill(VI.bedtime_outlined, p.sleepLeft > 0 ? 'النوم ${_clock(p.sleepLeft)}' : 'مؤقت النوم', p.sleepLeft > 0, _sleepSheet),
                   ]),
                   const SizedBox(height: Sp.lg),
                 ]),

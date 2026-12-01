@@ -1,3 +1,4 @@
+import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/theme/vk_tokens.dart';
@@ -96,9 +97,9 @@ class _VaultScreenState extends ConsumerState<VaultScreen> with WidgetsBindingOb
       body: Column(children: [
         PanelHeader(
           title: 'الخزنة الخاصة',
-          leading: IconButton(icon: const Icon(Icons.arrow_forward_rounded), onPressed: () => Navigator.pop(context)),
+          leading: IconButton(icon: const Ico(VI.arrow_forward_rounded), onPressed: () => Navigator.pop(context)),
           trailing: _unlocked
-              ? IconButton(icon: const Icon(Icons.lock_rounded), onPressed: () => Navigator.pop(context))
+              ? IconButton(icon: const Ico(VI.lock_rounded), onPressed: () => Navigator.pop(context))
               : null,
         ),
         Expanded(child: !v.loaded ? const SizedBox() : (_unlocked ? _list(v) : _lock(v))),
@@ -117,11 +118,11 @@ class _VaultScreenState extends ConsumerState<VaultScreen> with WidgetsBindingOb
         width: 72,
         height: 72,
         decoration: BoxDecoration(color: vk.primaryTint, shape: BoxShape.circle),
-        child: Icon(Icons.lock_rounded, color: vk.accent, size: 34),
+        child: Ico(VI.lock_rounded, color: vk.accent, size: 34),
       ),
       const SizedBox(height: Sp.lg),
       Text(title, style: context.tt.titleMedium),
-      if (!creating) IconButton(icon:const Icon(Icons.fingerprint),onPressed:() async {
+      if (!creating) IconButton(icon:const Ico(VI.fingerprint),onPressed:() async {
         final session=_session;
         final ok=await VaultNotifier.channel.invokeMethod<bool>('bio');
         if(mounted && session==_session && ok==true) setState(()=>_unlocked=true);
@@ -167,7 +168,7 @@ class _VaultScreenState extends ConsumerState<VaultScreen> with WidgetsBindingOb
                           height: 72,
                           child: Center(
                             child: k == '<'
-                                ? const Icon(Icons.backspace_outlined)
+                                ? const Ico(VI.backspace_outlined)
                                 : Text(k, style: context.tt.headlineSmall),
                           ),
                         ),
@@ -181,7 +182,7 @@ class _VaultScreenState extends ConsumerState<VaultScreen> with WidgetsBindingOb
   Widget _list(VaultState v) {
     if (v.items.isEmpty) {
       return const EmptyState(
-        icon: Icons.shield_outlined,
+        icon: VI.shield_outlined,
         title: 'الخزنة فاضية',
         subtitle: 'من تبويب التحميلات، اضغط ⋮ على أي ملف واختر "نقل إلى الخزنة".',
       );
@@ -201,7 +202,7 @@ class _VaultScreenState extends ConsumerState<VaultScreen> with WidgetsBindingOb
               ),
             ),
             trailing: PopupMenuButton<String>(
-              icon: Icon(Icons.more_vert_rounded, color: vk.textSecondary),
+              icon: Ico(VI.more_vert_rounded, color: vk.textSecondary),
               onSelected: (a) async {
                 final n = ref.read(vaultProvider.notifier);
                 if (a == 'restore') {

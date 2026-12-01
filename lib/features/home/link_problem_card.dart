@@ -1,3 +1,4 @@
+import '../../core/icons/vk_icons.dart';
 import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import '../../core/engine/links.dart';
@@ -48,7 +49,7 @@ class LinkProblemCard extends StatelessWidget {
                       width: 42,
                       height: 42,
                       decoration: BoxDecoration(color: vk.danger.withAlpha(40), shape: BoxShape.circle),
-                      child: Icon(Icons.link_off_rounded, color: vk.danger),
+                      child: Ico(VI.link_off_rounded, color: vk.danger),
                     ),
                     const SizedBox(width: Sp.md),
                     Expanded(
@@ -58,14 +59,14 @@ class LinkProblemCard extends StatelessWidget {
                         Text(p.hint, style: context.tt.bodyMedium?.copyWith(color: vk.textSecondary)),
                       ]),
                     ),
-                    IconButton(tooltip: 'إغلاق', icon: const Icon(Icons.close_rounded, size: 20), onPressed: onClose),
+                    IconButton(tooltip: 'إغلاق', icon: const Ico(VI.close_rounded, size: 20), onPressed: onClose),
                   ]),
                   if (p.canSearch || p.canBrowse)
                     Padding(
                       padding: const EdgeInsets.only(top: Sp.md),
                       child: p.canSearch
-                          ? VkButton(label: 'ابحث عنه', icon: Icons.search_rounded, onPressed: onSearch)
-                          : VkButton(label: 'افتحه في المتصفح', icon: Icons.public_rounded, onPressed: onBrowse),
+                          ? VkButton(label: 'ابحث عنه', icon: VI.search_rounded, onPressed: onSearch)
+                          : VkButton(label: 'افتحه في المتصفح', icon: VI.public_rounded, onPressed: onBrowse),
                     ),
                 ]),
               ),

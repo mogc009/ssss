@@ -1,3 +1,4 @@
+import '../../core/icons/vk_icons.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -176,7 +177,7 @@ class _DetectedSheetState extends ConsumerState<_DetectedSheet> {
               Expanded(
                 child: VkButton(
                   label: _saving > 0 ? 'بنحفظ $_saving من $_total' : 'حفظ المحدد (${_picked.length})',
-                  icon: Icons.download_rounded,
+                  icon: VI.download_rounded,
                   onPressed: _picked.isEmpty || _saving > 0 ? null : _saveImages,
                 ),
               ),
@@ -199,9 +200,9 @@ class _DetectedSheetState extends ConsumerState<_DetectedSheet> {
           Text(widget.pageTitle.isEmpty ? widget.pageUrl : widget.pageTitle,
               maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
           const SizedBox(height: Sp.md),
-          VkButton(label: 'اختار الجودة وحمّل', icon: Icons.high_quality_rounded, onPressed: _pageFormats),
+          VkButton(label: 'اختار الجودة وحمّل', icon: VI.high_quality_rounded, onPressed: _pageFormats),
           const SizedBox(height: Sp.sm),
-          VkButton(label: 'استمع صوت فقط من غير تحميل', icon: Icons.headphones_rounded, mode: VkButtonMode.outline, onPressed: _pageListen),
+          VkButton(label: 'استمع صوت فقط من غير تحميل', icon: VI.headphones_rounded, mode: VkButtonMode.outline, onPressed: _pageListen),
         ]),
       ),
       if (_files.isNotEmpty) ...[
@@ -214,7 +215,7 @@ class _DetectedSheetState extends ConsumerState<_DetectedSheet> {
               width: 44,
               height: 44,
               decoration: BoxDecoration(color: vk.surfaceAlt, borderRadius: BorderRadius.circular(Rd.xl)),
-              child: Icon(m.audio ? Icons.music_note_rounded : Icons.movie_rounded, color: vk.accent),
+              child: Ico(m.audio ? VI.music_note_rounded : VI.movie_rounded, color: vk.accent),
             ),
             title: Text(m.fileName, maxLines: 1, overflow: TextOverflow.ellipsis, textDirection: TextDirection.ltr, style: context.tt.bodyMedium),
             subtitle: Text(
@@ -226,7 +227,7 @@ class _DetectedSheetState extends ConsumerState<_DetectedSheet> {
             ),
             trailing: IconButton.filledTonal(
               tooltip: 'تحميل',
-              icon: Icon(_added.contains(m.url) ? Icons.check_rounded : Icons.arrow_downward_rounded),
+              icon: Ico(_added.contains(m.url) ? VI.check_rounded : VI.arrow_downward_rounded),
               onPressed: _added.contains(m.url) ? null : () => _downloadFile(m),
             ),
           ),
@@ -264,7 +265,7 @@ class _DetectedSheetState extends ConsumerState<_DetectedSheet> {
                 fit: BoxFit.cover,
                 memCacheWidth: 360,
                 placeholder: (_, __) => ColoredBox(color: vk.surfaceAlt),
-                errorWidget: (_, __, ___) => ColoredBox(color: vk.surfaceAlt, child: Icon(Icons.image_outlined, color: vk.textTertiary)),
+                errorWidget: (_, __, ___) => ColoredBox(color: vk.surfaceAlt, child: Ico(VI.image_outlined, color: vk.textTertiary)),
               ),
               AnimatedContainer(
                 duration: const Duration(milliseconds: 150),
@@ -277,7 +278,7 @@ class _DetectedSheetState extends ConsumerState<_DetectedSheet> {
               Positioned(
                 top: 6,
                 right: 6,
-                child: Icon(on ? Icons.check_circle_rounded : Icons.circle_outlined, color: on ? vk.primary : Colors.white),
+                child: Ico(on ? VI.check_circle_rounded : VI.circle_outlined, color: on ? vk.primary : Colors.white),
               ),
             ]),
           ),

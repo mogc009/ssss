@@ -1,3 +1,4 @@
+import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
@@ -69,7 +70,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> with WidgetsB
         Padding(
           padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.sm, Sp.sm, 0),
           child: Row(children: [
-            Icon(Icons.sd_storage_outlined, size: 16, color: vk.textTertiary),
+            Ico(VI.sd_storage_outlined, size: 16, color: vk.textTertiary),
             const SizedBox(width: Sp.xs),
             Text(bytes == 0 ? '0 B' : fmtBytes(bytes), style: context.tt.bodySmall),
             const Spacer(),
@@ -86,7 +87,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> with WidgetsB
             if (selected.isNotEmpty)
               TextButton.icon(
                 onPressed: () => deleteSelected(finished),
-                icon: Icon(Icons.delete_outline_rounded, size: 18, color: vk.danger),
+                icon: Ico(VI.delete_outline_rounded, size: 18, color: vk.danger),
                 label: Text('حذف (${selected.length})', style: TextStyle(color: vk.danger)),
               ),
           ]),
@@ -94,7 +95,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> with WidgetsB
       Expanded(
         child: (_tab == 0 ? active : finished).isEmpty
             ? EmptyState(
-                icon: _tab == 0 ? Icons.downloading_rounded : Icons.folder_open_rounded,
+                icon: _tab == 0 ? VI.downloading_rounded : VI.folder_open_rounded,
                 title: _tab == 0 ? 'مفيش تحميلات جارية' : 'مفيش ملفات مكتملة',
                 subtitle: 'الصق رابط من الرئيسية أو ابحث عن أي فيديو.',
               )
@@ -118,9 +119,9 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> with WidgetsB
         const SizedBox(width: Sp.md),
         Expanded(child: Text('شغال $running · منتظر $waiting · متوقف ${stopped.length}', style: context.tt.labelLarge)),
         if (running + waiting > 0)
-          IconButton(tooltip: 'إيقاف الكل', icon: const Icon(Icons.pause_circle_outline_rounded), onPressed: () => n.bulk(active, 'pause')),
+          IconButton(tooltip: 'إيقاف الكل', icon: const Ico(VI.pause_circle_outline_rounded), onPressed: () => n.bulk(active, 'pause')),
         if (stopped.isNotEmpty)
-          IconButton(tooltip: 'استئناف الكل', icon: Icon(Icons.play_circle_fill_rounded, color: vk.accent), onPressed: () => n.bulk(stopped, 'resume')),
+          IconButton(tooltip: 'استئناف الكل', icon: Ico(VI.play_circle_fill_rounded, color: vk.accent), onPressed: () => n.bulk(stopped, 'resume')),
       ]),
     );
   }
@@ -215,7 +216,7 @@ class _GroupHeader extends ConsumerWidget {
             padding: const EdgeInsets.fromLTRB(Sp.md, Sp.sm, Sp.xs, Sp.md),
             child: Column(children: [
               Row(children: [
-                Icon(Icons.playlist_play_rounded, color: vk.accent, size: 30),
+                Ico(VI.playlist_play_rounded, color: vk.accent, size: 30),
                 const SizedBox(width: Sp.sm),
                 Expanded(
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -224,12 +225,12 @@ class _GroupHeader extends ConsumerWidget {
                   ]),
                 ),
                 if (moving.isNotEmpty)
-                  IconButton(tooltip: 'إيقاف القائمة', icon: const Icon(Icons.pause_rounded), onPressed: () => n.bulk(moving, 'pause')),
+                  IconButton(tooltip: 'إيقاف القائمة', icon: const Ico(VI.pause_rounded), onPressed: () => n.bulk(moving, 'pause')),
                 if (stopped.isNotEmpty)
-                  IconButton(tooltip: 'استئناف القائمة', icon: Icon(Icons.play_arrow_rounded, color: vk.accent), onPressed: () => n.bulk(stopped, 'resume')),
+                  IconButton(tooltip: 'استئناف القائمة', icon: Ico(VI.play_arrow_rounded, color: vk.accent), onPressed: () => n.bulk(stopped, 'resume')),
                 IconButton(
                   tooltip: 'إلغاء الباقي',
-                  icon: Icon(Icons.delete_outline_rounded, color: vk.textSecondary),
+                  icon: Ico(VI.delete_outline_rounded, color: vk.textSecondary),
                   onPressed: () async {
                     final yes = await showDialog<bool>(
                       context: context,
@@ -245,7 +246,7 @@ class _GroupHeader extends ConsumerWidget {
                     if (yes == true) await n.bulk(pending, 'remove');
                   },
                 ),
-                Icon(expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded, color: vk.textSecondary),
+                Ico(expanded ? VI.expand_less_rounded : VI.expand_more_rounded, color: vk.textSecondary),
               ]),
               const SizedBox(height: Sp.sm),
               _SmoothBar(value: fraction.clamp(0.0, 1.0).toDouble(), color: vk.success),
@@ -357,11 +358,11 @@ class _ActiveTile extends ConsumerWidget {
                 ]),
               ),
               if (running)
-                IconButton(tooltip: 'إيقاف مؤقت', icon: const Icon(Icons.pause_rounded), onPressed: () => n.pause(item.id))
+                IconButton(tooltip: 'إيقاف مؤقت', icon: const Ico(VI.pause_rounded), onPressed: () => n.pause(item.id))
               else
-                IconButton(tooltip: 'استئناف', icon: Icon(Icons.play_arrow_rounded, color: vk.accent), onPressed: () => n.resume(item.id)),
+                IconButton(tooltip: 'استئناف', icon: Ico(VI.play_arrow_rounded, color: vk.accent), onPressed: () => n.resume(item.id)),
               PopupMenuButton<String>(
-                icon: Icon(Icons.more_vert_rounded, color: vk.textSecondary),
+                icon: Ico(VI.more_vert_rounded, color: vk.textSecondary),
                 onSelected: (a) {
                   if (a == 'first') n.prioritize(item.id);
                   if (a == 'quality') showFormatSheet(context, item.url, replaceId: item.id);
@@ -412,32 +413,32 @@ class _FixActions extends ConsumerWidget {
     final n = ref.read(downloadsProvider.notifier);
     final kind = failKind(item.error);
     final actions = <Widget>[];
-    Widget btn(String label, IconData icon, VoidCallback f) => Padding(
+    Widget btn(String label, VIcon icon, VoidCallback f) => Padding(
           padding: const EdgeInsetsDirectional.only(end: Sp.sm, top: Sp.sm),
           child: VkButton(label: label, icon: icon, mode: VkButtonMode.secondary, expand: false, onPressed: f),
         );
     switch (kind) {
       case FailKind.space:
-        actions.add(btn('اختار مجلد تاني', Icons.folder_open_rounded, () async {
+        actions.add(btn('اختار مجلد تاني', VI.folder_open_rounded, () async {
           final ok = await Engine.pickFolder();
           if (ok) await n.resume(item.id);
         }));
         break;
       case FailKind.format:
-        actions.add(btn('اعرض الجودات الحالية', Icons.high_quality_rounded, () => showFormatSheet(context, item.url, replaceId: item.id)));
+        actions.add(btn('اعرض الجودات الحالية', VI.high_quality_rounded, () => showFormatSheet(context, item.url, replaceId: item.id)));
         break;
       case FailKind.network:
-        actions.add(btn('كمّل من الجزء المحفوظ', Icons.play_arrow_rounded, () => n.resume(item.id)));
+        actions.add(btn('كمّل من الجزء المحفوظ', VI.play_arrow_rounded, () => n.resume(item.id)));
         break;
       case FailKind.login:
-        actions.add(btn('استيراد cookies.txt', Icons.cookie_outlined, () async {
+        actions.add(btn('استيراد cookies.txt', VI.cookie_outlined, () async {
           final ok = await Engine.pickCookies();
           if (ok) await n.resume(item.id);
         }));
         break;
       case FailKind.other:
-        actions.add(btn('إعادة المحاولة', Icons.refresh_rounded, () => n.resume(item.id)));
-        actions.add(btn('اعرض الجودات', Icons.high_quality_rounded, () => showFormatSheet(context, item.url, replaceId: item.id)));
+        actions.add(btn('إعادة المحاولة', VI.refresh_rounded, () => n.resume(item.id)));
+        actions.add(btn('اعرض الجودات', VI.high_quality_rounded, () => showFormatSheet(context, item.url, replaceId: item.id)));
         break;
     }
     return Align(
@@ -495,7 +496,7 @@ class _DoneTile extends ConsumerWidget {
           ? null
           : () => playMedia(uri: item.path!, audio: item.audio),
       trailing: PopupMenuButton<String>(
-        icon: Icon(Icons.more_vert_rounded, color: vk.textSecondary),
+        icon: Ico(VI.more_vert_rounded, color: vk.textSecondary),
         onSelected: (a) {
           switch (a) {
             case 'external':

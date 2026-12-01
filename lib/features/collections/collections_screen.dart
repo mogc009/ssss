@@ -1,3 +1,4 @@
+import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -17,7 +18,7 @@ Future<String?> _askText(
   String hint = '',
   bool ltr = false,
   String action = 'تم',
-  IconData icon = Icons.folder_rounded,
+  VIcon icon = VI.folder_rounded,
   String? subtitle,
 }) {
   return showModalBottomSheet<String>(
@@ -33,7 +34,7 @@ class _TextSheet extends StatefulWidget {
   final String title, initial, hint, action;
   final String? subtitle;
   final bool ltr;
-  final IconData icon;
+  final VIcon icon;
   const _TextSheet({
     required this.title,
     required this.initial,
@@ -79,7 +80,7 @@ class _TextSheetState extends State<_TextSheet> {
               width: 44,
               height: 44,
               decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.xl)),
-              child: Icon(widget.icon, color: vk.accent),
+              child: Ico(widget.icon, color: vk.accent),
             ),
             const SizedBox(width: Sp.md),
             Expanded(
@@ -141,13 +142,13 @@ Future<void> showAddToCollection(
             child: ListView(shrinkWrap: true, children: [
               for (final c in list)
                 VkCell(
-                  leading: Icon(Icons.folder_rounded, color: vk.accent),
+                  leading: Ico(VI.folder_rounded, color: vk.accent),
                   title: c.name,
                   subtitle: '${c.items.length} عنصر',
                   onTap: () => Navigator.pop(ctx, c.id),
                 ),
               VkCell(
-                leading: Icon(Icons.create_new_folder_rounded, color: vk.accent),
+                leading: Ico(VI.create_new_folder_rounded, color: vk.accent),
                 title: 'مجموعة جديدة',
                 onTap: () async {
                   final name = await _askText(ctx, 'مجموعة جديدة', hint: 'مثلًا: كورس الإنجليزي', action: 'إنشاء');
@@ -195,16 +196,16 @@ class CollectionsScreen extends ConsumerWidget {
       body: Column(children: [
         PanelHeader(
           title: 'مجموعاتي',
-          leading: IconButton(icon: const Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.pop(context)),
-          trailing: IconButton(icon: Icon(Icons.add_rounded, color: vk.accent), onPressed: create),
+          leading: IconButton(icon: const Ico(VI.arrow_back_rounded), onPressed: () => Navigator.pop(context)),
+          trailing: IconButton(icon: Ico(VI.add_rounded, color: vk.accent), onPressed: create),
         ),
         Expanded(
           child: list.isEmpty
               ? EmptyState(
-                  icon: Icons.video_library_rounded,
+                  icon: VI.video_library_rounded,
                   title: 'مفيش مجموعات لسه',
                   subtitle: 'اعمل مجموعة زي «كورس الإنجليزي»، ضيف لها روابط من أي منصة، ورتّبها وكمّل من آخر دقيقة.',
-                  action: VkButton(label: 'مجموعة جديدة', icon: Icons.add_rounded, expand: false, onPressed: create),
+                  action: VkButton(label: 'مجموعة جديدة', icon: VI.add_rounded, expand: false, onPressed: create),
                 )
               : ListView(padding: const EdgeInsets.only(top: Sp.md, bottom: Sp.xl), children: [
                   VkGroup(children: [
@@ -214,12 +215,12 @@ class CollectionsScreen extends ConsumerWidget {
                           width: 44,
                           height: 44,
                           decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.lg)),
-                          child: Icon(Icons.folder_rounded, color: vk.accent),
+                          child: Ico(VI.folder_rounded, color: vk.accent),
                         ),
                         title: c.name,
                         titleLines: 1,
                         subtitle: '${c.items.length} عنصر · ${offline(c)} محمّل على الجهاز',
-                        trailing: Icon(Icons.chevron_left_rounded, color: vk.textSecondary),
+                        trailing: Ico(VI.chevron_left_rounded, color: vk.textSecondary),
                         onTap: () => Navigator.push(
                           context,
                           MaterialPageRoute(builder: (_) => CollectionDetailScreen(collectionId: c.id)),
@@ -337,7 +338,7 @@ class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen>
   }
 
   Future<void> _addLink() async {
-    final text = await _askText(context, 'إضافة رابط', hint: 'الصق رابط فيديو أو أغنية', ltr: true, action: 'إضافة', icon: Icons.link_rounded);
+    final text = await _askText(context, 'إضافة رابط', hint: 'الصق رابط فيديو أو أغنية', ltr: true, action: 'إضافة', icon: VI.link_rounded);
     final url = text?.trim() ?? '';
     if (url.isEmpty) return;
     setState(() => _busy = true);
@@ -357,7 +358,7 @@ class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen>
   }
 
   Future<void> _importPlaylist() async {
-    final text = await _askText(context, 'استيراد قائمة تشغيل', hint: 'رابط قائمة التشغيل', ltr: true, action: 'استيراد', icon: Icons.queue_music_rounded);
+    final text = await _askText(context, 'استيراد قائمة تشغيل', hint: 'رابط قائمة التشغيل', ltr: true, action: 'استيراد', icon: VI.queue_music_rounded);
     final url = text?.trim() ?? '';
     if (url.isEmpty) return;
     setState(() => _busy = true);
@@ -423,8 +424,8 @@ class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen>
       backgroundColor: Colors.transparent,
       builder: (ctx) {
         final vk = ctx.vk;
-        Widget cell(IconData i, String t, VoidCallback f) => VkCell(
-              leading: Icon(i, color: vk.accent),
+        Widget cell(VIcon i, String t, VoidCallback f) => VkCell(
+              leading: Ico(i, color: vk.accent),
               title: t,
               onTap: () {
                 Navigator.pop(ctx);
@@ -437,9 +438,9 @@ class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen>
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Container(width: 36, height: 4, decoration: BoxDecoration(color: vk.separator, borderRadius: BorderRadius.circular(2))),
             const SizedBox(height: Sp.md),
-            cell(Icons.link_rounded, 'إضافة رابط', _addLink),
-            cell(Icons.queue_music_rounded, 'استيراد قائمة تشغيل', _importPlaylist),
-            cell(Icons.download_done_rounded, 'من التحميلات', _addFromDownloads),
+            cell(VI.link_rounded, 'إضافة رابط', _addLink),
+            cell(VI.queue_music_rounded, 'استيراد قائمة تشغيل', _importPlaylist),
+            cell(VI.download_done_rounded, 'من التحميلات', _addFromDownloads),
           ]),
         );
       },
@@ -458,8 +459,8 @@ class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen>
     if (c == null) {
       return Scaffold(
         body: Column(children: [
-          PanelHeader(title: 'مجموعة', leading: IconButton(icon: const Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.pop(context))),
-          const Expanded(child: EmptyState(icon: Icons.folder_off_rounded, title: 'المجموعة اتحذفت', subtitle: '')),
+          PanelHeader(title: 'مجموعة', leading: IconButton(icon: const Ico(VI.arrow_back_rounded), onPressed: () => Navigator.pop(context))),
+          const Expanded(child: EmptyState(icon: VI.folder_off_rounded, title: 'المجموعة اتحذفت', subtitle: '')),
         ]),
       );
     }
@@ -472,12 +473,12 @@ class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen>
       body: Column(children: [
         PanelHeader(
           title: col.name,
-          leading: IconButton(icon: const Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.pop(context)),
+          leading: IconButton(icon: const Ico(VI.arrow_back_rounded), onPressed: () => Navigator.pop(context)),
           trailing: PopupMenuButton<String>(
-            icon: const Icon(Icons.more_vert_rounded),
+            icon: const Ico(VI.more_vert_rounded),
             onSelected: (a) async {
               if (a == 'rename') {
-                final name = await _askText(context, 'تغيير الاسم', initial: col.name, action: 'حفظ', icon: Icons.edit_rounded);
+                final name = await _askText(context, 'تغيير الاسم', initial: col.name, action: 'حفظ', icon: VI.edit_rounded);
                 if (name != null) notifier.rename(col.id, name);
               } else if (a == 'delete') {
                 notifier.remove(col.id);
@@ -494,10 +495,10 @@ class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen>
         Padding(
           padding: const EdgeInsets.fromLTRB(Sp.md, Sp.md, Sp.md, 0),
           child: Row(children: [
-            Expanded(child: VkButton(label: 'إضافة', icon: Icons.add_rounded, mode: VkButtonMode.secondary, onPressed: _addMenu)),
+            Expanded(child: VkButton(label: 'إضافة', icon: VI.add_rounded, mode: VkButtonMode.secondary, onPressed: _addMenu)),
             const SizedBox(width: Sp.sm),
             Expanded(
-              child: VkButton(label: 'تحميل الناقص', icon: Icons.download_rounded, mode: VkButtonMode.secondary, onPressed: () => _downloadMissing(col)),
+              child: VkButton(label: 'تحميل الناقص', icon: VI.download_rounded, mode: VkButtonMode.secondary, onPressed: () => _downloadMissing(col)),
             ),
           ]),
         ),
@@ -513,7 +514,7 @@ class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen>
                 child: Padding(
                   padding: const EdgeInsets.all(Sp.md),
                   child: Row(children: [
-                    Icon(Icons.play_circle_fill_rounded, color: vk.onPrimary, size: 36),
+                    Ico(VI.play_circle_fill_rounded, color: vk.onPrimary, size: 36),
                     const SizedBox(width: Sp.md),
                     Expanded(
                       child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -534,7 +535,7 @@ class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen>
         Expanded(
           child: col.items.isEmpty
               ? const EmptyState(
-                  icon: Icons.playlist_add_rounded,
+                  icon: VI.playlist_add_rounded,
                   title: 'المجموعة فاضية',
                   subtitle: 'اضغط «إضافة» وحط روابط أو قائمة تشغيل أو ملفات حمّلتها قبل كده.',
                 )
@@ -565,7 +566,7 @@ class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen>
                                 index: i,
                                 child: Padding(
                                   padding: const EdgeInsets.all(Sp.sm),
-                                  child: Icon(Icons.drag_indicator_rounded, color: vk.textSecondary),
+                                  child: Ico(VI.drag_indicator_rounded, color: vk.textSecondary),
                                 ),
                               ),
                               MediaThumb(url: it.thumbnail, width: 84, height: 48, audio: file?.audio ?? false),
@@ -590,9 +591,9 @@ class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen>
                                     ),
                                 ]),
                               ),
-                              Icon(file == null ? Icons.download_rounded : Icons.play_arrow_rounded, color: vk.accent),
+                              Ico(file == null ? VI.download_rounded : VI.play_arrow_rounded, color: vk.accent),
                               IconButton(
-                                icon: Icon(Icons.close_rounded, color: vk.textSecondary, size: 20),
+                                icon: Ico(VI.close_rounded, color: vk.textSecondary, size: 20),
                                 onPressed: () => notifier.removeItem(col.id, it.id),
                               ),
                             ]),

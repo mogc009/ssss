@@ -1,3 +1,4 @@
+import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -124,12 +125,12 @@ class _Tabbar extends StatelessWidget {
   final int badgeOnDownloads;
   const _Tabbar({required this.index, required this.onTap, required this.badgeOnDownloads});
 
-  static const _items = <(IconData, IconData, String)>[
-    (Icons.home_outlined, Icons.home_rounded, 'الرئيسية'),
-    (Icons.explore_outlined, Icons.explore_rounded, 'اكتشف'),
-    (Icons.download_outlined, Icons.download_rounded, 'التحميلات'),
-    (Icons.video_library_outlined, Icons.video_library_rounded, 'المكتبة'),
-    (Icons.person_outline_rounded, Icons.person_rounded, 'حسابي'),
+  static const _items = <(VIcon, VIcon, String)>[
+    (VI.home_outlined, VI.home_rounded, 'الرئيسية'),
+    (VI.explore_outlined, VI.explore_rounded, 'اكتشف'),
+    (VI.download_outlined, VI.download_rounded, 'التحميلات'),
+    (VI.video_library_outlined, VI.video_library_rounded, 'المكتبة'),
+    (VI.person_outline_rounded, VI.person_rounded, 'حسابي'),
   ];
 
   @override
@@ -165,7 +166,7 @@ class _Tabbar extends StatelessWidget {
                       child: Badge(
                         isLabelVisible: i == 2 && badgeOnDownloads > 0,
                         label: Text('$badgeOnDownloads'),
-                        child: Icon(
+                        child: Ico(
                           i == index ? _items[i].$2 : _items[i].$1,
                           size: 23,
                           color: i == index ? vk.accent : vk.textTertiary,

@@ -1,3 +1,4 @@
+import '../../core/icons/vk_icons.dart';
 import 'dart:async';
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
@@ -121,7 +122,7 @@ class _StatusScreenState extends State<StatusScreen> with WidgetsBindingObserver
         backgroundColor: Colors.black,
         child: Stack(children: [
           Center(child: InteractiveViewer(child: Image.memory(bytes))),
-          SafeArea(child: IconButton(icon: const Icon(Icons.close_rounded, color: Colors.white), onPressed: () => Navigator.pop(ctx))),
+          SafeArea(child: IconButton(icon: const Ico(VI.close_rounded, color: Colors.white), onPressed: () => Navigator.pop(ctx))),
         ]),
       ),
     );
@@ -134,8 +135,8 @@ class _StatusScreenState extends State<StatusScreen> with WidgetsBindingObserver
       body: Column(children: [
         PanelHeader(
           title: 'حالات واتساب',
-          leading: IconButton(icon: const Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.pop(context)),
-          trailing: IconButton(icon: const Icon(Icons.folder_open_rounded), tooltip: 'تغيير المجلد', onPressed: _pick),
+          leading: IconButton(icon: const Ico(VI.arrow_back_rounded), onPressed: () => Navigator.pop(context)),
+          trailing: IconButton(icon: const Ico(VI.folder_open_rounded), tooltip: 'تغيير المجلد', onPressed: _pick),
         ),
         VkTabs(
           labels: const ['واتساب', 'واتساب Business'],
@@ -165,9 +166,9 @@ class _StatusScreenState extends State<StatusScreen> with WidgetsBindingObserver
                   padding: EdgeInsets.fromLTRB(Sp.lg, Sp.md, Sp.lg, Sp.md + MediaQuery.of(context).viewPadding.bottom),
                   color: vk.surface,
                   child: Row(children: [
-                    Expanded(child: VkButton(label: 'حفظ ${_sel.length} في المعرض', icon: Icons.download_rounded, onPressed: _save)),
+                    Expanded(child: VkButton(label: 'حفظ ${_sel.length} في المعرض', icon: VI.download_rounded, onPressed: _save)),
                     const SizedBox(width: Sp.sm),
-                    IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => setState(_sel.clear)),
+                    IconButton(icon: const Ico(VI.close_rounded), onPressed: () => setState(_sel.clear)),
                   ]),
                 ),
         ),
@@ -181,7 +182,7 @@ class _StatusScreenState extends State<StatusScreen> with WidgetsBindingObserver
     final list = _lists[_src];
     if (_errors[_src] != null) {
       return EmptyState(
-        icon: Icons.error_outline_rounded,
+        icon: VI.error_outline_rounded,
         title: 'تعذر قراءة الحالات',
         subtitle: _errors[_src]!,
         action: VkButton(label: 'إعادة المحاولة', expand: false, mode: VkButtonMode.secondary, onPressed: _load),
@@ -197,21 +198,21 @@ class _StatusScreenState extends State<StatusScreen> with WidgetsBindingObserver
     }
     if (info != null && info['installed'] == false && list == null) {
       return EmptyState(
-        icon: Icons.phonelink_erase_rounded,
+        icon: VI.phonelink_erase_rounded,
         title: 'مش قادرين نلاقي $name',
         subtitle: 'لو $name متسطب عندك، اختار مجلد الحالات بنفسك وهنعرضها.',
-        action: VkButton(label: 'اختيار المجلد', icon: Icons.folder_open_rounded, expand: false, onPressed: _pick),
+        action: VkButton(label: 'اختيار المجلد', icon: VI.folder_open_rounded, expand: false, onPressed: _pick),
       );
     }
     if (list == null) {
       final modern = ((info?['sdk'] as num?)?.toInt() ?? 30) >= 30;
       return EmptyState(
-        icon: Icons.folder_special_rounded,
+        icon: VI.folder_special_rounded,
         title: 'اختار مجلد الحالات مرة واحدة',
         subtitle: modern
             ? 'أندرويد بيمنع قراءة الحالات مباشرة. هيفتح مدير الملفات على مجلد الحالات: اضغط «استخدام هذا المجلد» ثم «السماح». لو فتح على مكان تاني، ادخل Android ← media ← ${_src == 1 ? 'com.whatsapp.w4b' : 'com.whatsapp'} ← ${_src == 1 ? 'WhatsApp Business' : 'WhatsApp'} ← Media ← .Statuses'
             : 'هيفتح مدير الملفات على مجلد الحالات: اضغط «استخدام هذا المجلد» ثم «السماح». لو فتح على مكان تاني، ادخل ${_src == 1 ? 'WhatsApp Business' : 'WhatsApp'} ← Media ← .Statuses',
-        action: VkButton(label: 'اختيار المجلد', icon: Icons.folder_open_rounded, expand: false, onPressed: _pick),
+        action: VkButton(label: 'اختيار المجلد', icon: VI.folder_open_rounded, expand: false, onPressed: _pick),
       );
     }
     final shown = list.where((f) => _type == 1 ? f.video : !f.video).toList();
@@ -222,7 +223,7 @@ class _StatusScreenState extends State<StatusScreen> with WidgetsBindingObserver
           SizedBox(
             height: 420,
             child: EmptyState(
-              icon: _type == 1 ? Icons.videocam_off_rounded : Icons.image_not_supported_rounded,
+              icon: _type == 1 ? VI.videocam_off_rounded : VI.image_not_supported_rounded,
               title: 'مفيش ${_type == 1 ? 'فيديوهات' : 'صور'} دلوقتي',
               subtitle: 'افتح $name واتفرج على الحالات الأول، وبعدها اسحب لتحديث الشاشة. لو لسه فاضية، اتأكد إنك اخترت المجلد الصح (.Statuses).',
             ),
@@ -261,7 +262,7 @@ class _StatusScreenState extends State<StatusScreen> with WidgetsBindingObserver
                       : Image.memory(s.data!, fit: BoxFit.cover, gaplessPlayback: true),
                 ),
                 AnimatedContainer(duration: const Duration(milliseconds: 150), color: on ? vk.primary.withAlpha(90) : Colors.transparent),
-                if (f.video) const Positioned(bottom: 6, left: 6, child: Icon(Icons.play_circle_fill_rounded, color: Colors.white, size: 22)),
+                if (f.video) const Positioned(bottom: 6, left: 6, child: Ico(VI.play_circle_fill_rounded, color: Colors.white, size: 22)),
                 Positioned(
                   top: 6,
                   right: 6,
@@ -269,7 +270,7 @@ class _StatusScreenState extends State<StatusScreen> with WidgetsBindingObserver
                     width: 22,
                     height: 22,
                     decoration: BoxDecoration(shape: BoxShape.circle, color: on ? vk.primary : Colors.black38, border: Border.all(color: Colors.white, width: 1.5)),
-                    child: on ? Icon(Icons.check_rounded, size: 14, color: vk.onPrimary) : null,
+                    child: on ? Ico(VI.check_rounded, size: 14, color: vk.onPrimary) : null,
                   ),
                 ),
               ]),

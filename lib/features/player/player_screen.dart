@@ -1,3 +1,4 @@
+import '../../core/icons/vk_icons.dart';
 import 'dart:async';
 import 'dart:io';
 import 'package:flutter/material.dart';
@@ -173,7 +174,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         child: SafeArea(
           child: Column(children: [
             Row(children: [
-              IconButton(icon: const Icon(Icons.arrow_back_rounded, color: Colors.white), onPressed: () => Navigator.pop(context)),
+              IconButton(icon: const Ico(VI.arrow_back_rounded, color: Colors.white), onPressed: () => Navigator.pop(context)),
               Expanded(
                 child: Text(widget.title,
                     maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w600)),
@@ -182,16 +183,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
             const Spacer(),
             if (_ready)
               Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                IconButton(iconSize: 40, color: Colors.white, icon: const Icon(Icons.replay_10_rounded), onPressed: () => _seek(-10)),
+                IconButton(iconSize: 40, color: Colors.white, icon: const Ico(VI.replay_10_rounded), onPressed: () => _seek(-10)),
                 const SizedBox(width: 12),
                 IconButton(
                   iconSize: 64,
                   color: Colors.white,
-                  icon: Icon(_c.value.isPlaying ? Icons.pause_circle_filled_rounded : Icons.play_circle_fill_rounded),
+                  icon: Ico(_c.value.isPlaying ? VI.pause_circle_filled_rounded : VI.play_circle_fill_rounded),
                   onPressed: _togglePlay,
                 ),
                 const SizedBox(width: 12),
-                IconButton(iconSize: 40, color: Colors.white, icon: const Icon(Icons.forward_10_rounded), onPressed: () => _seek(10)),
+                IconButton(iconSize: 40, color: Colors.white, icon: const Ico(VI.forward_10_rounded), onPressed: () => _seek(10)),
               ]),
             const Spacer(),
             if (_ready) _bottomBar(),
@@ -238,7 +239,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
                   child: Row(children: [
-                    const Icon(Icons.speed_rounded, color: Colors.white, size: 20),
+                    const Ico(VI.speed_rounded, color: Colors.white, size: 20),
                     const SizedBox(width: 6),
                     Text('${_speed}x', style: const TextStyle(color: Colors.white, fontSize: 13)),
                   ]),
@@ -246,7 +247,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
               ),
               Row(children: [
                 IconButton(
-                  icon: Icon(Icons.repeat_rounded, color: _loop ? const Color(0xFF4A90E8) : Colors.white),
+                  icon: Ico(VI.repeat_rounded, color: _loop ? const Color(0xFF4A90E8) : Colors.white),
                   onPressed: () {
                     setState(() => _loop = !_loop);
                     _c.setLooping(_loop);
@@ -254,7 +255,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 ),
                 if (!widget.audio)
                   IconButton(
-                    icon: const Icon(Icons.screen_rotation_rounded, color: Colors.white),
+                    icon: const Ico(VI.screen_rotation_rounded, color: Colors.white),
                     onPressed: () {
                       setState(() => _landscape = !_landscape);
                       SystemChrome.setPreferredOrientations(

@@ -1,3 +1,4 @@
+import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -170,10 +171,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   border: InputBorder.none,
                   enabledBorder: InputBorder.none,
                   focusedBorder: InputBorder.none,
-                  prefixIcon: Icon(Icons.link_rounded, color: vk.textTertiary),
+                  prefixIcon: Ico(VI.link_rounded, color: vk.textTertiary),
                   suffixIcon: IconButton(
                     tooltip: 'لصق',
-                    icon: Icon(Icons.content_paste_rounded, color: vk.accent),
+                    icon: Ico(VI.content_paste_rounded, color: vk.accent),
                     onPressed: () async {
                       final d = await Clipboard.getData(Clipboard.kTextPlain);
                       if (d?.text == null || !mounted) return;
@@ -183,7 +184,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                   ),
                 ),
               ),
-              VkButton(label: 'تحليل الرابط', icon: Icons.bolt_rounded, onPressed: () => _analyze(_c.text)),
+              VkButton(label: 'تحليل الرابط', icon: VI.bolt_rounded, onPressed: () => _analyze(_c.text)),
             ]),
           ),
         ]),
@@ -224,7 +225,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     child: Padding(
                       padding: const EdgeInsets.all(Sp.md),
                       child: Row(children: [
-                        Icon(Icons.content_paste_go_rounded, color: vk.accent),
+                        Ico(VI.content_paste_go_rounded, color: vk.accent),
                         const SizedBox(width: Sp.md),
                         Expanded(
                           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -234,7 +235,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                         ),
                         IconButton(
                           tooltip: 'إغلاق',
-                          icon: const Icon(Icons.close),
+                          icon: const Ico(VI.close),
                           onPressed: () => setState(() {
                             _dismissed = _clip;
                             _clip = null;
@@ -252,15 +253,15 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
         padding: const EdgeInsets.symmetric(horizontal: Sp.lg),
         child: Column(children: [
           Row(children: [
-            Expanded(child: _action(context, Icons.search_rounded, 'بحث وتصفّح', 'ابحث أو افتح أي موقع', () => widget.onGoTab(1))),
+            Expanded(child: _action(context, VI.search_rounded, 'بحث وتصفّح', 'ابحث أو افتح أي موقع', () => widget.onGoTab(1))),
             const SizedBox(width: Sp.md),
-            Expanded(child: _action(context, Icons.downloading_rounded, 'التحميلات', 'تابع الطابور والملفات', () => widget.onGoTab(2))),
+            Expanded(child: _action(context, VI.downloading_rounded, 'التحميلات', 'تابع الطابور والملفات', () => widget.onGoTab(2))),
           ]),
           const SizedBox(height: Sp.md),
           Row(children: [
-            Expanded(child: _action(context, Icons.chat_rounded, 'حالات واتساب', 'صور وفيديوهات الحالة', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const StatusScreen())))),
+            Expanded(child: _action(context, VI.chat_rounded, 'حالات واتساب', 'صور وفيديوهات الحالة', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const StatusScreen())))),
             const SizedBox(width: Sp.md),
-            Expanded(child: _action(context, Icons.shield_outlined, 'الخزنة الخاصة', 'محمية برقم سري', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VaultScreen())))),
+            Expanded(child: _action(context, VI.shield_outlined, 'الخزنة الخاصة', 'محمية برقم سري', () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VaultScreen())))),
           ]),
         ]),
       ),
@@ -301,7 +302,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               subtitle: d.label,
               titleLines: 1,
               onTap: d.path == null ? null : () => playMedia(uri: d.path!, audio: d.audio),
-              trailing: Icon(d.audio ? Icons.music_note_rounded : Icons.play_circle_fill_rounded, color: vk.accent),
+              trailing: Ico(d.audio ? VI.music_note_rounded : VI.play_circle_fill_rounded, color: vk.accent),
             ),
         ]),
       ],
@@ -309,7 +310,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     ]);
   }
 
-  Widget _action(BuildContext context, IconData icon, String title, String sub, VoidCallback onTap) {
+  Widget _action(BuildContext context, VIcon icon, String title, String sub, VoidCallback onTap) {
     final vk = context.vk;
     return Pressable(
       onTap: onTap,
@@ -324,7 +325,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               width: 40,
               height: 40,
               decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.lg)),
-              child: Icon(icon, color: vk.accent, size: 22),
+              child: Ico(icon, color: vk.accent, size: 22),
             ),
             const SizedBox(width: Sp.sm),
             Expanded(

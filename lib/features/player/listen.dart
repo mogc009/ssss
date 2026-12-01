@@ -1,3 +1,4 @@
+import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/engine/engine.dart';
@@ -57,7 +58,7 @@ class _ListenSheetState extends State<_ListenSheet> {
     }
   }
 
-  Widget _choice(IconData icon, String title, String subtitle, bool saver) {
+  Widget _choice(VIcon icon, String title, String subtitle, bool saver) {
     final vk = context.vk;
     return Pressable(
       onTap: () => _start(saver),
@@ -66,7 +67,7 @@ class _ListenSheetState extends State<_ListenSheet> {
         padding: const EdgeInsets.all(Sp.lg),
         decoration: BoxDecoration(color: vk.surfaceAlt, borderRadius: BorderRadius.circular(Rd.dialog)),
         child: Row(children: [
-          Icon(icon, color: vk.accent, size: 28),
+          Ico(icon, color: vk.accent, size: 28),
           const SizedBox(width: Sp.md),
           Expanded(
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -74,7 +75,7 @@ class _ListenSheetState extends State<_ListenSheet> {
               Text(subtitle, style: context.tt.bodySmall),
             ]),
           ),
-          Icon(Icons.play_circle_fill_rounded, color: vk.accent, size: 32),
+          Ico(VI.play_circle_fill_rounded, color: vk.accent, size: 32),
         ]),
       ),
     );
@@ -111,8 +112,8 @@ class _ListenSheetState extends State<_ListenSheet> {
                   style: context.tt.bodyMedium?.copyWith(color: vk.danger),
                 ),
               ),
-            _choice(Icons.data_saver_on_rounded, 'توفير البيانات', 'حوالي 20 إلى 30 ميجا في الساعة', true),
-            _choice(Icons.high_quality_rounded, 'جودة صوت عالية', 'حوالي 60 إلى 75 ميجا في الساعة', false),
+            _choice(VI.data_saver_on_rounded, 'توفير البيانات', 'حوالي 20 إلى 30 ميجا في الساعة', true),
+            _choice(VI.high_quality_rounded, 'جودة صوت عالية', 'حوالي 60 إلى 75 ميجا في الساعة', false),
           ],
         ]),
       ),

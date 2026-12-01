@@ -1,3 +1,4 @@
+import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
@@ -373,7 +374,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
                 width: 34,
                 height: 34,
                 decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
-                child: Icon(_previewing ? Icons.close_rounded : Icons.play_arrow_rounded, color: Colors.white),
+                child: Ico(_previewing ? VI.close_rounded : VI.play_arrow_rounded, color: Colors.white),
               ),
           ]),
         ),
@@ -477,7 +478,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
           child: Padding(
             padding: const EdgeInsets.all(Sp.md),
             child: Row(children: [
-              Icon(Icons.playlist_play_rounded, color: vk.accent, size: 30),
+              Ico(VI.playlist_play_rounded, color: vk.accent, size: 30),
               const SizedBox(width: Sp.md),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -485,7 +486,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
                   Text('الفيديو ده جزء من قائمة · حمّلها كلها ورا بعض', style: context.tt.bodySmall),
                 ]),
               ),
-              Icon(Icons.chevron_left_rounded, color: vk.accent),
+              Ico(VI.chevron_left_rounded, color: vk.accent),
             ]),
           ),
         ),
@@ -503,13 +504,13 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
         child: Padding(
           padding: const EdgeInsets.symmetric(vertical: Sp.md),
           child: Row(children: [
-            Icon(Icons.tune_rounded, size: 20, color: vk.textSecondary),
+            Ico(VI.tune_rounded, size: 20, color: vk.textSecondary),
             const SizedBox(width: Sp.sm),
             Expanded(child: Text('خيارات متقدمة', style: context.tt.labelLarge)),
             AnimatedRotation(
               turns: _advanced ? 0.5 : 0,
               duration: const Duration(milliseconds: 220),
-              child: Icon(Icons.keyboard_arrow_down_rounded, color: vk.textSecondary),
+              child: Ico(VI.keyboard_arrow_down_rounded, color: vk.textSecondary),
             ),
           ]),
         ),
@@ -576,12 +577,12 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
     final showAll = _expanded || o.length <= 5;
     bool visible(int i) => showAll || keep.contains(i);
 
-    final presets = <(String, String, IconData)>[
-      ('mobile', 'مناسب للموبايل', Icons.smartphone_rounded),
-      if (hasSizes) ('cap25', 'أقل من 25 ميجا', Icons.data_saver_on_rounded),
-      if (hasSizes) ('cap50', 'أقل من 50 ميجا', Icons.data_saver_on_rounded),
-      ('best', 'أعلى جودة', Icons.hd_rounded),
-      ('audio', 'صوت فقط', Icons.music_note_rounded),
+    final presets = <(String, String, VIcon)>[
+      ('mobile', 'مناسب للموبايل', VI.smartphone_rounded),
+      if (hasSizes) ('cap25', 'أقل من 25 ميجا', VI.data_saver_on_rounded),
+      if (hasSizes) ('cap50', 'أقل من 50 ميجا', VI.data_saver_on_rounded),
+      ('best', 'أعلى جودة', VI.hd_rounded),
+      ('audio', 'صوت فقط', VI.music_note_rounded),
     ];
 
     final sel = (_selected >= 0 && _selected < o.length) ? o[_selected] : null;
@@ -624,7 +625,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
                 padding: const EdgeInsets.all(Sp.md),
                 decoration: BoxDecoration(color: vk.warning.withAlpha(32), borderRadius: BorderRadius.circular(Rd.lg)),
                 child: Row(children: [
-                  Icon(Icons.info_outline_rounded, color: vk.warning, size: 20),
+                  Ico(VI.info_outline_rounded, color: vk.warning, size: 20),
                   const SizedBox(width: Sp.sm),
                   Expanded(
                     child: Text(
@@ -649,7 +650,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
               AnimatedRotation(
                 turns: _expanded ? 0.5 : 0,
                 duration: const Duration(milliseconds: 220),
-                child: Icon(Icons.keyboard_arrow_down_rounded, color: vk.textSecondary),
+                child: Ico(VI.keyboard_arrow_down_rounded, color: vk.textSecondary),
               ),
             ]),
           ),
@@ -684,7 +685,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
               border: Border.all(color: sel ? vk.primary : Colors.transparent, width: 1.2),
             ),
             child: Row(children: [
-              Icon(o.audio ? Icons.music_note_rounded : Icons.play_circle_outline_rounded, color: sel ? vk.accent : vk.textSecondary),
+              Ico(o.audio ? VI.music_note_rounded : VI.play_circle_outline_rounded, color: sel ? vk.accent : vk.textSecondary),
               const SizedBox(width: Sp.md),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -707,7 +708,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
                   color: sel ? vk.primary : Colors.transparent,
                   border: Border.all(color: sel ? vk.primary : vk.textSecondary, width: 1.6),
                 ),
-                child: sel ? Icon(Icons.check_rounded, size: 15, color: vk.onPrimary) : null,
+                child: sel ? Ico(VI.check_rounded, size: 15, color: vk.onPrimary) : null,
               ),
             ]),
           ),
@@ -768,11 +769,11 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
                       color: on ? vk.primary : Colors.black38,
                       border: Border.all(color: Colors.white, width: 1.5),
                     ),
-                    child: on ? Icon(Icons.check_rounded, size: 14, color: vk.onPrimary) : null,
+                    child: on ? Ico(VI.check_rounded, size: 14, color: vk.onPrimary) : null,
                   ),
                 ),
                 if (it.video)
-                  const Positioned(bottom: 6, left: 6, child: Icon(Icons.videocam_rounded, color: Colors.white, size: 18)),
+                  const Positioned(bottom: 6, left: 6, child: Ico(VI.videocam_rounded, color: Colors.white, size: 18)),
               ]),
             ),
           );
@@ -801,7 +802,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
       child: Row(children: [
         IconButton.filledTonal(
           tooltip: 'إضافة إلى مجموعة',
-          icon: const Icon(Icons.bookmark_add_outlined),
+          icon: const Ico(VI.bookmark_add_outlined),
           onPressed: () => showAddToCollection(
             context,
             ref,
@@ -814,7 +815,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
           const SizedBox(width: Sp.xs),
           IconButton.filledTonal(
             tooltip: 'استماع صوت فقط من غير تحميل',
-            icon: const Icon(Icons.headphones_rounded),
+            icon: const Ico(VI.headphones_rounded),
             onPressed: () => _listen(title),
           ),
         ],
@@ -825,7 +826,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
             child: VkButton(
               key: ValueKey(label),
               label: _busy ? 'جارٍ الإضافة…' : label,
-              icon: Icons.download_rounded,
+              icon: VI.download_rounded,
               onPressed: (enabled && !_busy) ? _download : null,
             ),
           ),
@@ -876,7 +877,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
                         width: 48,
                         height: 48,
                         decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.lg)),
-                        child: Icon(Icons.queue_music_rounded, color: vk.accent),
+                        child: Ico(VI.queue_music_rounded, color: vk.accent),
                       ),
                       const SizedBox(width: Sp.md),
                       Expanded(
@@ -891,7 +892,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
                       for (var i = 0; i < _playlistOptions.length; i++)
                         VkChip(
                           label: _playlistOptions[i].label,
-                          icon: _playlistOptions[i].audio ? Icons.music_note_rounded : Icons.videocam_rounded,
+                          icon: _playlistOptions[i].audio ? VI.music_note_rounded : VI.videocam_rounded,
                           selected: i == _plQuality,
                           onTap: () => setState(() => _plQuality = i),
                         ),
@@ -946,7 +947,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
             child: Row(children: [
               IconButton.filledTonal(
                 tooltip: 'حفظ القائمة كمجموعة',
-                icon: const Icon(Icons.bookmark_add_outlined),
+                icon: const Ico(VI.bookmark_add_outlined),
                 onPressed: () async {
                   final notifier = ref.read(collectionsProvider.notifier);
                   final messenger = ScaffoldMessenger.of(context);
@@ -962,7 +963,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
               Expanded(
                 child: VkButton(
                   label: _busy ? 'جارٍ الإضافة…' : 'تحميل المحدد ($chosen)',
-                  icon: Icons.download_rounded,
+                  icon: VI.download_rounded,
                   onPressed: chosen == 0 || _busy
                       ? null
                       : () async {
@@ -1032,7 +1033,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
           width: 76,
           height: 76,
           decoration: BoxDecoration(color: vk.danger.withAlpha(30), shape: BoxShape.circle),
-          child: Icon(Icons.link_off_rounded, size: 38, color: vk.danger),
+          child: Ico(VI.link_off_rounded, size: 38, color: vk.danger),
         ),
         const SizedBox(height: Sp.md),
         Text(friendlyError(e), textAlign: TextAlign.center, style: context.tt.titleMedium),
@@ -1049,7 +1050,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
               Padding(
                 padding: const EdgeInsets.only(top: Sp.sm),
                 child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Icon(Icons.check_circle_outline_rounded, size: 18, color: vk.accent),
+                  Ico(VI.check_circle_outline_rounded, size: 18, color: vk.accent),
                   const SizedBox(width: Sp.sm),
                   Expanded(child: Text(tip, style: context.tt.bodyMedium)),
                 ]),
@@ -1065,11 +1066,11 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
           ],
         ),
         const SizedBox(height: Sp.sm),
-        if (retry != null) VkButton(label: 'إعادة المحاولة', icon: Icons.refresh_rounded, onPressed: retry),
+        if (retry != null) VkButton(label: 'إعادة المحاولة', icon: VI.refresh_rounded, onPressed: retry),
         const SizedBox(height: Sp.sm),
         VkButton(
           label: 'افتحه في المتصفح',
-          icon: Icons.public_rounded,
+          icon: VI.public_rounded,
           mode: VkButtonMode.secondary,
           onPressed: () {
             final url = widget.url;

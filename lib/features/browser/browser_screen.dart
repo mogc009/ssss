@@ -1,3 +1,4 @@
+import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
@@ -12,22 +13,22 @@ import 'sniffer.dart';
 
 class SiteShortcut {
   final String id, name, url;
-  final IconData icon;
+  final VIcon icon;
   final Color color;
   const SiteShortcut(this.id, this.name, this.url, this.icon, this.color);
 }
 
 const kSites = <SiteShortcut>[
-  SiteShortcut('youtube', 'YouTube', 'https://m.youtube.com/', Icons.smart_display_rounded, Color(0xFFFF0000)),
-  SiteShortcut('facebook', 'Facebook', 'https://m.facebook.com/', Icons.facebook, Color(0xFF1877F2)),
-  SiteShortcut('instagram', 'Instagram', 'https://www.instagram.com/', Icons.camera_alt_rounded, Color(0xFFE1306C)),
-  SiteShortcut('tiktok', 'TikTok', 'https://www.tiktok.com/', Icons.music_note_rounded, Color(0xFF111111)),
-  SiteShortcut('x', 'X', 'https://x.com/', Icons.close_rounded, Color(0xFF14171A)),
-  SiteShortcut('soundcloud', 'SoundCloud', 'https://m.soundcloud.com/', Icons.graphic_eq_rounded, Color(0xFFFF5500)),
-  SiteShortcut('vimeo', 'Vimeo', 'https://vimeo.com/', Icons.play_circle_fill_rounded, Color(0xFF1AB7EA)),
-  SiteShortcut('dailymotion', 'Dailymotion', 'https://www.dailymotion.com/', Icons.ondemand_video_rounded, Color(0xFF0066DC)),
-  SiteShortcut('twitch', 'Twitch', 'https://m.twitch.tv/', Icons.videogame_asset_rounded, Color(0xFF9146FF)),
-  SiteShortcut('reddit', 'Reddit', 'https://www.reddit.com/', Icons.forum_rounded, Color(0xFFFF4500)),
+  SiteShortcut('youtube', 'YouTube', 'https://m.youtube.com/', VI.smart_display_rounded, Color(0xFFFF0000)),
+  SiteShortcut('facebook', 'Facebook', 'https://m.facebook.com/', VI.facebook, Color(0xFF1877F2)),
+  SiteShortcut('instagram', 'Instagram', 'https://www.instagram.com/', VI.camera_alt_rounded, Color(0xFFE1306C)),
+  SiteShortcut('tiktok', 'TikTok', 'https://www.tiktok.com/', VI.music_note_rounded, Color(0xFF111111)),
+  SiteShortcut('x', 'X', 'https://x.com/', VI.close_rounded, Color(0xFF14171A)),
+  SiteShortcut('soundcloud', 'SoundCloud', 'https://m.soundcloud.com/', VI.graphic_eq_rounded, Color(0xFFFF5500)),
+  SiteShortcut('vimeo', 'Vimeo', 'https://vimeo.com/', VI.play_circle_fill_rounded, Color(0xFF1AB7EA)),
+  SiteShortcut('dailymotion', 'Dailymotion', 'https://www.dailymotion.com/', VI.ondemand_video_rounded, Color(0xFF0066DC)),
+  SiteShortcut('twitch', 'Twitch', 'https://m.twitch.tv/', VI.videogame_asset_rounded, Color(0xFF9146FF)),
+  SiteShortcut('reddit', 'Reddit', 'https://www.reddit.com/', VI.forum_rounded, Color(0xFFFF4500)),
 ];
 
 class BrowserRequest {
@@ -344,7 +345,7 @@ class BrowserScreenState extends State<BrowserScreen> {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             MediaThumb(url: m.url, width: 220, height: 160),
             const SizedBox(height: Sp.lg),
-            VkButton(label: 'تحميل الصورة', icon: Icons.download_rounded, onPressed: () => Navigator.pop(ctx, true)),
+            VkButton(label: 'تحميل الصورة', icon: VI.download_rounded, onPressed: () => Navigator.pop(ctx, true)),
           ]),
         ),
       ),
@@ -378,7 +379,7 @@ class BrowserScreenState extends State<BrowserScreen> {
     return Padding(
       padding: const EdgeInsets.fromLTRB(Sp.xs, Sp.xs, Sp.xs, Sp.sm),
       child: Row(children: [
-        IconButton(tooltip: 'رجوع', icon: const Icon(Icons.arrow_back_rounded), onPressed: _back),
+        IconButton(tooltip: 'رجوع', icon: const Ico(VI.arrow_back_rounded), onPressed: _back),
         Expanded(
           child: TextField(
             controller: _addr,
@@ -394,12 +395,12 @@ class BrowserScreenState extends State<BrowserScreen> {
               hintText: 'ابحث أو اكتب عنوان موقع',
               hintTextDirection: TextDirection.rtl,
               hintStyle: context.tt.bodyMedium?.copyWith(color: vk.textSecondary),
-              prefixIcon: Icon(secure ? Icons.lock_rounded : Icons.public_rounded, size: 18, color: secure ? vk.success : vk.textSecondary),
+              prefixIcon: Ico(secure ? VI.lock_rounded : VI.public_rounded, size: 18, color: secure ? vk.success : vk.textSecondary),
               suffixIcon: _url == null
                   ? null
                   : IconButton(
                       tooltip: _loading ? 'إيقاف' : 'تحديث',
-                      icon: Icon(_loading ? Icons.close_rounded : Icons.refresh_rounded, size: 20),
+                      icon: Ico(_loading ? VI.close_rounded : VI.refresh_rounded, size: 20),
                       onPressed: () {
                         if (_loading) {
                           _wc.runJavaScript('window.stop()').catchError((Object _) {});
@@ -420,7 +421,7 @@ class BrowserScreenState extends State<BrowserScreen> {
         ),
         PopupMenuButton<String>(
           tooltip: 'القائمة',
-          icon: const Icon(Icons.more_vert_rounded),
+          icon: const Ico(VI.more_vert_rounded),
           onSelected: _menu,
           itemBuilder: (_) => [
             const PopupMenuItem(value: 'home', child: Text('صفحة البداية')),
@@ -487,12 +488,12 @@ class BrowserScreenState extends State<BrowserScreen> {
                 child: ColoredBox(
                   color: vk.bg,
                   child: EmptyState(
-                    icon: Icons.wifi_off_rounded,
+                    icon: VI.wifi_off_rounded,
                     title: 'الصفحة مش راضية تفتح',
                     subtitle: 'اتأكد من الرابط والإنترنت\n$_failed',
                     action: VkButton(
                       label: 'حاول تاني',
-                      icon: Icons.refresh_rounded,
+                      icon: VI.refresh_rounded,
                       expand: false,
                       onPressed: () {
                         setState(() => _failed = null);
@@ -562,7 +563,7 @@ class LayoutPositionedFab extends StatelessWidget {
                       shape: BoxShape.circle,
                       boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 16, offset: Offset(0, 6))],
                     ),
-                    child: Icon(Icons.arrow_downward_rounded, color: vk.onPrimary, size: 30),
+                    child: Ico(VI.arrow_downward_rounded, color: vk.onPrimary, size: 30),
                   ),
                 ),
               ),

@@ -1,3 +1,4 @@
+import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -76,14 +77,14 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
     );
   }
 
-  Widget _stat(String value, String label, IconData icon) {
+  Widget _stat(String value, String label, VIcon icon) {
     final vk = context.vk;
     return Expanded(
       child: Container(
         padding: const EdgeInsets.symmetric(vertical: Sp.lg, horizontal: Sp.md),
         decoration: BoxDecoration(color: vk.surface, borderRadius: BorderRadius.circular(Rd.xl), border: Border.all(color: vk.separator, width: 0.5)),
         child: Column(children: [
-          Icon(icon, color: vk.accent, size: 22),
+          Ico(icon, color: vk.accent, size: 22),
           const SizedBox(height: Sp.sm),
           Text(value, style: context.tt.titleMedium),
           Text(label, style: context.tt.bodySmall),
@@ -92,17 +93,17 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
     );
   }
 
-  Widget _icon(IconData i) {
+  Widget _icon(VIcon i) {
     final vk = context.vk;
     return Container(
       width: 36,
       height: 36,
       decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.lg)),
-      child: Icon(i, color: vk.accent, size: 20),
+      child: Ico(i, color: vk.accent, size: 20),
     );
   }
 
-  Widget _chev() => Icon(Icons.chevron_left_rounded, color: context.vk.textTertiary);
+  Widget _chev() => Ico(VI.chevron_left_rounded, color: context.vk.textTertiary);
 
   @override
   Widget build(BuildContext context) {
@@ -136,13 +137,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: Sp.lg),
             child: Row(children: [
-              _stat('${done.length}', 'ملف محمّل', Icons.download_done_rounded),
+              _stat('${done.length}', 'ملف محمّل', VI.download_done_rounded),
               const SizedBox(width: Sp.sm),
-              _stat('${done.length - audio}', 'فيديو', Icons.movie_outlined),
+              _stat('${done.length - audio}', 'فيديو', VI.movie_outlined),
               const SizedBox(width: Sp.sm),
-              _stat('$audio', 'موسيقى', Icons.music_note_rounded),
+              _stat('$audio', 'موسيقى', VI.music_note_rounded),
               const SizedBox(width: Sp.sm),
-              _stat('$active', 'جارٍ', Icons.downloading_rounded),
+              _stat('$active', 'جارٍ', VI.downloading_rounded),
             ]),
           ),
           const SizedBox(height: Sp.lg),
@@ -186,27 +187,27 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
                     MediaThumb(url: d.thumbnail, width: 80, height: 45, audio: d.audio),
                     const SizedBox(width: Sp.md),
                     Expanded(child: Text(d.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.bodyMedium)),
-                    Icon(Icons.play_arrow_rounded, color: vk.accent),
+                    Ico(VI.play_arrow_rounded, color: vk.accent),
                   ]),
                 ),
               ),
           ],
           const SizedBox(height: Sp.lg),
           VkGroup(children: [
-            VkCell(leading: _icon(Icons.settings_rounded), title: 'الإعدادات', subtitle: 'التحميل والتشغيل والمظهر والأمان', trailing: _chev(), onTap: () => _push(const SettingsHost())),
-            VkCell(leading: _icon(Icons.video_library_rounded), title: 'مجموعاتي', trailing: _chev(), onTap: () => _push(const CollectionsScreen())),
-            VkCell(leading: _icon(Icons.chat_rounded), title: 'حالات واتساب', trailing: _chev(), onTap: () => _push(const StatusScreen())),
-            VkCell(leading: _icon(Icons.shield_outlined), title: 'الخزنة الخاصة', subtitle: 'ملفات محمية برقم سري', trailing: _chev(), onTap: () => _push(const VaultScreen())),
+            VkCell(leading: _icon(VI.settings_rounded), title: 'الإعدادات', subtitle: 'التحميل والتشغيل والمظهر والأمان', trailing: _chev(), onTap: () => _push(const SettingsHost())),
+            VkCell(leading: _icon(VI.video_library_rounded), title: 'مجموعاتي', trailing: _chev(), onTap: () => _push(const CollectionsScreen())),
+            VkCell(leading: _icon(VI.chat_rounded), title: 'حالات واتساب', trailing: _chev(), onTap: () => _push(const StatusScreen())),
+            VkCell(leading: _icon(VI.shield_outlined), title: 'الخزنة الخاصة', subtitle: 'ملفات محمية برقم سري', trailing: _chev(), onTap: () => _push(const VaultScreen())),
           ]),
           VkGroup(children: [
             VkCell(
-              leading: _icon(Icons.help_outline_rounded),
+              leading: _icon(VI.help_outline_rounded),
               title: 'المساعدة والدعم',
               trailing: _chev(),
               onTap: () => _text('المساعدة والدعم', 'لو موقع وقف يحمّل: الإعدادات ← تحديث المحرك. لو ظهر طلب تأكيد إنك مش روبوت: استورد cookies.txt من حسابك. لو الجودة اختفت: من التحميلات اضغط «اعرض الجودات الحالية».'),
             ),
             VkCell(
-              leading: _icon(Icons.info_outline_rounded),
+              leading: _icon(VI.info_outline_rounded),
               title: 'عن التطبيق',
               trailing: _chev(),
               onTap: () => _text('ibetoo', 'حمّل المحتوى المسموح لك بتحميله فقط. مسؤولية الالتزام بحقوق النشر وشروط المواقع على المستخدم.'),

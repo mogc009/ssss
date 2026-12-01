@@ -1,3 +1,4 @@
+import '../../core/icons/vk_icons.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -159,11 +160,11 @@ class _SearchScreenState extends State<SearchScreen> {
               decoration: InputDecoration(
                 hintText: 'ابحث، الصق رابط، أو اكتب اسم موقع',
                 hintStyle: context.tt.bodyMedium?.copyWith(color: vk.textSecondary),
-                prefixIcon: Icon(Icons.search_rounded, color: vk.textSecondary),
+                prefixIcon: Ico(VI.search_rounded, color: vk.textSecondary),
                 suffixIcon: _c.text.isEmpty
                     ? null
                     : IconButton(
-                        icon: Icon(Icons.close_rounded, color: vk.textSecondary),
+                        icon: Ico(VI.close_rounded, color: vk.textSecondary),
                         onPressed: () {
                           _c.clear();
                           _onChanged('');
@@ -189,7 +190,7 @@ class _SearchScreenState extends State<SearchScreen> {
             child: FilledButton(
               style: FilledButton.styleFrom(padding: EdgeInsets.zero, minimumSize: const Size(48, 48), shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Rd.xl))),
               onPressed: _go,
-              child: const Icon(Icons.arrow_forward_rounded),
+              child: const Ico(VI.arrow_forward_rounded),
             ),
           ),
         ]),
@@ -219,10 +220,10 @@ class _SearchScreenState extends State<SearchScreen> {
         for (final s in _suggest)
           ListTile(
             dense: true,
-            leading: Icon(Icons.search_rounded, color: vk.textSecondary),
+            leading: Ico(VI.search_rounded, color: vk.textSecondary),
             title: Text(s),
             trailing: IconButton(
-              icon: Icon(Icons.north_west_rounded, size: 18, color: vk.textSecondary),
+              icon: Ico(VI.north_west_rounded, size: 18, color: vk.textSecondary),
               onPressed: () {
                 _c.text = s;
                 _c.selection = TextSelection.collapsed(offset: s.length);
@@ -255,7 +256,7 @@ class _SearchScreenState extends State<SearchScreen> {
     if (_err != null) {
       final raw = rawError(_err!);
       return EmptyState(
-        icon: Icons.wifi_off_rounded,
+        icon: VI.wifi_off_rounded,
         title: friendlyError(_err!),
         subtitle: raw.length > 220 ? raw.substring(0, 220) : raw,
         action: VkButton(label: 'إعادة المحاولة', mode: VkButtonMode.secondary, expand: false, onPressed: () => _go()),
@@ -275,7 +276,7 @@ class _SearchScreenState extends State<SearchScreen> {
           for (final r in _recent.take(5))
             ListTile(
               dense: true,
-              leading: Icon(Icons.history_rounded, color: vk.textSecondary),
+              leading: Ico(VI.history_rounded, color: vk.textSecondary),
               title: Text(r),
               onTap: () => _go(r),
             ),
@@ -289,7 +290,7 @@ class _SearchScreenState extends State<SearchScreen> {
         Padding(
           padding: const EdgeInsets.symmetric(horizontal: Sp.lg),
           child: Wrap(spacing: Sp.sm, runSpacing: Sp.sm, children: [
-            for (final s in _defaults) VkChip(label: s, icon: Icons.trending_up_rounded, onTap: () => _go(s)),
+            for (final s in _defaults) VkChip(label: s, icon: VI.trending_up_rounded, onTap: () => _go(s)),
           ]),
         ),
         Padding(
@@ -312,7 +313,7 @@ class _SearchScreenState extends State<SearchScreen> {
       ]);
     }
     if (_items.isEmpty) {
-      return const EmptyState(icon: Icons.search_off_rounded, title: 'مفيش نتائج', subtitle: 'جرب كلمات تانية.');
+      return const EmptyState(icon: VI.search_off_rounded, title: 'مفيش نتائج', subtitle: 'جرب كلمات تانية.');
     }
     return ListView.builder(
       padding: const EdgeInsets.only(top: Sp.xs, bottom: Sp.xl),
@@ -339,12 +340,12 @@ class _SearchScreenState extends State<SearchScreen> {
               ),
               IconButton(
                 tooltip: 'استماع صوت فقط',
-                icon: Icon(Icons.headphones_rounded, color: vk.textSecondary),
+                icon: Ico(VI.headphones_rounded, color: vk.textSecondary),
                 onPressed: () => showListenSheet(context, it.url, title: it.title),
               ),
               IconButton(
                 tooltip: 'تحميل',
-                icon: Icon(Icons.download_rounded, color: vk.accent),
+                icon: Ico(VI.download_rounded, color: vk.accent),
                 onPressed: () => showFormatSheet(context, it.url, seed: it),
               ),
             ]),

@@ -1,3 +1,4 @@
+import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/player/player_state.dart';
@@ -74,12 +75,12 @@ class MiniPlayer extends ConsumerWidget {
                           if (p.playing) EqualizerBars(playing: true, color: vk.accent, bars: 3, height: 14),
                           IconButton(
                             tooltip: p.playing ? 'إيقاف مؤقت' : 'تشغيل',
-                            icon: Icon(p.playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 30),
+                            icon: Ico(p.playing ? VI.pause_rounded : VI.play_arrow_rounded, size: 30),
                             onPressed: notifier.toggle,
                           ),
                           IconButton(
                             tooltip: 'إغلاق',
-                            icon: Icon(Icons.close_rounded, color: vk.textTertiary),
+                            icon: Ico(VI.close_rounded, color: vk.textTertiary),
                             onPressed: notifier.stop,
                           ),
                         ]),

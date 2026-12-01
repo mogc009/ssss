@@ -1,3 +1,4 @@
+import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/player/play.dart';
@@ -101,7 +102,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
 
   Widget _menu(DownloadItem d) {
     return PopupMenuButton<String>(
-      icon: Icon(Icons.more_vert_rounded, color: context.vk.textTertiary),
+      icon: Ico(VI.more_vert_rounded, color: context.vk.textTertiary),
       onSelected: (a) {
         switch (a) {
           case 'open':
@@ -141,16 +142,16 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               height: 56 + MediaQuery.of(context).padding.top,
               color: vk.surface,
               child: Row(children: [
-                IconButton(icon: const Icon(Icons.close_rounded), onPressed: () => setState(_sel.clear)),
+                IconButton(icon: const Ico(VI.close_rounded), onPressed: () => setState(_sel.clear)),
                 Expanded(child: Text('${_sel.length} محدد', style: context.tt.titleMedium)),
                 IconButton(
                   tooltip: 'تحديد الكل',
-                  icon: const Icon(Icons.select_all_rounded),
+                  icon: const Ico(VI.select_all_rounded),
                   onPressed: () => setState(() => _sel.addAll(files.map((e) => e.id))),
                 ),
                 IconButton(
                   tooltip: 'حذف',
-                  icon: Icon(Icons.delete_outline_rounded, color: vk.danger),
+                  icon: Ico(VI.delete_outline_rounded, color: vk.danger),
                   onPressed: () => _delete(files.where((f) => _sel.contains(f.id)).toList()),
                 ),
               ]),
@@ -158,7 +159,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           : PanelHeader(
               title: 'المكتبة',
               leading: IconButton(
-                icon: Icon(_searching ? Icons.close_rounded : Icons.search_rounded),
+                icon: Ico(_searching ? VI.close_rounded : VI.search_rounded),
                 onPressed: () => setState(() {
                   _searching = !_searching;
                   if (!_searching) {
@@ -169,7 +170,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               ),
               trailing: IconButton(
                 tooltip: _grid ? 'عرض قائمة' : 'عرض شبكة',
-                icon: Icon(_grid ? Icons.view_list_rounded : Icons.grid_view_rounded),
+                icon: Ico(_grid ? VI.view_list_rounded : VI.grid_view_rounded),
                 onPressed: () => setState(() => _grid = !_grid),
               ),
             ),
@@ -182,7 +183,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   controller: _search,
                   autofocus: true,
                   onChanged: (v) => setState(() => _query = v),
-                  decoration: InputDecoration(hintText: 'ابحث في المكتبة', prefixIcon: Icon(Icons.search_rounded, color: vk.textTertiary)),
+                  decoration: InputDecoration(hintText: 'ابحث في المكتبة', prefixIcon: Ico(VI.search_rounded, color: vk.textTertiary)),
                 ),
               )
             : const SizedBox(width: double.infinity),
@@ -191,11 +192,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       SizedBox(
         height: 52,
         child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: Sp.lg, vertical: Sp.sm), children: [
-          VkChip(label: 'مجموعاتي', icon: Icons.video_library_rounded, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CollectionsScreen()))),
+          VkChip(label: 'مجموعاتي', icon: VI.video_library_rounded, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CollectionsScreen()))),
           const SizedBox(width: Sp.sm),
-          VkChip(label: 'حالات واتساب', icon: Icons.chat_rounded, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const StatusScreen()))),
+          VkChip(label: 'حالات واتساب', icon: VI.chat_rounded, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const StatusScreen()))),
           const SizedBox(width: Sp.sm),
-          VkChip(label: 'الخزنة', icon: Icons.lock_outline_rounded, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VaultScreen()))),
+          VkChip(label: 'الخزنة', icon: VI.lock_outline_rounded, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VaultScreen()))),
           const SizedBox(width: Sp.sm),
           PopupMenuButton<int>(
             onSelected: (v) => setState(() => _sort = v),
@@ -204,14 +205,14 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               PopupMenuItem(value: 1, child: Text('الأقدم أولًا')),
               PopupMenuItem(value: 2, child: Text('الاسم')),
             ],
-            child: IgnorePointer(child: VkChip(label: const ['الأحدث', 'الأقدم', 'الاسم'][_sort], icon: Icons.sort_rounded, selected: true, onTap: () {})),
+            child: IgnorePointer(child: VkChip(label: const ['الأحدث', 'الأقدم', 'الاسم'][_sort], icon: VI.sort_rounded, selected: true, onTap: () {})),
           ),
         ]),
       ),
       Expanded(
         child: files.isEmpty
             ? EmptyState(
-                icon: Icons.folder_open_rounded,
+                icon: VI.folder_open_rounded,
                 title: _query.isNotEmpty ? 'مفيش نتائج' : 'المكتبة فاضية',
                 subtitle: _query.isNotEmpty ? 'جرب كلمات تانية.' : 'الفيديوهات والأغاني اللي تحمّلها هتظهر هنا.',
               )
@@ -234,7 +235,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                               child: Stack(fit: StackFit.expand, children: [
                                 MediaThumb(url: d.thumbnail, width: double.infinity, height: double.infinity, audio: d.audio),
                                 if (on) Container(color: vk.primary.withAlpha(110)),
-                                if (on) Center(child: Icon(Icons.check_circle_rounded, color: vk.onPrimary, size: 36)),
+                                if (on) Center(child: Ico(VI.check_circle_rounded, color: vk.onPrimary, size: 36)),
                               ]),
                             ),
                           ),
@@ -269,7 +270,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                               ]),
                             ),
                             if (selecting)
-                              Icon(on ? Icons.check_circle_rounded : Icons.radio_button_unchecked_rounded, color: on ? vk.accent : vk.textTertiary)
+                              Ico(on ? VI.check_circle_rounded : VI.radio_button_unchecked_rounded, color: on ? vk.accent : vk.textTertiary)
                             else
                               _menu(d),
                           ]),
