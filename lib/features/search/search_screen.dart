@@ -8,6 +8,7 @@ import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../../core/widgets/ui_kit.dart';
 import '../browser/browser_screen.dart';
+import '../browser/site_profiles.dart';
 import '../formats/format_sheet.dart';
 import '../player/listen.dart';
 
@@ -298,7 +299,7 @@ class _SearchScreenState extends State<SearchScreen> {
             gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 5, mainAxisSpacing: Sp.lg, crossAxisSpacing: Sp.xs, mainAxisExtent: 86),
             itemBuilder: (_, i) {
               final s = kSites[i];
-              return SiteTile(id: s.id, name: s.name, index: i, onTap: () => openInBrowser(s.url));
+              return SiteTile(id: s.id, name: s.name, index: i, onTap: () => openSite(s));
             },
           ),
         ),

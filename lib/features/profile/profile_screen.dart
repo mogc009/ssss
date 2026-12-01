@@ -57,6 +57,58 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
 
   void _push(Widget w) => Navigator.push(context, MaterialPageRoute(builder: (_) => w));
 
+  static const _aboutParagraphs = <String>[
+    'ibetoo اتصنع بهدف واحد: تحميل المحتوى اللي يفيدك ويسعدك بسهولة، من غير إعلانات تزعجك ولا حركات تضيّع وقتك.',
+    'التطبيق مجاني لأي مستخدم، ومن غير حساب إجباري ولا اشتراكات. كل ملفاتك بتتخزن على جهازك أنت، وبتتحكم فيها بالكامل.',
+    'اللي بتحمّله وبتشاركه مسؤوليتك أنت. احترم حقوق صنّاع المحتوى وشروط المواقع، وحمّل بس اللي مسموح لك بتحميله.',
+    'أتبرّأ أمام الله من أي استخدام لهذا التطبيق في ما يغضبه سبحانه، من محتوى محرّم أو إيذاء لأي إنسان أو تعدٍّ على حق أحد. وأسأل الله أن يجعله سببًا في نشر الخير والعلم النافع.',
+    'اللهم اجعل هذا العمل خالصًا لوجهك الكريم، وانفع به من استخدمه.',
+  ];
+
+  void _about() {
+    showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      useSafeArea: true,
+      backgroundColor: Colors.transparent,
+      builder: (ctx) {
+        final vk = ctx.vk;
+        return Container(
+          width: double.infinity,
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(ctx).size.height * 0.85),
+          decoration: BoxDecoration(color: vk.surface, borderRadius: const BorderRadius.vertical(top: Radius.circular(Rd.sheet))),
+          padding: EdgeInsets.fromLTRB(Sp.lg, Sp.md, Sp.lg, Sp.lg + MediaQuery.of(ctx).viewPadding.bottom),
+          child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(color: vk.borderStrong, borderRadius: BorderRadius.circular(2)))),
+            const SizedBox(height: Sp.lg),
+            Row(children: [
+              const IbMark(size: 48, tile: true),
+              const SizedBox(width: Sp.md),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('ibetoo', style: ctx.tt.titleLarge),
+                  Text('حمّل بهدوء، من غير إعلانات', style: ctx.tt.bodySmall?.copyWith(color: vk.textSecondary)),
+                ]),
+              ),
+            ]),
+            const SizedBox(height: Sp.lg),
+            Flexible(
+              child: ListView(shrinkWrap: true, children: [
+                for (final t in _aboutParagraphs)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: Sp.md),
+                    child: Text(t, style: ctx.tt.bodyMedium?.copyWith(height: 1.7)),
+                  ),
+              ]),
+            ),
+            const SizedBox(height: Sp.sm),
+            VkButton(label: 'تمام', onPressed: () => Navigator.pop(ctx)),
+          ]),
+        );
+      },
+    );
+  }
+
   void _text(String title, String body, {bool logo = false}) {
     showModalBottomSheet<void>(
       context: context,
@@ -218,7 +270,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
               leading: _icon(VI.info_outline_rounded),
               title: 'عن التطبيق',
               trailing: _chev(),
-              onTap: () => _text('ibetoo', 'حمّل المحتوى المسموح لك بتحميله فقط. مسؤولية الالتزام بحقوق النشر وشروط المواقع على المستخدم.', logo: true),
+              onTap: _about,
             ),
           ]),
         ]),

@@ -58,6 +58,8 @@ t=t.replace("</application>", '<provider android:name=".VaultProvider" android:a
 t=t.replace("</application>", '<activity android:name=".PlaybackActivity" android:exported="false" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" android:launchMode="singleTop" android:supportsPictureInPicture="true" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"/><service android:name=".PlaybackService" android:foregroundServiceType="mediaPlayback" android:exported="false"><intent-filter><action android:name="androidx.media3.session.MediaSessionService"/></intent-filter></service></application>')
 t=t.replace("<application",'<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/><application',1)
 t=t.replace("<application",'<uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/><application',1)
+# Ringtones: set the system ringtone, and a per-contact ringtone
+t=t.replace("<application",'<uses-permission android:name="android.permission.WRITE_SETTINGS"/><uses-permission android:name="android.permission.WRITE_CONTACTS"/><application',1)
 # Scheduled downloads: exact alarm + re-arm after a reboot
 t=t.replace("<application",'<uses-permission android:name="android.permission.USE_EXACT_ALARM"/><uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32"/><uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/><application',1)
 t=t.replace("</application>",'<receiver android:name=".ScheduleReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter></receiver></application>',1)
@@ -125,7 +127,7 @@ for icon_name, glyph in PLAYER_ICONS.items():
 # Crash screen: shows the real error instead of only Android's generic dialog.
 t=t.replace("</application>",'<provider android:name=".CrashInstaller" android:authorities="${applicationId}.crash" android:exported="false" android:initOrder="100"/><activity android:name=".CrashActivity" android:exported="false" android:process=":crash" android:theme="@android:style/Theme.DeviceDefault.NoActionBar"/></application>')
 
-wa_pkgs = '<package android:name="com.whatsapp"/><package android:name="com.whatsapp.w4b"/>'
+wa_pkgs = '<package android:name="com.whatsapp"/><package android:name="com.whatsapp.w4b"/><intent><action android:name="android.intent.action.SEND"/><data android:mimeType="*/*"/></intent>'
 if "com.whatsapp.w4b" not in t:
     if "<queries>" in t:
         # the Flutter template already ships a <queries> block: extend it instead of skipping

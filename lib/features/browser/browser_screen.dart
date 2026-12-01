@@ -1,4 +1,5 @@
 import '../../core/icons/vk_icons.dart';
+import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -8,31 +9,12 @@ import '../../core/engine/links.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../../core/widgets/effects.dart';
+import 'adblock/ad_block.dart';
 import 'browser_home.dart';
 import 'browser_store.dart';
 import 'detected_sheet.dart';
 import 'sniffer.dart';
-
-const _kFindVideoScript = r'''
-(function () {
-  function abs(u) { try { return new URL(u, location.href).href; } catch (e) { return ''; } }
-  if (/^\/(watch|shorts|live)/.test(location.pathname) && (/[?&]v=[\w-]{11}/.test(location.search) || /^\/(shorts|live)\//.test(location.pathname))) return location.href;
-  var vids = [].slice.call(document.querySelectorAll('video'));
-  var cur = vids.filter(function (x) { return !x.paused && x.readyState > 2; })[0] || vids[0];
-  if (cur) {
-    var el = cur;
-    for (var i = 0; i < 16 && el; i++) {
-      el = el.parentElement;
-      if (!el) break;
-      var a = el.querySelector('a[href*="/watch?v="],a[href*="/shorts/"]');
-      if (a) return abs(a.href);
-    }
-  }
-  var og = document.querySelector('meta[property="og:url"]');
-  if (og && /watch\?v=/.test(og.content)) return og.content;
-  return '';
-})()
-''';
+import 'site_profiles.dart';
 
 class SiteShortcut {
   final String id, name, url;
@@ -61,7 +43,14 @@ class BrowserRequest {
 
 /// Anyone can ask the browser tab to open a URL (the shell switches tabs and the browser loads it).
 final ValueNotifier<BrowserRequest?> browserRequest = ValueNotifier<BrowserRequest?>(null);
-void openInBrowser(String url) => browserRequest.value = BrowserRequest(url);
+void openInBrowser(String url) {
+  // YouTube is shown by the app's own native page, not by the YouTube website.
+  if (isNativeYoutubeTarget(url)) {
+    openNativeYoutube();
+    return;
+  }
+  browserRequest.value = BrowserRequest(url);
+}
 
 bool looksLikeMedia(String url) {
   final uri = Uri.tryParse(url);
@@ -102,6 +91,7 @@ class BrowserScreenState extends State<BrowserScreen> {
   static const _desktopUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
   late final WebViewController _wc;
   final _store = BrowserStore();
+  final _guard = AdGuard(); // ad blocker: touch tracking and the blocked counter for this tab
   final _addr = TextEditingController();
   final _focus = FocusNode();
   // Progress changes many times per page: it repaints only the bar, not the whole browser.
@@ -112,6 +102,9 @@ class BrowserScreenState extends State<BrowserScreen> {
   String? _failed;
   bool _loading = false;
   bool _hasVideo = false;
+  String? _siteVideo; // real page address of the video on a known site (TikTok, Facebook, X ...)
+  Timer? _probeTimer;
+  bool _probing = false;
   bool _canForward = false;
   bool _sslBad = false; // certificate rejected for the current page: never show the secure lock
   Offset _fab = const Offset(16, 16); // distance from the end and bottom edges
@@ -130,7 +123,10 @@ class BrowserScreenState extends State<BrowserScreen> {
         onProgress: (p) {
           if (!mounted) return;
           _progress.value = p;
-          if (p >= 10 && p < 30) _cleanYoutube();
+          if (p >= 10 && p < 30) {
+            _cleanYoutube();
+            _blockAds();
+          }
           if (p >= 40 && p < 55) _inject();
         },
         onSslAuthError: (SslAuthError e) {
@@ -148,18 +144,24 @@ class BrowserScreenState extends State<BrowserScreen> {
           setState(() {
             _loading = true;
             _failed = null;
-            if (u != _url) _sslBad = false;
+            if (u != _url) {
+              _sslBad = false;
+              _guard.newPage();
+            }
           });
           chromeHidden.value = false;
           _onUrl(u);
           _cleanYoutube();
+          _blockAds(u);
         },
         onPageFinished: (u) async {
           if (!mounted) return;
           setState(() => _loading = false);
           _onUrl(u);
           _cleanYoutube();
+          _blockAds(u);
           _inject();
+          _probeSiteVideo();
           final title = await _wc.getTitle() ?? '';
           final forward = await _wc.canGoForward();
           if (!mounted) return;
@@ -186,12 +188,14 @@ class BrowserScreenState extends State<BrowserScreen> {
         onNavigationRequest: (r) {
           final uri = Uri.tryParse(r.url);
           if (uri == null) return NavigationDecision.prevent;
-          if (_store.blockAds && isAdHost(uri.host)) return NavigationDecision.prevent;
+          if (_guard.shouldBlock(r.url, _url, mainFrame: r.isMainFrame)) return NavigationDecision.prevent;
           if (uri.scheme == 'http' || uri.scheme == 'https' || uri.scheme == 'about') return NavigationDecision.navigate;
           return NavigationDecision.prevent; // intent:, vnd.youtube:, market: ...
         },
       ));
     _focus.addListener(_onFocus);
+    AdBlock.init();
+    _probeTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) => _probeSiteVideo());
     _store.load().then((_) {
       if (!mounted) return;
       if (_store.desktop) _wc.setUserAgent(_desktopUa);
@@ -203,6 +207,7 @@ class BrowserScreenState extends State<BrowserScreen> {
 
   @override
   void dispose() {
+    _probeTimer?.cancel();
     _focus.removeListener(_onFocus);
     _addr.dispose();
     _focus.dispose();
@@ -237,6 +242,32 @@ class BrowserScreenState extends State<BrowserScreen> {
     } catch (_) {}
   }
 
+  /// On a known site, finds the video the person is looking at and keeps its real page address,
+  /// so the download button is ready at once and one tap shows the engine's full information.
+  Future<void> _probeSiteVideo() async {
+    if (!mounted || !widget.active || _probing) return;
+    final u = _url;
+    if (u == null || profileFor(u) == null) return;
+    _probing = true;
+    try {
+      final found = await _currentVideoUrl();
+      if (!mounted || _url != u) return;
+      final next = found.isEmpty ? null : found;
+      if (next != _siteVideo) setState(() => _siteVideo = next);
+    } finally {
+      _probing = false;
+    }
+  }
+
+  /// Injects the ad-blocking rules (light rules on supported sites, full rules elsewhere).
+  Future<void> _blockAds([String? u]) async {
+    final script = AdBlock.scriptFor(u ?? _url);
+    if (script == null) return;
+    try {
+      await _wc.runJavaScript(script);
+    } catch (_) {}
+  }
+
   Future<void> _inject() async {
     try {
       await _wc.runJavaScript(kSnifferScript);
@@ -254,6 +285,13 @@ class BrowserScreenState extends State<BrowserScreen> {
     final data = decodeBridgeMessage(message);
     if (data == null) return;
     switch (data['type']) {
+      case 'tap':
+        _guard.userAction();
+        break;
+      case 'adblock':
+        final n = data['n'];
+        if (n is int) _guard.pageBlocked = n;
+        break;
       case 'scroll':
         if (widget.active && !_focus.hasFocus) chromeHidden.value = data['hide'] == true;
         break;
@@ -288,6 +326,7 @@ class BrowserScreenState extends State<BrowserScreen> {
         if (!samePage) {
           _media.clear();
           _hasVideo = false;
+          _siteVideo = null;
           _title = '';
         }
         if (!_focus.hasFocus) _addr.text = u;
@@ -308,6 +347,7 @@ class BrowserScreenState extends State<BrowserScreen> {
     }
     final target = uri ?? Uri.https('www.google.com', '/search', {'q': t});
     FocusScope.of(context).unfocus();
+    _guard.userAction();
     chromeHidden.value = false;
     _progress.value = 0;
     setState(() {
@@ -382,7 +422,14 @@ class BrowserScreenState extends State<BrowserScreen> {
         if (mounted) setState(() {});
         break;
       case 'ads':
-        await _store.setFlag('web_block_ads', !_store.blockAds);
+        await AdBlock.setMaster(!AdBlock.master);
+        await _store.setFlag('web_block_ads', AdBlock.master);
+        if (url != null) await _wc.reload();
+        if (mounted) setState(() {});
+        break;
+      case 'adsite':
+        await AdBlock.setSite(url, !AdBlock.siteEnabled(url));
+        if (url != null) await _wc.reload();
         if (mounted) setState(() {});
         break;
       case 'copy':
@@ -429,7 +476,7 @@ class BrowserScreenState extends State<BrowserScreen> {
   /// address bar still shows the list, so the playing preview is traced back to its own link.
   Future<String> _currentVideoUrl() async {
     try {
-      final r = await _wc.runJavaScriptReturningResult(_kFindVideoScript);
+      final r = await _wc.runJavaScriptReturningResult(kFindVideoScript);
       var s = r.toString();
       if (s.startsWith('"')) s = jsonDecode(s) as String;
       final uri = Uri.tryParse(s);
@@ -441,7 +488,8 @@ class BrowserScreenState extends State<BrowserScreen> {
   Future<void> _openDetected() async {
     final url = _url;
     if (url == null) return;
-    final found = await _currentVideoUrl();
+    var found = await _currentVideoUrl();
+    if (found.isEmpty) found = _siteVideo ?? '';
     if (!mounted) return;
     final browse = isYoutubeBrowsePage(url);
     final videoUrl = found.isNotEmpty ? found : (browse ? '' : url);
@@ -548,7 +596,11 @@ class BrowserScreenState extends State<BrowserScreen> {
             if (_url != null) const PopupMenuItem(value: 'copy', child: Text('نسخ الرابط')),
             if (_url != null) const PopupMenuItem(value: 'share', child: Text('مشاركة')),
             CheckedPopupMenuItem(value: 'desktop', checked: _store.desktop, child: const Text('نسخة الكمبيوتر')),
-            CheckedPopupMenuItem(value: 'ads', checked: _store.blockAds, child: const Text('حظر النوافذ الإعلانية')),
+            CheckedPopupMenuItem(value: 'ads', checked: AdBlock.master, child: const Text('حظر الإعلانات والتتبع')),
+            if (_url != null && AdBlock.master)
+              CheckedPopupMenuItem(value: 'adsite', checked: AdBlock.siteEnabled(_url), child: const Text('الحظر في هذا الموقع')),
+            if (_url != null && AdBlock.siteEnabled(_url) && _guard.total > 0)
+              PopupMenuItem(enabled: false, height: 32, child: Text('تم حظر ${_guard.total} إعلان', style: const TextStyle(fontSize: 12))),
             const PopupMenuItem(value: 'newtab', child: Text('تبويب جديد')),
             const PopupMenuItem(value: 'close', child: Text('إغلاق المتصفح')),
           ],
@@ -561,7 +613,7 @@ class BrowserScreenState extends State<BrowserScreen> {
   Widget build(BuildContext context) {
     final vk = context.vk;
     final top = MediaQuery.of(context).padding.top;
-    final canDownload = _url != null && (looksLikeMedia(_url!) || _hasVideo || _media.isNotEmpty);
+    final canDownload = _url != null && (looksLikeMedia(_url!) || _siteVideo != null || _hasVideo || _media.isNotEmpty);
     final videos = _media.values.where((m) => !m.image).length;
     return Material(
       color: vk.bg,
@@ -592,7 +644,7 @@ class BrowserScreenState extends State<BrowserScreen> {
                   store: _store,
                   sites: [
                     for (var i = 0; i < kSites.length; i++)
-                      SiteTile(id: kSites[i].id, name: kSites[i].name, index: i, onTap: () => _open(kSites[i].url)),
+                      SiteTile(id: kSites[i].id, name: kSites[i].name, index: i, onTap: () => kSites[i].id == 'youtube' ? openSite(kSites[i]) : _open(kSites[i].url)),
                   ],
                   onOpen: _open,
                   onClearHistory: () async {
@@ -625,7 +677,7 @@ class BrowserScreenState extends State<BrowserScreen> {
             LayoutPositionedFab(
               visible: canDownload,
               offset: _fab,
-              count: videos,
+              count: videos == 0 && _siteVideo != null ? 1 : videos,
               onTap: _openDetected,
               onDrag: (delta) => setState(() {
                 final size = MediaQuery.of(context).size;

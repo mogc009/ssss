@@ -11,6 +11,7 @@ class AppSettings {
   final bool quickShare; // start downloading right after sharing a link
   final String quickWifi; // quality used by quick share on Wi-Fi
   final String quickMobile; // quality used by quick share on mobile data
+  final bool adBlock; // in-app browser: block ads, pop-ups and trackers
 
   const AppSettings({
     this.themeMode = ThemeMode.dark,
@@ -21,6 +22,7 @@ class AppSettings {
     this.quickShare = false,
     this.quickWifi = '720',
     this.quickMobile = 'audio',
+    this.adBlock = true,
   });
 
   AppSettings copyWith({
@@ -32,6 +34,7 @@ class AppSettings {
     bool? quickShare,
     String? quickWifi,
     String? quickMobile,
+    bool? adBlock,
   }) =>
       AppSettings(
         themeMode: themeMode ?? this.themeMode,
@@ -42,6 +45,7 @@ class AppSettings {
         quickShare: quickShare ?? this.quickShare,
         quickWifi: quickWifi ?? this.quickWifi,
         quickMobile: quickMobile ?? this.quickMobile,
+        adBlock: adBlock ?? this.adBlock,
       );
 }
 
@@ -63,6 +67,7 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
       quickShare: p.getBool('quick_share') ?? false,
       quickWifi: p.getString('quick_wifi') ?? '720',
       quickMobile: p.getString('quick_mobile') ?? 'audio',
+      adBlock: p.getBool('web_block_ads') ?? true,
     );
   }
 
@@ -99,6 +104,11 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
   Future<void> setQuickWifi(String q) async {
     state = state.copyWith(quickWifi: q);
     (await SharedPreferences.getInstance()).setString('quick_wifi', q);
+  }
+
+  Future<void> setAdBlock(bool v) async {
+    state = state.copyWith(adBlock: v);
+    (await SharedPreferences.getInstance()).setBool('web_block_ads', v);
   }
 
   Future<void> setQuickMobile(String q) async {

@@ -47,6 +47,7 @@ class MainActivity : FlutterActivity() {
     }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
+        if(MediaTools.onActivityResult(this,requestCode,resultCode,data)) return
         if(requestCode !in 5701..5704) return
         val result=picker ?: return
         picker=null
@@ -78,6 +79,10 @@ class MainActivity : FlutterActivity() {
             } finally { tmp.delete() }
             true
         }
+    }
+    override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray) {
+        super.onRequestPermissionsResult(requestCode,permissions,grantResults)
+        MediaTools.onRequestPermissionsResult(requestCode,grantResults)
     }
     override fun cleanUpFlutterEngine(flutterEngine:FlutterEngine) {
         runtime.sink=null
@@ -291,6 +296,17 @@ class MainActivity : FlutterActivity() {
                     val uri=Uri.parse(call.argument<String>("uri"))
                     check(if(android.provider.DocumentsContract.isDocumentUri(this,uri)) android.provider.DocumentsContract.deleteDocument(contentResolver,uri) else contentResolver.delete(uri,null,null)>0) { "تعذر حذف الملف" }; true
                 }
+                "shareApps" -> runtime.background(result) { ShareTools.apps(this,call.argument<String>("path")!!,call.argument<Boolean>("audio")==true) }
+                "shareSend" -> runtime.background(result) {
+                    ShareTools.send(this,call.argument<List<String>>("paths")!!,call.argument<Boolean>("audio")==true,call.argument<String>("pkg"),call.argument<String>("cls"),call.argument<String>("title") ?: ""); true
+                }
+                "renameFile" -> runtime.background(result) {
+                    val id=call.argument<String>("id")
+                    val uri=ShareTools.rename(this,call.argument<String>("uri")!!,call.argument<String>("name")!!)
+                    if(id!=null) runtime.renameRow(id,uri,call.argument<String>("name")!!)
+                    uri
+                }
+                "saveCopy" -> runtime.background(result) { ShareTools.saveCopy(this,call.argument<String>("uri")!!,call.argument<Boolean>("audio")==true) }
                 "vaultAdd" -> runtime.background(result) { runtime.vaultAdd(call.argument<String>("uri")!!, call.argument<String>("name") ?: "file") }
                 "vaultRestore" -> runtime.background(result) {
                     val f = VaultFiles.file(this,call.argument<String>("path")!!)
@@ -308,6 +324,7 @@ class MainActivity : FlutterActivity() {
                     }
                     result.success(true)
                 }
+                "mediaTools" -> MediaTools.handle(this,runtime,call,result)
                 "updateEngine" -> runtime.background(result) { runtime.ensureInit(); runtime.updateNow() }
                 else -> result.notImplemented()
             }

@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../browser/site_profiles.dart';
 import '../../core/widgets/effects.dart';
 import '../browser/browser_host.dart';
 import '../browser/browser_screen.dart';
@@ -23,6 +24,7 @@ class DiscoverScreenState extends State<DiscoverScreen> {
     super.initState();
     browserRequest.addListener(_onRequest);
     searchRequest.addListener(_closeBrowserForSearch);
+    nativeYoutubeTick.addListener(_closeBrowser);
   }
 
   void _closeBrowserForSearch() {
@@ -33,6 +35,7 @@ class DiscoverScreenState extends State<DiscoverScreen> {
   void dispose() {
     browserRequest.removeListener(_onRequest);
     searchRequest.removeListener(_closeBrowserForSearch);
+    nativeYoutubeTick.removeListener(_closeBrowser);
     super.dispose();
   }
 

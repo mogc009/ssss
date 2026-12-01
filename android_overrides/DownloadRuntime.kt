@@ -137,6 +137,14 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         save(j)
         sink?.success(j.toString())
     }
+    /** After a rename: the finished file keeps its row, with the new uri and title. */
+    fun renameRow(id:String,path:String,title:String) {
+        val j=rows[id] ?: return
+        j.put("path",path).put("title",title)
+        save(j)
+        db.execSQL("UPDATE publications SET uri=? WHERE id=?",arrayOf(path,id))
+        sink?.success(j.toString())
+    }
     fun limits(max:Int, wifi:Boolean) {
         prefs.edit().putInt("max",max.coerceIn(1,MAX_PARALLEL)).putBoolean("wifi",wifi).apply()
         networkChanged()

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
 import '../../core/settings/settings_provider.dart';
 import '../../core/theme/vk_tokens.dart';
+import '../browser/adblock/ad_block.dart';
 import 'appearance_screen.dart';
 import '../../core/widgets/components.dart';
 import '../vault/vault_screen.dart';
@@ -40,6 +41,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
     WidgetsBinding.instance.addObserver(this);
     _loadOpts();
     _loadPerms();
+    AdBlock.init().then((_) {
+      if (mounted) setState(() {});
+    });
+  }
+
+  Future<void> _setAdBlock(bool v) async {
+    await AdBlock.setMaster(v);
+    await ref.read(settingsProvider.notifier).setAdBlock(v);
+    if (mounted) setState(() {});
   }
 
   @override
@@ -246,6 +256,15 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
               subtitle: 'العربية والإنجليزية لو متاحة',
               trailing: Switch(value: _opts['subs'] == true, onChanged: (v) => _opt('subs', v)),
               onTap: () => _opt('subs', _opts['subs'] != true),
+            ),
+          ]),
+          VkGroup(header: 'المتصفح', children: [
+            VkCell(
+              leading: _icon(VI.shield_outlined),
+              title: 'حظر الإعلانات والتتبع',
+              subtitle: 'نوافذ منبثقة وإعادة توجيه وبانرات في مواقع الفيديو والتحميل',
+              trailing: Switch(value: AdBlock.master, onChanged: _setAdBlock),
+              onTap: () => _setAdBlock(!AdBlock.master),
             ),
           ]),
           VkGroup(header: 'التحميل السريع من المشاركة', children: [

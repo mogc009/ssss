@@ -3,6 +3,7 @@ import '../../core/widgets/ui_kit.dart';
 import '../../core/theme/icon_sizes.dart';
 import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
+import '../browser/site_profiles.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
@@ -122,7 +123,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     }
     setState(() => _problem = null);
     FocusScope.of(context).unfocus();
-    showFormatSheet(context, check.url!);
+    openMediaLink(context, check.url!);
   }
 
   @override
@@ -272,7 +273,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(crossAxisCount: 5, mainAxisSpacing: Sp.lg, crossAxisSpacing: Sp.xs, mainAxisExtent: 86),
           itemBuilder: (_, i) {
             final s = kSites[i];
-            return SiteTile(id: s.id, name: s.name, index: i, onTap: () => openInBrowser(s.url));
+            return SiteTile(id: s.id, name: s.name, index: i, onTap: () => openSite(s));
           },
         ),
       ),

@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'package:flutter/material.dart';
+import '../browser/site_profiles.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
 import '../../core/engine/links.dart';
@@ -229,7 +230,7 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
     final link = extractMediaLink(q);
     if (link != null) {
       if (looksLikeMedia(link)) {
-        showFormatSheet(context, link);
+        openMediaLink(context, link);
       } else {
         openInBrowser(link);
       }
@@ -285,7 +286,7 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
                     index: i,
                     onTap: () {
                       Navigator.pop(ctx);
-                      openInBrowser(s.url);
+                      openSite(s);
                     },
                   );
                 },

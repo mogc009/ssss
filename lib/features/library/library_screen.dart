@@ -6,6 +6,10 @@ import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../collections/collections_screen.dart';
 import '../downloads/downloads_provider.dart';
+import '../media_tools/rename_dialog.dart';
+import '../media_tools/ringtone_sheet.dart';
+import '../media_tools/share_sheet.dart';
+import '../media_tools/trim_sheet.dart';
 import '../vault/vault_screen.dart';
 import '../whatsapp/status_screen.dart';
 
@@ -100,11 +104,38 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     );
   }
 
-  Widget _menu(DownloadItem d) {
+  void _share(List<DownloadItem> items) {
+    final paths = [for (final d in items) if (d.path != null) d.path!];
+    if (paths.isEmpty) return;
+    final one = items.length == 1 ? items.first : null;
+    showShareSheet(
+      context,
+      paths: paths,
+      title: one?.title ?? '${paths.length} ملف',
+      audio: items.every((d) => d.audio),
+      thumbnail: one?.thumbnail,
+      bytes: items.fold<int>(0, (a, d) => a + d.bytes),
+    );
+  }
+
+  Widget _menu(DownloadItem d, {Color? color}) {
     return PopupMenuButton<String>(
-      icon: Ico(VI.more_vert_rounded, color: context.vk.textTertiary),
+      padding: EdgeInsets.zero,
+      icon: Ico(VI.more_vert_rounded, size: 20, color: color ?? context.vk.textTertiary),
       onSelected: (a) {
         switch (a) {
+          case 'share':
+            _share([d]);
+            break;
+          case 'rename':
+            renameDownload(context, ref, d);
+            break;
+          case 'trim':
+            showTrimSheet(context, path: d.path!, isVideo: !d.audio, title: d.title);
+            break;
+          case 'ringtone':
+            showRingtoneSheet(context, path: d.path!, title: d.title);
+            break;
           case 'open':
             ref.read(downloadsProvider.notifier).openExternally(d);
             break;
@@ -120,6 +151,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         }
       },
       itemBuilder: (_) => const [
+        PopupMenuItem(value: 'share', child: Text('مشاركة')),
+        PopupMenuItem(value: 'rename', child: Text('إعادة تسمية')),
+        PopupMenuItem(value: 'trim', child: Text('قص')),
+        PopupMenuItem(value: 'ringtone', child: Text('تعيين كنغمة رنين')),
         PopupMenuItem(value: 'open', child: Text('فتح بتطبيق آخر')),
         PopupMenuItem(value: 'collection', child: Text('إضافة إلى مجموعة')),
         PopupMenuItem(value: 'info', child: Text('معلومات الملف')),
@@ -148,6 +183,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   tooltip: 'تحديد الكل',
                   icon: const Ico(VI.select_all_rounded),
                   onPressed: () => setState(() => _sel.addAll(files.map((e) => e.id))),
+                ),
+                IconButton(
+                  tooltip: 'مشاركة',
+                  icon: const Ico(VI.share_rounded),
+                  onPressed: () => _share(files.where((f) => _sel.contains(f.id)).toList()),
                 ),
                 IconButton(
                   tooltip: 'حذف',
@@ -236,6 +276,17 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                 MediaThumb(url: d.thumbnail, width: double.infinity, height: double.infinity, audio: d.audio),
                                 if (on) Container(color: vk.primary.withAlpha(110)),
                                 if (on) Center(child: Ico(VI.check_circle_rounded, color: vk.onPrimary, size: 22)),
+                                if (!selecting)
+                                  PositionedDirectional(
+                                    top: 4,
+                                    end: 4,
+                                    child: Container(
+                                      width: 32,
+                                      height: 32,
+                                      decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
+                                      child: _menu(d, color: Colors.white),
+                                    ),
+                                  ),
                               ]),
                             ),
                           ),

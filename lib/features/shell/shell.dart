@@ -8,6 +8,7 @@ import '../../core/theme/icon_sizes.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/effects.dart';
 import '../browser/browser_screen.dart';
+import '../browser/site_profiles.dart';
 import '../discover/discover_screen.dart';
 import '../downloads/downloads_provider.dart';
 import '../downloads/downloads_screen.dart';
@@ -36,6 +37,13 @@ class _ShellState extends ConsumerState<Shell> with SingleTickerProviderStateMix
 
   void _onBrowserRequest() {
     if (browserRequest.value != null && mounted) _go(1);
+  }
+
+  void _onTabRequest() {
+    final v = tabRequest.value;
+    if (v == null || !mounted) return;
+    tabRequest.value = null;
+    _go(v);
   }
 
   void _go(int v) {
@@ -67,6 +75,7 @@ class _ShellState extends ConsumerState<Shell> with SingleTickerProviderStateMix
     WidgetsBinding.instance.removeObserver(this);
     _thaw?.cancel();
     browserRequest.removeListener(_onBrowserRequest);
+    tabRequest.removeListener(_onTabRequest);
     _fade.dispose();
     super.dispose();
   }
@@ -76,6 +85,7 @@ class _ShellState extends ConsumerState<Shell> with SingleTickerProviderStateMix
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     browserRequest.addListener(_onBrowserRequest);
+    tabRequest.addListener(_onTabRequest);
     // Heavy start-up work waits until the opening animation has finished, so it plays smoothly.
     Future<void>.delayed(const Duration(milliseconds: 900), () {
       const MethodChannel("vidora/engine").invokeMethod("migrateVault").catchError((Object _) => null);

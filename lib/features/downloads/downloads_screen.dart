@@ -12,6 +12,11 @@ import '../vault/vault_provider.dart';
 import '../vault/vault_screen.dart';
 import 'downloads_provider.dart';
 import 'schedule_sheet.dart';
+import '../media_tools/rename_dialog.dart';
+import '../media_tools/ringtone_sheet.dart';
+import '../media_tools/share_sheet.dart';
+import '../media_tools/trim_sheet.dart';
+
 
 class DownloadsScreen extends ConsumerStatefulWidget {
   const DownloadsScreen({super.key});
@@ -542,6 +547,18 @@ class _DoneTile extends ConsumerWidget {
               icon: Ico(VI.more_vert_rounded, color: vk.textSecondary, size: 20),
               onSelected: (a) {
                 switch (a) {
+                  case 'share':
+                    if (item.path != null) showShareSheet(context, paths: [item.path!], title: item.title, audio: item.audio, thumbnail: item.thumbnail, bytes: item.bytes);
+                    break;
+                  case 'rename':
+                    renameDownload(context, ref, item);
+                    break;
+                  case 'trim':
+                    if (item.path != null) showTrimSheet(context, path: item.path!, isVideo: !item.audio, title: item.title);
+                    break;
+                  case 'ringtone':
+                    if (item.path != null) showRingtoneSheet(context, path: item.path!, title: item.title);
+                    break;
                   case 'external':
                     n.openExternally(item);
                     break;
@@ -560,6 +577,10 @@ class _DoneTile extends ConsumerWidget {
                 }
               },
               itemBuilder: (_) => const [
+                PopupMenuItem(value: 'share', child: Text('مشاركة')),
+                PopupMenuItem(value: 'rename', child: Text('إعادة تسمية')),
+                PopupMenuItem(value: 'trim', child: Text('قص')),
+                PopupMenuItem(value: 'ringtone', child: Text('تعيين كنغمة رنين')),
                 PopupMenuItem(value: 'external', child: Text('فتح في تطبيق آخر')),
                 PopupMenuItem(value: 'vault', child: Text('نقل إلى الخزنة')),
                 PopupMenuItem(value: 'collection', child: Text('إضافة إلى مجموعة')),
