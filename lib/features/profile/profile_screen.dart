@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
+import '../../core/player/play.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/brand_icons.dart';
 import '../../core/widgets/components.dart';
@@ -178,7 +179,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
             ),
             for (final d in recent)
               InkWell(
-                onTap: () => _native.invokeMethod('play', {'uri': d.path, 'audio': d.audio}),
+                onTap: d.path == null ? null : () => playMedia(uri: d.path!, audio: d.audio),
                 child: Padding(
                   padding: const EdgeInsets.symmetric(horizontal: Sp.lg, vertical: Sp.sm),
                   child: Row(children: [

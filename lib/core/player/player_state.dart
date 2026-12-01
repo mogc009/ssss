@@ -5,8 +5,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 @immutable
 class PlayerSnapshot {
-  final bool active, playing, buffering, hasNext, hasPrev, shuffle;
-  final String uri, title;
+  final bool active, playing, buffering, hasNext, hasPrev, shuffle, stream;
+  final String uri, title, art, artist, error;
   final int pos, dur, index, count, repeat, sleepLeft;
   final double speed;
   const PlayerSnapshot({
@@ -25,6 +25,10 @@ class PlayerSnapshot {
     this.repeat = 0,
     this.sleepLeft = 0,
     this.speed = 1,
+    this.stream = false,
+    this.art = '',
+    this.artist = '',
+    this.error = '',
   });
 
   factory PlayerSnapshot.fromMap(Map m) => PlayerSnapshot(
@@ -43,6 +47,10 @@ class PlayerSnapshot {
         repeat: (m['repeat'] as num?)?.toInt() ?? 0,
         sleepLeft: (m['sleepLeft'] as num?)?.toInt() ?? 0,
         speed: (m['speed'] as num?)?.toDouble() ?? 1,
+        stream: m['stream'] == true,
+        art: (m['art'] ?? '').toString(),
+        artist: (m['artist'] ?? '').toString(),
+        error: (m['error'] ?? '').toString(),
       );
 
   double get progress => dur <= 0 ? 0 : (pos / dur).clamp(0.0, 1.0).toDouble();
@@ -64,7 +72,11 @@ class PlayerSnapshot {
       o.count == count &&
       o.repeat == repeat &&
       o.sleepLeft == sleepLeft &&
-      o.speed == speed;
+      o.speed == speed &&
+      o.stream == stream &&
+      o.art == art &&
+      o.artist == artist &&
+      o.error == error;
 
   @override
   int get hashCode => Object.hash(active, playing, uri, pos, dur, index, count, repeat, speed, shuffle, sleepLeft);
@@ -89,7 +101,10 @@ class PlayerNotifier extends StateNotifier<PlayerSnapshot> with WidgetsBindingOb
 
   void _start() {
     _timer?.cancel();
-    _timer = Timer.periodic(const Duration(milliseconds: 500), (_) => refresh());
+    _timer = Timer.periodic(const Duration(milliseconds: 500), (t) {
+      // Nothing loaded: look only every second and a half.
+      if (state.active || t.tick % 3 == 0) refresh();
+    });
     refresh();
   }
 
@@ -133,6 +148,7 @@ class PlayerNotifier extends StateNotifier<PlayerSnapshot> with WidgetsBindingOb
   Future<void> setShuffle(bool v) => _op('shuffle', {'value': v});
   Future<void> cycleRepeat() => _op('repeat', {'value': (state.repeat + 1) % 3}); // off -> one -> all
   Future<void> stop() => _op('stop');
+  Future<void> retry() => _op('retry');
   Future<void> sleepIn(int minutes) => _op('sleep', {'minutes': minutes});
 
   Future<List<QueueEntry>> queue() async {

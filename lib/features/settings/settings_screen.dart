@@ -6,6 +6,7 @@ import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../vault/vault_screen.dart';
 import 'download_options.dart';
+import 'storage_screen.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -13,11 +14,12 @@ class SettingsScreen extends ConsumerStatefulWidget {
   ConsumerState<SettingsScreen> createState() => _SettingsScreenState();
 }
 
-class _SettingsScreenState extends ConsumerState<SettingsScreen> {
+class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBindingObserver {
   bool _updating = false;
   bool _testing = false;
   bool _appUpdating = false;
   Map<dynamic, dynamic> _opts = {};
+  Map<String, bool> _perms = {};
 
   static const _qualityLabels = {
     'best': 'أعلى جودة متاحة',
@@ -32,7 +34,39 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadOpts();
+    _loadPerms();
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  // Coming back from a system settings page: show the new state.
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) _loadPerms();
+  }
+
+  Future<void> _loadPerms() async {
+    try {
+      final m = await NativeOptions.channel.invokeMapMethod<String, bool>('permissions');
+      if (mounted && m != null) setState(() => _perms = m);
+    } catch (_) {}
+  }
+
+  Widget _permission(String key, String title, String subtitle, IconData icon) {
+    final on = _perms[key] == true;
+    return VkCell(
+      leading: _icon(icon),
+      title: title,
+      subtitle: subtitle,
+      trailing: on ? Icon(Icons.check_circle_rounded, color: context.vk.success) : Text('تفعيل', style: context.tt.labelLarge?.copyWith(color: context.vk.accent)),
+      onTap: () => _opt('openSettings', key),
+    );
   }
 
   Future<void> _loadOpts() async {
@@ -146,6 +180,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final rate = (_opts['rate'] as int?) ?? 0;
     final tree = _opts['tree']?.toString();
     final hasCookies = _opts['cookies'] == true;
+    final connections = (_opts['connections'] as int?) ?? 8;
     final qualityMap = Map<String, String>.from(_qualityLabels);
 
     return Column(children: [
@@ -176,11 +211,30 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
             VkCell(
               leading: _icon(Icons.layers_rounded),
               title: 'عدد التحميلات المتزامنة',
+              subtitle: 'لحد 8 مع بعض',
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 IconButton(icon: const Icon(Icons.remove_circle_outline_rounded), onPressed: () => n.setMaxConcurrent(s.maxConcurrent - 1)),
                 Text('${s.maxConcurrent}', style: context.tt.titleSmall),
                 IconButton(icon: const Icon(Icons.add_circle_outline_rounded), onPressed: () => n.setMaxConcurrent(s.maxConcurrent + 1)),
               ]),
+            ),
+            VkCell(
+              leading: _icon(Icons.rocket_launch_rounded),
+              title: 'تسريع التحميل',
+              subtitle: '$connections اتصالات لكل ملف',
+              trailing: _chev(),
+              onTap: () async {
+                final r = await _pick('اتصالات لكل ملف',
+                    const {'1': '1 · نت ضعيف', '4': '4 · متوازن', '8': '8 · سريع', '16': '16 · أقصى سرعة'}, '$connections');
+                if (r != null) _opt('connections', int.parse(r));
+              },
+            ),
+            VkCell(
+              leading: _icon(Icons.autorenew_rounded),
+              title: 'إعادة المحاولة تلقائيًا',
+              subtitle: 'لو النت قطع يكمّل لوحده',
+              trailing: Switch(value: _opts['autoRetry'] != false, onChanged: (v) => _opt('autoRetry', v)),
+              onTap: () => _opt('autoRetry', _opts['autoRetry'] == false),
             ),
             VkCell(
               leading: _icon(Icons.wifi_rounded),
@@ -245,6 +299,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
               subtitle: hasCookies ? 'ملف الجلسة موجود' : 'للمحتوى اللي حسابك يقدر يفتحه (صيغة Netscape)',
               trailing: hasCookies ? IconButton(icon: const Icon(Icons.delete_outline_rounded), tooltip: 'حذف', onPressed: () => _opt('clearCookies')) : _chev(),
               onTap: () => _opt('cookies'),
+            ),
+          ]),
+          VkGroup(header: 'الصلاحيات', children: [
+            _permission('notifications', 'الإشعارات', 'متابعة التحميل والتحكم في التشغيل', Icons.notifications_active_rounded),
+            _permission('battery', 'العمل في الخلفية', 'استثني ibetoo من توفير البطارية عشان التحميل والصوت مايقفوش', Icons.battery_charging_full_rounded),
+            _permission('install', 'تثبيت التحديثات', 'مطلوبة لتحديث التطبيق من جواه', Icons.install_mobile_rounded),
+          ]),
+          VkGroup(header: 'المساحة', children: [
+            VkCell(
+              leading: _icon(Icons.cleaning_services_rounded),
+              title: 'مساحة التطبيق وتنظيفها',
+              subtitle: 'اعرف إيه اللي واخد مساحة واحذف المؤقت',
+              trailing: _chev(),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const StorageScreen())),
             ),
           ]),
           VkGroup(header: 'الأمان', children: [

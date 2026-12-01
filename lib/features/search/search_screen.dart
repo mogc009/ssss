@@ -7,6 +7,11 @@ import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../browser/browser_screen.dart';
 import '../formats/format_sheet.dart';
+import '../player/listen.dart';
+
+/// Another tab can ask the search page to look something up.
+final ValueNotifier<String?> searchRequest = ValueNotifier<String?>(null);
+void openSearch(String query) => searchRequest.value = query;
 
 /// One box for everything: type words to search, paste a media link to download it,
 /// or type a site address to open it in the in-app browser.
@@ -38,11 +43,21 @@ class _SearchScreenState extends State<SearchScreen> {
       if (mounted) setState(() {});
     });
     _loadRecent();
+    searchRequest.addListener(_onSearchRequest);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onSearchRequest());
+  }
+
+  void _onSearchRequest() {
+    final q = searchRequest.value;
+    if (q == null || !mounted) return;
+    searchRequest.value = null;
+    _go(q);
   }
 
   @override
   void dispose() {
     _debounce?.cancel();
+    searchRequest.removeListener(_onSearchRequest);
     _c.dispose();
     _focus.dispose();
     super.dispose();
@@ -311,7 +326,7 @@ class _SearchScreenState extends State<SearchScreen> {
           child: Padding(
             padding: const EdgeInsets.symmetric(horizontal: Sp.lg, vertical: Sp.sm),
             child: Row(children: [
-              MediaThumb(url: it.thumbnail, width: 128, height: 72, badge: d.isEmpty ? null : d),
+              MediaThumb(url: it.thumbnail, width: 116, height: 66, badge: d.isEmpty ? null : d),
               const SizedBox(width: Sp.md),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -323,6 +338,12 @@ class _SearchScreenState extends State<SearchScreen> {
                 ]),
               ),
               IconButton(
+                tooltip: 'استماع صوت فقط',
+                icon: Icon(Icons.headphones_rounded, color: vk.textSecondary),
+                onPressed: () => showListenSheet(context, it.url, title: it.title),
+              ),
+              IconButton(
+                tooltip: 'تحميل',
                 icon: Icon(Icons.download_rounded, color: vk.accent),
                 onPressed: () => showFormatSheet(context, it.url, seed: it),
               ),

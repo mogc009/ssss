@@ -13,7 +13,7 @@ class AppSettings {
 
   const AppSettings({
     this.themeMode = ThemeMode.dark,
-    this.maxConcurrent = 2,
+    this.maxConcurrent = 3,
     this.wifiOnly = false,
     this.quality = '720',
     this.quickShare = false,
@@ -52,7 +52,7 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     final tm = p.getString('theme_mode');
     state = AppSettings(
       themeMode: ThemeMode.values.firstWhere((m) => m.name == tm, orElse: () => ThemeMode.dark),
-      maxConcurrent: p.getInt('max_concurrent') ?? 2,
+      maxConcurrent: p.getInt('max_concurrent') ?? 3,
       wifiOnly: p.getBool('wifi_only') ?? false,
       quality: p.getString('quality') ?? '720',
       quickShare: p.getBool('quick_share') ?? false,
@@ -67,7 +67,7 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
   }
 
   Future<void> setMaxConcurrent(int v) async {
-    state = state.copyWith(maxConcurrent: v.clamp(1, 4));
+    state = state.copyWith(maxConcurrent: v.clamp(1, 8));
     (await SharedPreferences.getInstance()).setInt('max_concurrent', state.maxConcurrent);
   }
 

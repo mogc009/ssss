@@ -48,6 +48,15 @@ void main() {
     expect(info.items.last.video, isTrue);
   });
 
+  test('explains links that cannot be analysed', () {
+    expect(checkLink('').ok, isFalse);
+    expect(checkLink('كلام عادي').problem?.canSearch, isTrue);
+    expect(checkLink('https://abc').ok, isFalse);
+    expect(checkLink('https://www.youtube.com/').problem?.canBrowse, isTrue);
+    expect(checkLink('youtu.be/abc').url, 'https://youtu.be/abc');
+    expect(checkLink('شوف https://example.com/v/1').ok, isTrue);
+  });
+
   test('failure kinds and update messages', () {
     expect(failKind('OSError: No space left on device'), FailKind.space);
     expect(failKind('ERROR: Requested format is not available'), FailKind.format);

@@ -30,6 +30,21 @@ class MainActivity : FlutterActivity() {
     private val runtime by lazy { DownloadRuntime.get(this) }
     private var picker:MethodChannel.Result?=null
     private val prefs by lazy { getSharedPreferences("queue",MODE_PRIVATE) }
+    override fun onCreate(savedInstanceState:android.os.Bundle?) {
+        super.onCreate(savedInstanceState)
+        preferSmoothDisplay()
+    }
+    /** Asks for the highest refresh rate at the current resolution (90/120 Hz screens scroll much smoother). */
+    @Suppress("DEPRECATION")
+    private fun preferSmoothDisplay() {
+        runCatching {
+            val display=windowManager.defaultDisplay
+            val current=display.mode
+            val best=display.supportedModes.filter { it.physicalWidth==current.physicalWidth && it.physicalHeight==current.physicalHeight }
+                .maxByOrNull { it.refreshRate } ?: return
+            window.attributes=window.attributes.apply { preferredDisplayModeId=best.modeId }
+        }
+    }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
         if(requestCode !in 5701..5704) return
@@ -131,6 +146,40 @@ class MainActivity : FlutterActivity() {
                     startActivity(intent); result.success(null)
                 }
                 "player" -> result.success(PlayerBridge.handle(call.argument<String>("op")!!,call))
+                "playAudio" -> {
+                    PlayerBridge.load(this,call.argument<String>("uri")!!,call.argument<List<Map<String,Any?>>>("queue"),
+                        call.argument<Number>("start")?.toLong() ?: -1L)
+                    result.success(null)
+                }
+                "streamInfo" -> runtime.background(result) { runtime.streamInfo(call.argument<String>("url")!!,call.argument<Boolean>("saver")==true) }
+                "bulk" -> { runtime.bulk(call.argument<List<String>>("ids")!!,call.argument<String>("op")!!); result.success(null) }
+                "prioritize" -> { runtime.prioritize(call.argument<String>("id")!!); result.success(null) }
+                "saveImage" -> runtime.background(result) { runtime.saveImage(call.argument<String>("url")!!,call.argument<String>("referer") ?: "") }
+                "storageUsage" -> { val ids=runtime.jobIds(); runtime.background(result) { runtime.storageUsage(ids) } }
+                "cleanStorage" -> { val ids=runtime.jobIds(); runtime.background(result) { runtime.cleanStorage(ids) } }
+                "connections" -> { prefs.edit().putInt("connections",(call.arguments as Int).coerceIn(1,16)).apply(); result.success(true) }
+                "autoRetry" -> { prefs.edit().putBoolean("autoRetry",call.arguments as Boolean).apply(); result.success(true) }
+                "permissions" -> {
+                    val power=getSystemService(android.os.PowerManager::class.java)
+                    val notifications=Build.VERSION.SDK_INT<33 || checkSelfPermission("android.permission.POST_NOTIFICATIONS")==PackageManager.PERMISSION_GRANTED
+                    result.success(mapOf("notifications" to notifications,"battery" to (power?.isIgnoringBatteryOptimizations(packageName)==true),
+                        "install" to packageManager.canRequestPackageInstalls()))
+                }
+                "openSettings" -> {
+                    val own=Uri.parse("package:"+packageName)
+                    val intent=when(call.arguments as String) {
+                        "battery" -> Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)
+                        "notifications" -> Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,packageName)
+                        "install" -> Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,own)
+                        else -> Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,own)
+                    }
+                    runCatching { startActivity(intent) }.onFailure { startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS,own)) }
+                    result.success(null)
+                }
+                "shareText" -> {
+                    val send=Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT,call.arguments as String)
+                    startActivity(Intent.createChooser(send,null)); result.success(null)
+                }
                 "storage" -> {
                     val st=android.os.StatFs(android.os.Environment.getExternalStorageDirectory().path)
                     result.success(mapOf("free" to st.availableBytes,"total" to st.totalBytes))
@@ -171,7 +220,7 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     }
                 }
-                "options" -> result.success(mapOf("abi" to (Build.SUPPORTED_ABIS.firstOrNull() ?: ""),"rate" to prefs.getInt("rate",0),"subs" to prefs.getBoolean("subs",false),"tree" to prefs.getString("tree",null),"cookies" to File(filesDir,"cookies.txt").isFile))
+                "options" -> result.success(mapOf("connections" to prefs.getInt("connections",8),"autoRetry" to prefs.getBoolean("autoRetry",true),"abi" to (Build.SUPPORTED_ABIS.firstOrNull() ?: ""),"rate" to prefs.getInt("rate",0),"subs" to prefs.getBoolean("subs",false),"tree" to prefs.getString("tree",null),"cookies" to File(filesDir,"cookies.txt").isFile))
                 "rate" -> { prefs.edit().putInt("rate",(call.arguments as Int).coerceIn(0,100000)).apply(); result.success(true) }
                 "subs" -> { prefs.edit().putBoolean("subs",call.arguments as Boolean).apply(); result.success(true) }
                 "clearCookies" -> { File(filesDir,"cookies.txt").delete(); result.success(true) }

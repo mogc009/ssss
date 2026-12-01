@@ -2,9 +2,13 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
 import '../../core/engine/engine.dart';
+import '../../core/player/play.dart';
 import '../../core/settings/settings_provider.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
+import '../../core/widgets/effects.dart';
+import '../browser/browser_screen.dart';
+import '../player/listen.dart';
 import '../collections/collections_provider.dart';
 import '../collections/collections_screen.dart';
 import '../downloads/downloads_provider.dart';
@@ -33,11 +37,14 @@ bool _isPlaylistUrl(String u) {
 bool _hasList(String u) => u.toLowerCase().contains('list=');
 
 const _playlistOptions = <DownloadOption>[
+  DownloadOption('أعلى جودة', false, 'bv*+ba/b'),
   DownloadOption('1080p', false, 'bv*[height<=1080]+ba/b[height<=1080]/b', null, 1080),
   DownloadOption('720p', false, 'bv*[height<=720]+ba/b[height<=720]/b', null, 720),
   DownloadOption('480p', false, 'bv*[height<=480]+ba/b[height<=480]/b', null, 480),
   DownloadOption('360p', false, 'bv*[height<=360]+ba/b[height<=360]/b', null, 360),
+  DownloadOption('M4A · سريع', true, 'ba[ext=m4a]/ba/b', null, null, 'm4a', 0),
   DownloadOption('MP3 · 128K', true, 'ba/b', null, null, 'mp3', 128),
+  DownloadOption('MP3 · 320K', true, 'ba/b', null, null, 'mp3', 320),
 ];
 
 String _noteFor(DownloadOption o) {
@@ -79,7 +86,10 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
   int? _cap; // size cap (bytes) chosen from a preset
   String? _preset;
   final _excluded = <int>{};
-  int _plQuality = 1;
+  int _plQuality = 2; // 720p
+  final _name = TextEditingController();
+  bool _advanced = false;
+  bool? _subs;
   final _picked = <int>{};
   VideoPlayerController? _vc;
   bool _previewing = false;
@@ -100,6 +110,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
   @override
   void dispose() {
     _vc?.dispose();
+    _name.dispose();
     super.dispose();
   }
 
@@ -297,6 +308,8 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
         url: widget.url,
         thumbnail: info?.thumbnail ?? seed?.thumbnail,
         option: opt,
+        name: _name.text.trim(),
+        subs: _subs,
       );
       if (widget.replaceId != null) await n.forget(widget.replaceId!);
       if (id != null && info == null) {
@@ -348,6 +361,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
     final multi = info != null && info.items.length > 1;
 
     final body = <Widget>[
+      if (_hasList(widget.url)) _playlistBanner(),
       _previewArea(),
       Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
         GestureDetector(
@@ -443,6 +457,91 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
               ),
             ),
     );
+  }
+
+  void _openPlaylist() => setState(() {
+        _playlistMode = true;
+        _playlist = Engine.playlist(widget.url);
+      });
+
+  Widget _playlistBanner() {
+    final vk = context.vk;
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Sp.md),
+      child: Material(
+        color: vk.primaryTint,
+        borderRadius: BorderRadius.circular(Rd.xl),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(Rd.xl),
+          onTap: _openPlaylist,
+          child: Padding(
+            padding: const EdgeInsets.all(Sp.md),
+            child: Row(children: [
+              Icon(Icons.playlist_play_rounded, color: vk.accent, size: 30),
+              const SizedBox(width: Sp.md),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text('تحميل قائمة التشغيل كاملة', style: context.tt.labelLarge),
+                  Text('الفيديو ده جزء من قائمة · حمّلها كلها ورا بعض', style: context.tt.bodySmall),
+                ]),
+              ),
+              Icon(Icons.chevron_left_rounded, color: vk.accent),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _advancedOptions() {
+    final vk = context.vk;
+    final subs = _subs ?? false;
+    return Column(children: [
+      InkWell(
+        borderRadius: BorderRadius.circular(Rd.lg),
+        onTap: () => setState(() => _advanced = !_advanced),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: Sp.md),
+          child: Row(children: [
+            Icon(Icons.tune_rounded, size: 20, color: vk.textSecondary),
+            const SizedBox(width: Sp.sm),
+            Expanded(child: Text('خيارات متقدمة', style: context.tt.labelLarge)),
+            AnimatedRotation(
+              turns: _advanced ? 0.5 : 0,
+              duration: const Duration(milliseconds: 220),
+              child: Icon(Icons.keyboard_arrow_down_rounded, color: vk.textSecondary),
+            ),
+          ]),
+        ),
+      ),
+      AnimatedSize(
+        duration: const Duration(milliseconds: 220),
+        alignment: Alignment.topCenter,
+        child: !_advanced
+            ? const SizedBox(width: double.infinity)
+            : Column(children: [
+                TextField(
+                  controller: _name,
+                  maxLength: 60,
+                  decoration: const InputDecoration(labelText: 'اسم الملف (اختياري)', counterText: ''),
+                ),
+                SwitchListTile(
+                  contentPadding: EdgeInsets.zero,
+                  title: const Text('تضمين الترجمة العربية والإنجليزية'),
+                  subtitle: Text(_subs == null ? 'حسب الإعدادات' : (subs ? 'مفعّلة لهذا التحميل' : 'متوقفة لهذا التحميل')),
+                  value: subs,
+                  onChanged: (v) => setState(() => _subs = v),
+                ),
+              ]),
+      ),
+    ]);
+  }
+
+  /// Closes this sheet and offers audio-only streaming for the same link.
+  void _listen(String title) {
+    Navigator.pop(context);
+    final root = navigatorKey.currentContext;
+    if (root != null) showListenSheet(root, widget.url, title: title.isEmpty ? null : title);
   }
 
   Widget _optionsSkeleton() => const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -555,19 +654,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
             ]),
           ),
         ),
-      if (_hasList(widget.url))
-        Padding(
-          padding: const EdgeInsets.only(bottom: Sp.sm),
-          child: VkButton(
-            label: 'تحميل قائمة التشغيل كاملة',
-            icon: Icons.queue_music_rounded,
-            mode: VkButtonMode.secondary,
-            onPressed: () => setState(() {
-              _playlistMode = true;
-              _playlist = Engine.playlist(widget.url);
-            }),
-          ),
-        ),
+      _advancedOptions(),
       const SizedBox(height: Sp.sm),
     ];
   }
@@ -723,6 +810,14 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
             thumbnail: thumb,
           ),
         ),
+        if (info == null || info.items.isEmpty) ...[
+          const SizedBox(width: Sp.xs),
+          IconButton.filledTonal(
+            tooltip: 'استماع صوت فقط من غير تحميل',
+            icon: const Icon(Icons.headphones_rounded),
+            onPressed: () => _listen(title),
+          ),
+        ],
         const SizedBox(width: Sp.md),
         Expanded(
           child: AnimatedSwitcher(
@@ -761,7 +856,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
         if (snap.hasError) {
           return Padding(
             padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.sm, Sp.lg, Sp.lg),
-            child: SingleChildScrollView(child: _errorBody(snap.error!, () => setState(() => _playlist = Engine.playlist(widget.url)))),
+            child: SingleChildScrollView(child: _errorBody(snap.error!, _openPlaylist)),
           );
         }
         final pl = snap.data!;
@@ -771,47 +866,78 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
         final chosen = pl.entries.length - _excluded.length;
         return Column(mainAxisSize: MainAxisSize.min, children: [
           Flexible(
-            child: ListView(shrinkWrap: true, padding: const EdgeInsets.symmetric(horizontal: Sp.lg), children: [
-              Row(children: [
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.lg)),
-                  child: Icon(Icons.queue_music_rounded, color: vk.accent),
-                ),
-                const SizedBox(width: Sp.md),
-                Expanded(
-                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                    Text(pl.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.titleSmall),
-                    Text('${pl.entries.length} عنصر', style: context.tt.bodySmall),
+            child: CustomScrollView(shrinkWrap: true, slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: Sp.lg),
+                sliver: SliverList(
+                  delegate: SliverChildListDelegate([
+                    Row(children: [
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.lg)),
+                        child: Icon(Icons.queue_music_rounded, color: vk.accent),
+                      ),
+                      const SizedBox(width: Sp.md),
+                      Expanded(
+                        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                          Text(pl.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.titleSmall),
+                          Text('${pl.entries.length} عنصر · بيتحملوا بالترتيب وتقدر تكمّلهم في أي وقت', style: context.tt.bodySmall),
+                        ]),
+                      ),
+                    ]),
+                    const SizedBox(height: Sp.lg),
+                    Wrap(spacing: Sp.sm, runSpacing: Sp.sm, children: [
+                      for (var i = 0; i < _playlistOptions.length; i++)
+                        VkChip(
+                          label: _playlistOptions[i].label,
+                          icon: _playlistOptions[i].audio ? Icons.music_note_rounded : Icons.videocam_rounded,
+                          selected: i == _plQuality,
+                          onTap: () => setState(() => _plQuality = i),
+                        ),
+                    ]),
+                    const SizedBox(height: Sp.sm),
+                    Row(children: [
+                      Expanded(child: Text('محدد $chosen من ${pl.entries.length}', style: context.tt.labelMedium)),
+                      TextButton(onPressed: () => _pickRange(pl.entries.length), child: const Text('من - إلى')),
+                      TextButton(
+                        onPressed: () => setState(() {
+                          if (_excluded.isEmpty) {
+                            _excluded.addAll(List<int>.generate(pl.entries.length, (i) => i));
+                          } else {
+                            _excluded.clear();
+                          }
+                        }),
+                        child: Text(_excluded.isEmpty ? 'إلغاء الكل' : 'تحديد الكل'),
+                      ),
+                    ]),
                   ]),
                 ),
-              ]),
-              const SizedBox(height: Sp.lg),
-              Wrap(spacing: Sp.sm, runSpacing: Sp.sm, children: [
-                for (var i = 0; i < _playlistOptions.length; i++)
-                  VkChip(
-                    label: _playlistOptions[i].label,
-                    icon: _playlistOptions[i].audio ? Icons.music_note_rounded : Icons.videocam_rounded,
-                    selected: i == _plQuality,
-                    onTap: () => setState(() => _plQuality = i),
-                  ),
-              ]),
-              const SizedBox(height: Sp.md),
-              for (var i = 0; i < pl.entries.length; i++)
-                CheckboxListTile(
-                  dense: true,
-                  contentPadding: EdgeInsets.zero,
-                  title: Text(pl.entries[i].title, maxLines: 2, overflow: TextOverflow.ellipsis),
-                  value: !_excluded.contains(i),
-                  onChanged: (v) => setState(() {
-                    if (v == true) {
-                      _excluded.remove(i);
-                    } else {
-                      _excluded.add(i);
-                    }
-                  }),
+              ),
+              SliverPadding(
+                padding: const EdgeInsets.symmetric(horizontal: Sp.lg),
+                sliver: SliverList.builder(
+                  itemCount: pl.entries.length,
+                  itemBuilder: (_, i) {
+                    final e = pl.entries[i];
+                    final d = fmtDuration(e.duration);
+                    return CheckboxListTile(
+                      dense: true,
+                      contentPadding: EdgeInsets.zero,
+                      secondary: MediaThumb(url: e.thumbnail, width: 72, height: 42, badge: d.isEmpty ? null : d),
+                      title: Text('${i + 1}. ${e.title}', maxLines: 2, overflow: TextOverflow.ellipsis),
+                      value: !_excluded.contains(i),
+                      onChanged: (v) => setState(() {
+                        if (v == true) {
+                          _excluded.remove(i);
+                        } else {
+                          _excluded.add(i);
+                        }
+                      }),
+                    );
+                  },
                 ),
+              ),
             ]),
           ),
           Container(
@@ -835,18 +961,26 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
               const SizedBox(width: Sp.md),
               Expanded(
                 child: VkButton(
-                  label: 'تحميل المحدد ($chosen)',
+                  label: _busy ? 'جارٍ الإضافة…' : 'تحميل المحدد ($chosen)',
                   icon: Icons.download_rounded,
-                  onPressed: chosen == 0
+                  onPressed: chosen == 0 || _busy
                       ? null
                       : () async {
                           if (!await _wifiOk() || !mounted) return;
-                          final n = ref.read(downloadsProvider.notifier);
-                          final count = await n.enqueueMany(
-                            [for (var i = 0; i < pl.entries.length; i++) if (!_excluded.contains(i)) pl.entries[i]],
-                            _playlistOptions[_plQuality],
-                          );
-                          _done('تمت إضافة $count عنصر جديد');
+                          setState(() => _busy = true);
+                          try {
+                            final n = ref.read(downloadsProvider.notifier);
+                            final count = await n.enqueueMany(
+                              [for (var i = 0; i < pl.entries.length; i++) if (!_excluded.contains(i)) pl.entries[i]],
+                              _playlistOptions[_plQuality],
+                              group: pl.title,
+                            );
+                            _done(count == 0 ? 'العناصر دي موجودة بالفعل في التحميلات' : 'تمت إضافة $count عنصر · تابعهم من التحميلات');
+                          } catch (e) {
+                            _snack(friendlyError(e));
+                          } finally {
+                            if (mounted) setState(() => _busy = false);
+                          }
                         },
                 ),
               ),
@@ -857,28 +991,93 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
     );
   }
 
-  Widget _errorBody(Object e, VoidCallback? retry) {
-    final vk = context.vk;
-    return Column(mainAxisSize: MainAxisSize.min, children: [
-      Icon(Icons.error_outline_rounded, size: 40, color: vk.danger),
-      const SizedBox(height: Sp.sm),
-      Text(friendlyError(e), textAlign: TextAlign.center, style: context.tt.titleSmall),
-      const SizedBox(height: Sp.sm),
-      Container(
-        width: double.infinity,
-        padding: const EdgeInsets.all(Sp.md),
-        decoration: BoxDecoration(color: vk.surfaceAlt, borderRadius: BorderRadius.circular(Rd.lg)),
-        child: SelectableText(
-          rawError(e),
-          maxLines: 6,
-          textDirection: TextDirection.ltr,
-          style: context.tt.bodySmall?.copyWith(fontSize: 11),
+  /// Selects a continuous range, handy for long courses and series.
+  Future<void> _pickRange(int total) async {
+    var range = RangeValues(1, total.toDouble());
+    if (total < 2) return;
+    final picked = await showDialog<RangeValues>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setLocal) => AlertDialog(
+          title: Text('من ${range.start.round()} إلى ${range.end.round()}'),
+          content: RangeSlider(
+            min: 1,
+            max: total.toDouble(),
+            divisions: total - 1,
+            values: range,
+            labels: RangeLabels('${range.start.round()}', '${range.end.round()}'),
+            onChanged: (v) => setLocal(() => range = v),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('إلغاء')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, range), child: const Text('تحديد')),
+          ],
         ),
       ),
-      if (retry != null) ...[
-        const SizedBox(height: Sp.lg),
-        VkButton(label: 'إعادة المحاولة', mode: VkButtonMode.secondary, onPressed: retry),
-      ],
-    ]);
+    );
+    if (picked == null || !mounted) return;
+    setState(() {
+      _excluded.clear();
+      for (var i = 0; i < total; i++) {
+        if (i + 1 < picked.start.round() || i + 1 > picked.end.round()) _excluded.add(i);
+      }
+    });
+  }
+
+  Widget _errorBody(Object e, VoidCallback? retry) {
+    final vk = context.vk;
+    return FadeSlideIn(
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Container(
+          width: 76,
+          height: 76,
+          decoration: BoxDecoration(color: vk.danger.withAlpha(30), shape: BoxShape.circle),
+          child: Icon(Icons.link_off_rounded, size: 38, color: vk.danger),
+        ),
+        const SizedBox(height: Sp.md),
+        Text(friendlyError(e), textAlign: TextAlign.center, style: context.tt.titleMedium),
+        const SizedBox(height: Sp.xs),
+        Text(_hostOf(widget.url), textDirection: TextDirection.ltr, style: context.tt.bodySmall),
+        const SizedBox(height: Sp.md),
+        Container(
+          width: double.infinity,
+          padding: const EdgeInsets.all(Sp.md),
+          decoration: BoxDecoration(color: vk.surfaceAlt, borderRadius: BorderRadius.circular(Rd.xl)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text('جرّب كده:', style: context.tt.labelLarge),
+            for (final tip in problemTips(e))
+              Padding(
+                padding: const EdgeInsets.only(top: Sp.sm),
+                child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Icon(Icons.check_circle_outline_rounded, size: 18, color: vk.accent),
+                  const SizedBox(width: Sp.sm),
+                  Expanded(child: Text(tip, style: context.tt.bodyMedium)),
+                ]),
+              ),
+          ]),
+        ),
+        ExpansionTile(
+          tilePadding: EdgeInsets.zero,
+          shape: const Border(),
+          title: Text('تفاصيل تقنية', style: context.tt.labelMedium?.copyWith(color: vk.textSecondary)),
+          children: [
+            SelectableText(rawError(e), maxLines: 8, textDirection: TextDirection.ltr, style: context.tt.bodySmall?.copyWith(fontSize: 11)),
+          ],
+        ),
+        const SizedBox(height: Sp.sm),
+        if (retry != null) VkButton(label: 'إعادة المحاولة', icon: Icons.refresh_rounded, onPressed: retry),
+        const SizedBox(height: Sp.sm),
+        VkButton(
+          label: 'افتحه في المتصفح',
+          icon: Icons.public_rounded,
+          mode: VkButtonMode.secondary,
+          onPressed: () {
+            final url = widget.url;
+            Navigator.pop(context);
+            openInBrowser(url);
+          },
+        ),
+      ]),
+    );
   }
 }

@@ -3,9 +3,12 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
 import '../../core/engine/links.dart';
+import '../../core/player/play.dart';
+import '../../core/widgets/effects.dart';
+import 'link_problem_card.dart';
 import '../../core/settings/settings_provider.dart';
 import '../browser/browser_screen.dart';
-import '../collections/collections_screen.dart';
+import '../search/search_screen.dart';
 import '../whatsapp/status_screen.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/brand_icons.dart';
@@ -24,6 +27,9 @@ class HomeScreen extends ConsumerStatefulWidget {
 class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObserver {
   final _c = TextEditingController();
   String? _clip, _dismissed;
+  LinkProblem? _problem;
+  String? _problemUrl;
+  int _problemCount = 0;
   static const share = MethodChannel('ibetoo/share');
   String? extract(String? text) => extractMediaLink(text);
   Future<void> _consumeShare() async {
@@ -98,18 +104,30 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     setState(() => _clip = link == _dismissed ? null : link);
   }
 
-  void _analyze(String url) {
-    final u = extract(url);
-    if (u == null) return;
+  /// Checks the text first, so a wrong link gets a clear explanation instead of a long wait.
+  void _analyze(String text) {
+    final check = checkLink(text);
+    if (!check.ok) {
+      HapticFeedback.mediumImpact();
+      setState(() {
+        _problem = check.problem;
+        _problemUrl = check.url;
+        _problemCount++;
+      });
+      return;
+    }
+    setState(() => _problem = null);
     FocusScope.of(context).unfocus();
-    showFormatSheet(context, u);
+    showFormatSheet(context, check.url!);
   }
 
   @override
   Widget build(BuildContext context) {
     final vk = context.vk;
     final top = MediaQuery.of(context).padding.top;
-    final recent = ref.watch(downloadsProvider.select((l) => l.where((d) => d.status == DlStatus.done).take(4).toList()));
+    // Watch only the ids: progress ticks must not rebuild the whole page.
+    ref.watch(downloadsProvider.select((l) => l.where((d) => d.status == DlStatus.done).take(4).map((d) => d.id).join(',')));
+    final recent = ref.read(downloadsProvider).where((d) => d.status == DlStatus.done).take(4).toList();
 
     return ListView(padding: EdgeInsets.zero, children: [
       // ---- Hero header: brand, tagline and the link box ----
@@ -125,9 +143,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             Text('ibetoo', style: context.tt.titleLarge?.copyWith(fontWeight: FontWeight.w700)),
           ]),
           const SizedBox(height: Sp.xl),
-          Text('حمّل أي فيديو أو أغنية', style: context.tt.headlineMedium),
+          FadeSlideIn(child: Text('حمّل أي فيديو أو أغنية', style: context.tt.headlineMedium)),
           const SizedBox(height: Sp.xs),
-          Text('الصق الرابط وهنجهزلك كل الجودات', style: context.tt.bodyMedium?.copyWith(color: vk.textSecondary)),
+          FadeSlideIn(order: 1, child: Text('الصق رابط فيديو أو قائمة تشغيل كاملة', style: context.tt.bodyMedium?.copyWith(color: vk.textSecondary))),
           const SizedBox(height: Sp.lg),
           Container(
             padding: const EdgeInsets.all(Sp.sm),
@@ -142,6 +160,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 keyboardType: TextInputType.url,
                 textInputAction: TextInputAction.go,
                 onSubmitted: _analyze,
+                onChanged: (_) {
+                  if (_problem != null) setState(() => _problem = null);
+                },
                 style: context.tt.bodyLarge,
                 decoration: InputDecoration(
                   hintText: 'الصق الرابط هنا',
@@ -155,7 +176,9 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                     icon: Icon(Icons.content_paste_rounded, color: vk.accent),
                     onPressed: () async {
                       final d = await Clipboard.getData(Clipboard.kTextPlain);
-                      if (d?.text != null) _c.text = d!.text!.trim();
+                      if (d?.text == null || !mounted) return;
+                      _c.text = d!.text!.trim();
+                      setState(() => _problem = null);
                     },
                   ),
                 ),
@@ -164,6 +187,24 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
             ]),
           ),
         ]),
+      ),
+
+      // ---- Friendly explanation of a link that cannot be used ----
+      LinkProblemCard(
+        problem: _problem,
+        attempt: _problemCount,
+        onClose: () => setState(() => _problem = null),
+        onSearch: () {
+          final q = _c.text.trim();
+          setState(() => _problem = null);
+          openSearch(q);
+          widget.onGoTab(1);
+        },
+        onBrowse: () {
+          final url = _problemUrl;
+          setState(() => _problem = null);
+          if (url != null) openInBrowser(url);
+        },
       ),
 
       // ---- Clipboard banner ----
@@ -259,7 +300,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
               title: d.title,
               subtitle: d.label,
               titleLines: 1,
-              onTap: d.path == null ? null : () => DownloadsNotifier.channel.invokeMethod('play', {'uri': d.path, 'audio': d.audio}),
+              onTap: d.path == null ? null : () => playMedia(uri: d.path!, audio: d.audio),
               trailing: Icon(d.audio ? Icons.music_note_rounded : Icons.play_circle_fill_rounded, color: vk.accent),
             ),
         ]),
@@ -270,12 +311,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
 
   Widget _action(BuildContext context, IconData icon, String title, String sub, VoidCallback onTap) {
     final vk = context.vk;
-    return Material(
-      color: vk.surface,
-      borderRadius: BorderRadius.circular(Rd.xl),
-      child: InkWell(
+    return Pressable(
+      onTap: onTap,
+      child: Material(
+        color: vk.surface,
         borderRadius: BorderRadius.circular(Rd.xl),
-        onTap: onTap,
         child: Container(
           padding: const EdgeInsets.all(Sp.md),
           decoration: BoxDecoration(borderRadius: BorderRadius.circular(Rd.xl), border: Border.all(color: vk.separator, width: 0.8)),

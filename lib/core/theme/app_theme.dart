@@ -1,5 +1,6 @@
 import 'dart:ui' show FontFeature;
 import 'package:flutter/material.dart';
+import '../widgets/effects.dart';
 import 'vk_tokens.dart';
 
 /// Type scale: Display 32 / Large title 26 / Screen title 22 / Section 18 / Card 16 / Body 14 / Caption 12.
@@ -57,7 +58,8 @@ ThemeData buildTheme(Brightness b) {
     textTheme: vkTextTheme(vk),
     dividerColor: vk.separator,
     extensions: [vk],
-    splashFactory: InkRipple.splashFactory,
+    splashFactory: InkSparkle.splashFactory,
+    pageTransitionsTheme: const PageTransitionsTheme(builders: {TargetPlatform.android: SmoothPageTransitions()}),
     appBarTheme: AppBarTheme(backgroundColor: vk.bg, foregroundColor: vk.text, elevation: 0, scrolledUnderElevation: 0),
     bottomSheetTheme: BottomSheetThemeData(
       backgroundColor: vk.surface,

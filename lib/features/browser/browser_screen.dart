@@ -1,7 +1,14 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
+import '../../core/engine/engine.dart';
 import '../../core/theme/vk_tokens.dart';
-import '../formats/format_sheet.dart';
+import '../../core/widgets/components.dart';
+import '../../core/widgets/effects.dart';
+import 'browser_home.dart';
+import 'browser_store.dart';
+import 'detected_sheet.dart';
+import 'sniffer.dart';
 
 class SiteShortcut {
   final String id, name, url;
@@ -60,14 +67,25 @@ class BrowserScreen extends StatefulWidget {
 }
 
 class BrowserScreenState extends State<BrowserScreen> {
-  static const _ua =
+  static const _mobileUa =
       'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
+  static const _desktopUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
   late final WebViewController _wc;
+  final _store = BrowserStore();
   final _addr = TextEditingController();
   final _focus = FocusNode();
+  // Progress changes many times per page: it repaints only the bar, not the whole browser.
+  final _progress = ValueNotifier<int>(0);
+  final _media = <String, SniffedMedia>{};
   String? _url; // null = browser home
-  int _progress = 0;
+  String _title = '';
+  String? _failed;
   bool _loading = false;
+  bool _hasVideo = false;
+  bool _canForward = false;
+  Offset _fab = const Offset(16, 24); // distance from the end and bottom edges
+
+  String get _ua => _store.desktop ? _desktopUa : _mobileUa;
 
   @override
   void initState() {
@@ -75,30 +93,63 @@ class BrowserScreenState extends State<BrowserScreen> {
     _wc = WebViewController()
       ..setJavaScriptMode(JavaScriptMode.unrestricted)
       ..setBackgroundColor(Colors.white)
-      ..setUserAgent(_ua)
+      ..setUserAgent(_mobileUa)
+      ..addJavaScriptChannel('IbetooBridge', onMessageReceived: (m) => _onPageMessage(m.message))
       ..setNavigationDelegate(NavigationDelegate(
         onProgress: (p) {
-          if (mounted) setState(() => _progress = p);
+          if (!mounted) return;
+          _progress.value = p;
+          if (p >= 40 && p < 55) _inject();
         },
         onPageStarted: (u) {
-          if (mounted) setState(() => _loading = true);
+          if (!mounted) return;
+          setState(() {
+            _loading = true;
+            _failed = null;
+          });
+          chromeHidden.value = false;
           _onUrl(u);
         },
-        onPageFinished: (u) {
-          if (mounted) setState(() => _loading = false);
+        onPageFinished: (u) async {
+          if (!mounted) return;
+          setState(() => _loading = false);
           _onUrl(u);
+          _inject();
+          final title = await _wc.getTitle() ?? '';
+          final forward = await _wc.canGoForward();
+          if (!mounted) return;
+          setState(() {
+            _title = title;
+            _canForward = forward;
+          });
+          if (u.startsWith('http')) _store.visit(u, title);
         },
         onUrlChange: (c) {
           final u = c.url;
           if (u != null) _onUrl(u);
         },
+        onWebResourceError: (e) {
+          if (mounted && e.isForMainFrame == true) {
+            setState(() {
+              _failed = e.description;
+              _loading = false;
+            });
+          }
+        },
         onNavigationRequest: (r) {
           final uri = Uri.tryParse(r.url);
           if (uri == null) return NavigationDecision.prevent;
+          if (_store.blockAds && isAdHost(uri.host)) return NavigationDecision.prevent;
           if (uri.scheme == 'http' || uri.scheme == 'https' || uri.scheme == 'about') return NavigationDecision.navigate;
           return NavigationDecision.prevent; // intent:, vnd.youtube:, market: ...
         },
       ));
+    _focus.addListener(_onFocus);
+    _store.load().then((_) {
+      if (!mounted) return;
+      if (_store.desktop) _wc.setUserAgent(_desktopUa);
+      setState(() {});
+    });
     browserRequest.addListener(_onRequest);
     WidgetsBinding.instance.addPostFrameCallback((_) => _onRequest());
   }
@@ -106,9 +157,17 @@ class BrowserScreenState extends State<BrowserScreen> {
   @override
   void dispose() {
     browserRequest.removeListener(_onRequest);
+    _focus.removeListener(_onFocus);
     _addr.dispose();
     _focus.dispose();
+    _progress.dispose();
     super.dispose();
+  }
+
+  void _onFocus() {
+    if (!mounted) return;
+    if (_focus.hasFocus) chromeHidden.value = false;
+    setState(() {});
   }
 
   void _onRequest() {
@@ -118,11 +177,59 @@ class BrowserScreenState extends State<BrowserScreen> {
     if (mounted) _open(r.url);
   }
 
+  Future<void> _inject() async {
+    try {
+      await _wc.runJavaScript(kSnifferScript);
+    } catch (_) {
+      // The page may be navigating away; the next load injects again.
+    }
+  }
+
+  void _pausePage() {
+    _wc.runJavaScript("document.querySelectorAll('video,audio').forEach(function(m){m.pause()})").catchError((Object _) {});
+  }
+
+  void _onPageMessage(String message) {
+    if (!mounted || _url == null) return;
+    final data = decodeBridgeMessage(message);
+    if (data == null) return;
+    switch (data['type']) {
+      case 'scroll':
+        if (!_focus.hasFocus) chromeHidden.value = data['hide'] == true;
+        break;
+      case 'media':
+        final items = data['items'];
+        var changed = false;
+        if (items is List) {
+          for (final raw in items) {
+            final m = SniffedMedia.tryParse(raw);
+            if (m != null && _media.length < 300 && !_media.containsKey(m.url)) {
+              _media[m.url] = m;
+              changed = true;
+            }
+          }
+        }
+        final video = data['video'] == true;
+        if (changed || video != _hasVideo) setState(() => _hasVideo = video);
+        break;
+      case 'image':
+        final m = SniffedMedia.tryParse({'u': data['u'], 'k': 'i'});
+        if (m != null) _imageSheet(m);
+        break;
+    }
+  }
+
   void _onUrl(String u) {
     if (!mounted || u == 'about:blank' || u.isEmpty) return;
     if (_url != u) {
+      final samePage = _url != null && _url!.split('#').first == u.split('#').first;
       setState(() {
         _url = u;
+        if (!samePage) {
+          _media.clear();
+          _hasVideo = false;
+          _title = '';
+        }
         if (!_focus.hasFocus) _addr.text = u;
       });
     }
@@ -134,21 +241,42 @@ class BrowserScreenState extends State<BrowserScreen> {
     Uri? uri;
     if (RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*://').hasMatch(t)) {
       uri = Uri.tryParse(t);
+      if (uri != null && uri.scheme != 'http' && uri.scheme != 'https') uri = null;
     } else if (!t.contains(' ') && t.contains('.')) {
       uri = Uri.tryParse('https://$t');
     }
     final target = uri ?? Uri.https('www.google.com', '/search', {'q': t});
     FocusScope.of(context).unfocus();
+    chromeHidden.value = false;
+    _progress.value = 0;
     setState(() {
       _url = target.toString();
       _addr.text = _url!;
-      _progress = 0;
+      _failed = null;
+      _media.clear();
+      _hasVideo = false;
+      _title = '';
     });
     _wc.loadRequest(target);
   }
 
+  void _goHome() {
+    _pausePage();
+    chromeHidden.value = false;
+    setState(() {
+      _url = null;
+      _addr.clear();
+      _failed = null;
+      _loading = false;
+      _media.clear();
+      _hasVideo = false;
+    });
+    _wc.loadRequest(Uri.parse('about:blank'));
+  }
+
   /// Back inside the page when possible; false means "nothing left to go back to" (the host closes the browser).
   Future<bool> goBackIfPossible() async {
+    chromeHidden.value = false;
     if (_url == null) return false;
     if (await _wc.canGoBack()) {
       await _wc.goBack();
@@ -161,77 +289,287 @@ class BrowserScreenState extends State<BrowserScreen> {
     if (!await goBackIfPossible()) widget.onClose?.call();
   }
 
+  void _toast(String message) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+  }
+
+  Future<void> _menu(String action) async {
+    final url = _url;
+    switch (action) {
+      case 'home':
+        _goHome();
+        break;
+      case 'forward':
+        await _wc.goForward();
+        break;
+      case 'bookmark':
+        if (url == null) return;
+        await _store.toggleBookmark(url, _title);
+        if (mounted) setState(() {});
+        _toast(_store.bookmarked(url) ? 'اتحفظت الصفحة' : 'اتشالت من المحفوظات');
+        break;
+      case 'desktop':
+        await _store.setFlag('web_desktop', !_store.desktop);
+        await _wc.setUserAgent(_ua);
+        if (url != null) await _wc.reload();
+        if (mounted) setState(() {});
+        break;
+      case 'ads':
+        await _store.setFlag('web_block_ads', !_store.blockAds);
+        if (mounted) setState(() {});
+        break;
+      case 'copy':
+        if (url == null) return;
+        await Clipboard.setData(ClipboardData(text: url));
+        _toast('تم نسخ الرابط');
+        break;
+      case 'share':
+        if (url == null) return;
+        await const MethodChannel('vidora/engine').invokeMethod('shareText', url);
+        break;
+      case 'close':
+        widget.onClose?.call();
+        break;
+    }
+  }
+
+  Future<void> _imageSheet(SniffedMedia m) async {
+    HapticFeedback.mediumImpact();
+    final page = _url ?? '';
+    final save = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (ctx) => SafeArea(
+        child: Padding(
+          padding: const EdgeInsets.all(Sp.lg),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            MediaThumb(url: m.url, width: 220, height: 160),
+            const SizedBox(height: Sp.lg),
+            VkButton(label: 'تحميل الصورة', icon: Icons.download_rounded, onPressed: () => Navigator.pop(ctx, true)),
+          ]),
+        ),
+      ),
+    );
+    if (save != true) return;
+    try {
+      await Engine.saveImage(m.url, page);
+      _toast('تم حفظ الصورة في المعرض ✅');
+    } catch (e) {
+      _toast('تعذر حفظ الصورة: ${rawError(e).split('<-').first}');
+    }
+  }
+
+  void _openDetected() {
+    final url = _url;
+    if (url == null) return;
+    showDetectedSheet(
+      context,
+      pageUrl: url,
+      pageTitle: _title,
+      userAgent: _ua,
+      media: _media.values.toList(),
+      hasVideo: _hasVideo,
+      pausePage: _pausePage,
+    );
+  }
+
+  Widget _header() {
+    final vk = context.vk;
+    final secure = _url?.startsWith('https://') ?? false;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Sp.xs, Sp.xs, Sp.xs, Sp.sm),
+      child: Row(children: [
+        IconButton(tooltip: 'رجوع', icon: const Icon(Icons.arrow_back_rounded), onPressed: _back),
+        Expanded(
+          child: TextField(
+            controller: _addr,
+            focusNode: _focus,
+            keyboardType: TextInputType.url,
+            textInputAction: TextInputAction.go,
+            onSubmitted: _open,
+            textDirection: TextDirection.ltr,
+            style: context.tt.bodyMedium,
+            onTap: () => _addr.selection = TextSelection(baseOffset: 0, extentOffset: _addr.text.length),
+            decoration: InputDecoration(
+              isDense: true,
+              hintText: 'ابحث أو اكتب عنوان موقع',
+              hintTextDirection: TextDirection.rtl,
+              hintStyle: context.tt.bodyMedium?.copyWith(color: vk.textSecondary),
+              prefixIcon: Icon(secure ? Icons.lock_rounded : Icons.public_rounded, size: 18, color: secure ? vk.success : vk.textSecondary),
+              suffixIcon: _url == null
+                  ? null
+                  : IconButton(
+                      tooltip: _loading ? 'إيقاف' : 'تحديث',
+                      icon: Icon(_loading ? Icons.close_rounded : Icons.refresh_rounded, size: 20),
+                      onPressed: () {
+                        if (_loading) {
+                          _wc.runJavaScript('window.stop()').catchError((Object _) {});
+                          setState(() => _loading = false);
+                        } else {
+                          _wc.reload();
+                        }
+                      },
+                    ),
+              filled: true,
+              fillColor: vk.surfaceAlt,
+              contentPadding: const EdgeInsets.symmetric(vertical: 10),
+              border: OutlineInputBorder(borderRadius: BorderRadius.circular(Rd.pill), borderSide: BorderSide.none),
+              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Rd.pill), borderSide: BorderSide.none),
+              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Rd.pill), borderSide: BorderSide(color: vk.primary, width: 1.5)),
+            ),
+          ),
+        ),
+        PopupMenuButton<String>(
+          tooltip: 'القائمة',
+          icon: const Icon(Icons.more_vert_rounded),
+          onSelected: _menu,
+          itemBuilder: (_) => [
+            const PopupMenuItem(value: 'home', child: Text('صفحة البداية')),
+            if (_canForward && _url != null) const PopupMenuItem(value: 'forward', child: Text('للأمام')),
+            if (_url != null)
+              PopupMenuItem(value: 'bookmark', child: Text(_store.bookmarked(_url!) ? 'إزالة من المحفوظات' : 'حفظ الصفحة')),
+            if (_url != null) const PopupMenuItem(value: 'copy', child: Text('نسخ الرابط')),
+            if (_url != null) const PopupMenuItem(value: 'share', child: Text('مشاركة')),
+            CheckedPopupMenuItem(value: 'desktop', checked: _store.desktop, child: const Text('نسخة الكمبيوتر')),
+            CheckedPopupMenuItem(value: 'ads', checked: _store.blockAds, child: const Text('حظر النوافذ الإعلانية')),
+            const PopupMenuItem(value: 'close', child: Text('إغلاق المتصفح')),
+          ],
+        ),
+      ]),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final vk = context.vk;
     final top = MediaQuery.of(context).padding.top;
-    final media = _url != null && looksLikeMedia(_url!);
-    return Material(color: vk.bg, child: Column(children: [
-      Container(
-        padding: EdgeInsets.fromLTRB(Sp.sm, top + Sp.sm, Sp.sm, Sp.sm),
-        decoration: BoxDecoration(color: vk.surface, border: Border(bottom: BorderSide(color: vk.separator, width: 0.5))),
-        child: Row(children: [
-          IconButton(tooltip: 'رجوع', icon: const Icon(Icons.arrow_back_rounded), onPressed: _back),
-          Expanded(
-            child: TextField(
-              controller: _addr,
-              focusNode: _focus,
-              keyboardType: TextInputType.url,
-              textInputAction: TextInputAction.go,
-              onSubmitted: _open,
-              textDirection: TextDirection.ltr,
-              style: context.tt.bodyMedium,
-              onTap: () => _addr.selection = TextSelection(baseOffset: 0, extentOffset: _addr.text.length),
-              decoration: InputDecoration(
-                isDense: true,
-                hintText: 'ابحث أو اكتب عنوان موقع',
-                hintTextDirection: TextDirection.rtl,
-                hintStyle: context.tt.bodyMedium?.copyWith(color: vk.textSecondary),
-                prefixIcon: Icon(Icons.public_rounded, size: 20, color: vk.textSecondary),
-                filled: true,
-                fillColor: vk.surfaceAlt,
-                contentPadding: const EdgeInsets.symmetric(vertical: 10),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(Rd.lg), borderSide: BorderSide.none),
+    final canDownload = _url != null && (looksLikeMedia(_url!) || _hasVideo || _media.isNotEmpty);
+    final videos = _media.values.where((m) => !m.image).length;
+    return Material(
+      color: vk.bg,
+      child: Column(children: [
+        // The status bar strip always stays; the toolbar below it slides away while reading.
+        Container(height: top, color: vk.surface),
+        ValueListenableBuilder<bool>(
+          valueListenable: chromeHidden,
+          builder: (_, hidden, child) => Collapsible(hidden: hidden && _url != null, alignment: Alignment.bottomCenter, child: child!),
+          child: Container(color: vk.surface, child: _header()),
+        ),
+        SizedBox(
+          height: 2.5,
+          child: _loading
+              ? ValueListenableBuilder<int>(
+                  valueListenable: _progress,
+                  builder: (_, p, __) => LinearProgressIndicator(value: p <= 0 ? null : p / 100, minHeight: 2.5),
+                )
+              : null,
+        ),
+        Expanded(
+          child: Stack(children: [
+            // Kept in the tree on the start page too, so reopening a site is instant.
+            Positioned.fill(child: Offstage(offstage: _url == null, child: WebViewWidget(controller: _wc))),
+            if (_url == null)
+              Positioned.fill(
+                child: BrowserHome(
+                  store: _store,
+                  sites: [
+                    for (var i = 0; i < kSites.length; i++)
+                      SiteTile(id: kSites[i].id, name: kSites[i].name, index: i, onTap: () => _open(kSites[i].url)),
+                  ],
+                  onOpen: _open,
+                  onClearHistory: () async {
+                    await _store.clearHistory();
+                    if (mounted) setState(() {});
+                  },
+                ),
+              ),
+            if (_url != null && _failed != null)
+              Positioned.fill(
+                child: ColoredBox(
+                  color: vk.bg,
+                  child: EmptyState(
+                    icon: Icons.wifi_off_rounded,
+                    title: 'الصفحة مش راضية تفتح',
+                    subtitle: 'اتأكد من الرابط والإنترنت\n$_failed',
+                    action: VkButton(
+                      label: 'حاول تاني',
+                      icon: Icons.refresh_rounded,
+                      expand: false,
+                      onPressed: () {
+                        setState(() => _failed = null);
+                        _wc.reload();
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            // Floating download arrow: appears when the page has something to save, and can be dragged anywhere.
+            LayoutPositionedFab(
+              visible: canDownload,
+              offset: _fab,
+              count: videos,
+              onTap: _openDetected,
+              onDrag: (delta) => setState(() {
+                final size = MediaQuery.of(context).size;
+                final rtl = Directionality.of(context) == TextDirection.rtl;
+                _fab = Offset(
+                  (_fab.dx + (rtl ? delta.dx : -delta.dx)).clamp(4.0, size.width - 64).toDouble(),
+                  (_fab.dy - delta.dy).clamp(4.0, size.height * 0.65).toDouble(),
+                );
+              }),
+            ),
+          ]),
+        ),
+      ]),
+    );
+  }
+}
+
+class LayoutPositionedFab extends StatelessWidget {
+  final bool visible;
+  final Offset offset;
+  final int count;
+  final VoidCallback onTap;
+  final ValueChanged<Offset> onDrag;
+  const LayoutPositionedFab({super.key, required this.visible, required this.offset, required this.count, required this.onTap, required this.onDrag});
+
+  @override
+  Widget build(BuildContext context) {
+    final vk = context.vk;
+    return PositionedDirectional(
+      end: offset.dx,
+      bottom: offset.dy,
+      child: IgnorePointer(
+        ignoring: !visible,
+        child: AnimatedScale(
+          scale: visible ? 1 : 0,
+          duration: const Duration(milliseconds: 320),
+          curve: Curves.easeOutBack,
+          child: GestureDetector(
+            onPanUpdate: (d) => onDrag(d.delta),
+            child: Semantics(
+              button: true,
+              label: 'تحميل من الصفحة',
+              child: Pressable(
+                onTap: onTap,
+                child: Badge(
+                  isLabelVisible: count > 0,
+                  label: Text('$count'),
+                  child: Container(
+                    width: 54,
+                    height: 54,
+                    decoration: BoxDecoration(
+                      color: vk.primary,
+                      shape: BoxShape.circle,
+                      boxShadow: const [BoxShadow(color: Color(0x66000000), blurRadius: 16, offset: Offset(0, 6))],
+                    ),
+                    child: Icon(Icons.arrow_downward_rounded, color: vk.onPrimary, size: 30),
+                  ),
+                ),
               ),
             ),
           ),
-          IconButton(
-            tooltip: 'تحديث',
-            icon: const Icon(Icons.refresh_rounded),
-            onPressed: _url == null ? null : () => _wc.reload(),
-          ),
-          IconButton(tooltip: 'إغلاق', icon: const Icon(Icons.close_rounded), onPressed: widget.onClose),
-        ]),
+        ),
       ),
-      if (_url != null && _loading) LinearProgressIndicator(value: _progress <= 0 ? null : _progress / 100, minHeight: 2),
-      Expanded(
-        child: _url == null
-            ? const Center(child: CircularProgressIndicator())
-            : Stack(children: [
-                WebViewWidget(controller: _wc),
-                PositionedDirectional(
-                  end: Sp.lg,
-                  bottom: Sp.lg,
-                  child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 200),
-                    transitionBuilder: (c, a) => ScaleTransition(scale: a, child: c),
-                    child: media
-                        ? FloatingActionButton.small(
-                            key: const ValueKey('dl-on'),
-                            heroTag: 'browser_download',
-                            elevation: 2,
-                            tooltip: 'تحميل',
-                            backgroundColor: vk.primary,
-                            foregroundColor: vk.onPrimary,
-                            shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Rd.xl)),
-                            onPressed: () => showFormatSheet(context, _url!),
-                            child: const Icon(Icons.arrow_downward_rounded),
-                          )
-                        : const SizedBox.shrink(key: ValueKey('dl-off')),
-                  ),
-                ),
-              ]),
-      ),
-    ]));
+    );
   }
 }

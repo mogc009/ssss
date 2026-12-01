@@ -1,0 +1,121 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import '../../core/engine/engine.dart';
+import '../../core/player/play.dart';
+import '../../core/theme/vk_tokens.dart';
+import '../../core/widgets/effects.dart';
+
+/// "Listen without downloading": streams only the audio track, so it uses a fraction of the data
+/// of watching, and keeps playing in the background and on the lock screen.
+Future<void> showListenSheet(BuildContext context, String url, {String? title}) {
+  return showModalBottomSheet<void>(
+    context: context,
+    isScrollControlled: true,
+    useSafeArea: true,
+    backgroundColor: Colors.transparent,
+    builder: (_) => _ListenSheet(url: url, title: title),
+  );
+}
+
+class _ListenSheet extends StatefulWidget {
+  final String url;
+  final String? title;
+  const _ListenSheet({required this.url, this.title});
+  @override
+  State<_ListenSheet> createState() => _ListenSheetState();
+}
+
+class _ListenSheetState extends State<_ListenSheet> {
+  static const _native = MethodChannel('vidora/engine');
+  bool _busy = false;
+  Object? _error;
+
+  Future<void> _start(bool saver) async {
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final info = await Engine.streamInfo(widget.url, saver: saver);
+      // The sheet may have been closed while analysing: then do not start anything.
+      if (!mounted) return;
+      await _native.invokeMethod('player', {'op': 'playStream', ...info});
+      if (!mounted) return;
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.pop(context);
+      if (info['videoFallback'] == true) {
+        messenger.showSnackBar(const SnackBar(content: Text('الموقع ده مفيهوش مسار صوت منفصل، فاستهلاك البيانات هيكون أعلى')));
+      }
+      await showMusicPlayerWhenReady(widget.url);
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _error = e;
+          _busy = false;
+        });
+      }
+    }
+  }
+
+  Widget _choice(IconData icon, String title, String subtitle, bool saver) {
+    final vk = context.vk;
+    return Pressable(
+      onTap: () => _start(saver),
+      child: Container(
+        margin: const EdgeInsets.only(bottom: Sp.sm),
+        padding: const EdgeInsets.all(Sp.lg),
+        decoration: BoxDecoration(color: vk.surfaceAlt, borderRadius: BorderRadius.circular(Rd.dialog)),
+        child: Row(children: [
+          Icon(icon, color: vk.accent, size: 28),
+          const SizedBox(width: Sp.md),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(title, style: context.tt.titleSmall),
+              Text(subtitle, style: context.tt.bodySmall),
+            ]),
+          ),
+          Icon(Icons.play_circle_fill_rounded, color: vk.accent, size: 32),
+        ]),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final vk = context.vk;
+    return Container(
+      decoration: BoxDecoration(color: vk.surface, borderRadius: const BorderRadius.vertical(top: Radius.circular(Rd.sheet))),
+      padding: EdgeInsets.fromLTRB(Sp.lg, Sp.md, Sp.lg, Sp.md + MediaQuery.of(context).viewPadding.bottom),
+      child: SingleChildScrollView(
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          Container(width: 36, height: 4, decoration: BoxDecoration(color: vk.borderStrong, borderRadius: BorderRadius.circular(2))),
+          const SizedBox(height: Sp.md),
+          Text('استماع صوت فقط', style: context.tt.titleMedium),
+          const SizedBox(height: Sp.xs),
+          Text(widget.title ?? 'من غير تحميل · يشتغل في الخلفية ومع قفل الشاشة',
+              maxLines: 2, overflow: TextOverflow.ellipsis, textAlign: TextAlign.center, style: context.tt.bodySmall),
+          const SizedBox(height: Sp.lg),
+          if (_busy) ...[
+            EqualizerBars(playing: true, color: vk.accent, bars: 7, height: 34),
+            const SizedBox(height: Sp.md),
+            Text('بنجهز الصوت…', style: context.tt.bodyMedium),
+            const SizedBox(height: Sp.xl),
+          ] else ...[
+            if (_error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: Sp.md),
+                child: Text(
+                  failKind(rawError(_error!)) == FailKind.other ? rawError(_error!).split('<-').first : friendlyError(_error!),
+                  maxLines: 4,
+                  textAlign: TextAlign.center,
+                  style: context.tt.bodyMedium?.copyWith(color: vk.danger),
+                ),
+              ),
+            _choice(Icons.data_saver_on_rounded, 'توفير البيانات', 'حوالي 20 إلى 30 ميجا في الساعة', true),
+            _choice(Icons.high_quality_rounded, 'جودة صوت عالية', 'حوالي 60 إلى 75 ميجا في الساعة', false),
+          ],
+        ]),
+      ),
+    );
+  }
+}

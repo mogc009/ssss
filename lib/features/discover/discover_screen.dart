@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../../core/widgets/effects.dart';
 import '../browser/browser_screen.dart';
 import '../search/search_screen.dart';
 
@@ -19,17 +20,24 @@ class DiscoverScreenState extends State<DiscoverScreen> {
   void initState() {
     super.initState();
     browserRequest.addListener(_onRequest);
+    searchRequest.addListener(_closeBrowserForSearch);
+  }
+
+  void _closeBrowserForSearch() {
+    if (searchRequest.value != null) _closeBrowser();
   }
 
   @override
   void dispose() {
     browserRequest.removeListener(_onRequest);
+    searchRequest.removeListener(_closeBrowserForSearch);
     super.dispose();
   }
 
   // Runs before the browser itself consumes the request, so it exists by the time it is needed.
   void _onRequest() {
     if (browserRequest.value == null || !mounted) return;
+    chromeHidden.value = false;
     setState(() {
       _browserBuilt = true;
       _browserOpen = true;
@@ -37,6 +45,7 @@ class DiscoverScreenState extends State<DiscoverScreen> {
   }
 
   void _closeBrowser() {
+    chromeHidden.value = false;
     if (mounted) setState(() => _browserOpen = false);
   }
 

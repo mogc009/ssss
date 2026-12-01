@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
 import '../../core/settings/settings_provider.dart';
+import '../../core/player/play.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../downloads/downloads_provider.dart';
@@ -306,12 +307,7 @@ class _CollectionDetailScreenState extends ConsumerState<CollectionDetailScreen>
       final f = _fileFor(downloads, x);
       if (f != null && f.audio == file.audio) queue.add({'uri': f.path!, 'title': x.title});
     }
-    await _native.invokeMethod('play', {
-      'uri': file.path,
-      'audio': file.audio,
-      'start': it.positionMs,
-      'queue': queue,
-    });
+    await playMedia(uri: file.path!, audio: file.audio, queue: queue, start: it.positionMs);
   }
 
   Future<void> _downloadOne(CollectionItem it) async {

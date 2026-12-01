@@ -35,7 +35,11 @@ import android.graphics.Point
 import android.media.MediaMetadataRetriever
 import android.provider.DocumentsContract
 class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
-    val pool = Executors.newFixedThreadPool(8)
+    val pool = Executors.newFixedThreadPool(6)
+    /** Downloads run on their own threads so that many of them never starve search or analysis. */
+    private val workers = Executors.newCachedThreadPool()
+    /** Jobs waiting out a short back-off before an automatic retry. */
+    private val holding = mutableSetOf<String>()
     private val ui = Handler(Looper.getMainLooper())
     var sink: EventChannel.EventSink? = null
     @Volatile private var ready = false
@@ -51,6 +55,11 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
 
 
     companion object {
+        const val MAX_PARALLEL = 8
+        const val MAX_AUTO_RETRIES = 3
+        const val BROWSER_UA = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
+        const val INFO_TTL = 25L * 60 * 1000
+        private val MEDIA_EXT = setOf("mp3","m4a","mp4","mkv","webm","opus","ogg","mov","avi","flv","wav","m4v","ts","aac","flac","3gp","jpg","jpeg","png","webp","gif")
         @Volatile private var instance: DownloadRuntime? = null
         fun get(ctx: Context): DownloadRuntime = instance ?: synchronized(this) {
             instance ?: DownloadRuntime(ctx.applicationContext).also { instance = it }
@@ -73,8 +82,11 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         }
     }
     fun playlist(audio:Boolean)=rows.values.filter { it.optString("status")=="done" && it.optBoolean("audio")==audio }.map {
+        val meta=androidx.media3.common.MediaMetadata.Builder().setTitle(it.getString("title"))
+        val art=it.optString("thumbnail")
+        if(art.startsWith("https://")) meta.setArtworkUri(Uri.parse(art))
         androidx.media3.common.MediaItem.Builder().setMediaId(it.getString("path")).setUri(it.getString("path"))
-          .setMediaMetadata(androidx.media3.common.MediaMetadata.Builder().setTitle(it.getString("title")).build()).build()
+          .setMediaMetadata(meta.build()).build()
     }
     fun inspectFiles():Map<String,Long> {
         val sizes=mutableMapOf<String,Long>()
@@ -126,7 +138,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         sink?.success(j.toString())
     }
     fun limits(max:Int, wifi:Boolean) {
-        prefs.edit().putInt("max",max.coerceIn(1,4)).putBoolean("wifi",wifi).apply()
+        prefs.edit().putInt("max",max.coerceIn(1,MAX_PARALLEL)).putBoolean("wifi",wifi).apply()
         networkChanged()
         if(service == null && rows.values.any { it.optString("status")=="queued" }) wake()
     }
@@ -154,8 +166,46 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         val keep=rows.keys.toSet()+running
         val dir=File(getExternalFilesDir(null),"dl")
         val stale=dir.listFiles()?.filter { it.isDirectory && it.name !in keep && System.currentTimeMillis()-it.lastModified()>86400000 } ?: emptyList()
-        pool.execute { stale.forEach { it.deleteRecursively() } }
+        pool.execute {
+            stale.forEach { it.deleteRecursively() }
+            dropInstalledUpdate()
+            File(cacheDir,"info").listFiles()?.filter { System.currentTimeMillis()-it.lastModified()>INFO_TTL }?.forEach { it.delete() }
+        }
     }
+    /** The downloaded update APK is dead weight (often 100 MB) once that version is installed. */
+    private fun dropInstalledUpdate() {
+        runCatching {
+            val dir=File(cacheDir,"updates")
+            File(dir,"incoming.apk").takeIf { System.currentTimeMillis()-it.lastModified()>3600000 }?.delete()
+            val apk=File(dir,"ibetoo.apk")
+            if(!apk.isFile) return
+            val info=packageManager.getPackageArchiveInfo(apk.path,0)
+            val installed=packageManager.getPackageInfo(packageName,0)
+            if(info==null || info.longVersionCode<=installed.longVersionCode) apk.delete()
+        }
+    }
+    private fun sizeOf(f:File?):Long {
+        if(f==null || !f.exists()) return 0L
+        return runCatching { f.walkBottomUp().filter { it.isFile }.sumOf { it.length() } }.getOrDefault(0L)
+    }
+    fun storageUsage(ids:Set<String>):Map<String,Long> {
+        val dl=File(getExternalFilesDir(null),"dl")
+        var partial=0L; var orphan=0L
+        dl.listFiles()?.forEach { if(it.name in ids) partial+=sizeOf(it) else orphan+=sizeOf(it) }
+        val updates=sizeOf(File(cacheDir,"updates"))
+        val cache=(sizeOf(cacheDir)-updates).coerceAtLeast(0)+sizeOf(externalCacheDir)
+        return mapOf("engine" to sizeOf(File(noBackupFilesDir,"youtubedl-android")),"updates" to updates,
+            "cache" to cache,"partial" to partial,"orphan" to orphan,"vault" to sizeOf(File(filesDir,"vault")))
+    }
+    /** Removes only data that can be recreated: caches, update packages and abandoned temp folders. */
+    fun cleanStorage(ids:Set<String>):Boolean {
+        File(getExternalFilesDir(null),"dl").listFiles()?.filter { it.name !in ids }?.forEach { it.deleteRecursively() }
+        cacheDir.listFiles()?.filter { it.name!="WebView" }?.forEach { it.deleteRecursively() }
+        externalCacheDir?.listFiles()?.forEach { it.deleteRecursively() }
+        return true
+    }
+    fun jobIds():Set<String> = rows.keys.toSet()+running
+
     fun wake() {
         if(service != null) { pump(); return }
         if(rows.values.none { it.optString("status")=="queued" }) return
@@ -172,6 +222,8 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     fun pause(id:String) {
         val j=rows[id] ?: return
         if(j.optString("status") !in listOf("queued","running")) return
+        j.put("stage","").put("speed","")
+        holding.remove(id)
         change(j,"paused")
         stopWorker(id)
     }
@@ -188,11 +240,45 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         pump()
     }
     fun pauseAll() { rows.keys.toList().forEach { pause(it) }; pump() }
-    fun resume(id:String) { val j=rows[id] ?: return; if(j.optString("status") in listOf("paused","error")) { change(j,"queued"); wake() } }
+    fun resume(id:String) {
+        val j=rows[id] ?: return
+        if(j.optString("status") in listOf("paused","error")) {
+            holding.remove(id); j.put("tries",0); change(j,"queued"); wake()
+        }
+    }
+    /** Applies one operation to many jobs and dispatches only once, so pausing a playlist never starts its next item. */
+    fun bulk(ids:List<String>,op:String) {
+        when(op) {
+            "pause" -> { ids.forEach { pause(it) }; pump() }
+            "resume" -> {
+                ids.forEach { id ->
+                    val j=rows[id] ?: return@forEach
+                    if(j.optString("status") in listOf("paused","error")) { holding.remove(id); j.put("tries",0); change(j,"queued") }
+                }
+                wake()
+            }
+            "remove" -> {
+                ids.forEach { pause(it) }
+                ids.forEach { id -> db.delete("jobs","id=?",arrayOf(id)); rows.remove(id)
+                    if(id !in running) File(getExternalFilesDir(null),"dl/$id").deleteRecursively()
+                    sink?.success(mapOf("removed" to id)) }
+                pump()
+            }
+        }
+    }
+    /** Moves a waiting job to the front of the queue. */
+    fun prioritize(id:String) {
+        val j=rows[id] ?: return
+        j.put("prio",System.currentTimeMillis())
+        if(j.optString("status") in listOf("paused","error")) { j.put("tries",0); j.put("status","queued").put("error",null as String?) }
+        holding.remove(id)
+        save(j); sink?.success(j.toString()); wake()
+    }
     fun forget(id:String) {
         pause(id)
         db.delete("jobs","id=?",arrayOf(id))
         rows.remove(id)
+        holding.remove(id)
         if(id !in running) File(getExternalFilesDir(null),"dl/$id").deleteRecursively()
         pump()
     }
@@ -206,13 +292,32 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         val host=service ?: return
         val queued=rows.values.filter { it.optString("status")=="queued" }
         if(queued.isEmpty() && running.isEmpty()) { service=null; host.stopSelf(); return }
-        val next=QueuePolicy.next(queued.map { it.getString("id") },running,prefs.getInt("max",2),prefs.getBoolean("wifi",false),isWifi())
+        val ready=queued.filter { it.getString("id") !in holding }.sortedByDescending { it.optLong("prio") }
+        val next=QueuePolicy.next(ready.map { it.getString("id") },running,prefs.getInt("max",3),prefs.getBoolean("wifi",false),isWifi())
         for(id in next) {
             val j=rows.getValue(id)
             if(!running.add(id)) continue
+            j.put("stage","").put("speed","")
             change(j,"running")
             startDownload(id,j)
         }
+    }
+    private fun transient(message:String):Boolean {
+        val l=message.lowercase()
+        return listOf("timed out","connection reset","connection aborted","connection abort","unable to resolve host","failed to resolve",
+            "temporary failure","network is unreachable","remote end closed","incompleteread","http error 5","read error").any { it in l }
+    }
+    /** Returns true when the failure was turned into a delayed automatic retry. */
+    private fun scheduleRetry(row:JSONObject,message:String):Boolean {
+        if(!prefs.getBoolean("autoRetry",true) || !transient(message)) return false
+        val tries=row.optInt("tries",0)
+        if(tries>=MAX_AUTO_RETRIES) return false
+        val id=row.getString("id")
+        row.put("tries",tries+1).put("stage","retry")
+        holding.add(id)
+        change(row,"queued")
+        ui.postDelayed({ if(holding.remove(id)) pump() },5000L*(tries+1))
+        return true
     }
     fun <T> background(result: MethodChannel.Result, block: () -> T) {
         pool.execute {
@@ -288,16 +393,19 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         val row = rows[id] ?: return@post
         when (m["type"]) {
             "progress" -> if (row.optString("status") == "running") {
-                row.put("progress", m["progress"]).put("eta", m["eta"])
+                row.put("progress", m["progress"]).put("eta", m["eta"]).put("stage", m["stage"]).put("speed", m["speed"]).put("size", m["size"])
             } else return@post
             "done" -> {
-                row.put("status","done").put("progress",1).put("path",m["path"])
+                row.put("status","done").put("progress",1).put("path",m["path"]).put("stage","").put("speed","")
+                (m["bytes"] as? Long)?.let { row.put("bytes",it) }
                 save(row)
                 db.delete("publications","id=?",arrayOf(id))
                 pool.execute { File(getExternalFilesDir(null),"dl/$id").deleteRecursively() }
             }
             "error" -> {
-                row.put("status","error").put("error",m["message"])
+                val message=m["message"]?.toString() ?: ""
+                if(row.optString("status")=="running" && scheduleRetry(row,message)) return@post
+                row.put("status","error").put("error",message).put("speed","")
                 save(row)
                 Notifier.done(this, row.optString("title"), true)
             }
@@ -311,6 +419,12 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
     }
 
+    private fun infoFile(url:String):File {
+        val hash=java.security.MessageDigest.getInstance("SHA-1").digest(url.toByteArray()).joinToString("") { "%02x".format(it) }
+        return File(File(cacheDir,"info").apply { mkdirs() },"$hash.json")
+    }
+    private fun freshInfo(url:String):File? = infoFile(url).takeIf { it.isFile && it.length()>2 && System.currentTimeMillis()-it.lastModified()<INFO_TTL }
+
     fun dumpJson(target: String, flat: Boolean): String {
         val req = YoutubeDLRequest(target)
         cookieOption(req)
@@ -319,8 +433,46 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         req.addOption("--skip-download")
         req.addOption("--socket-timeout","15")
         if (!flat) req.addOption("--extractor-args","youtube:skip=translated_subs")
-        if (flat) req.addOption("--flat-playlist") else req.addOption("--no-playlist")
-        return reading { YoutubeDL.getInstance().execute(req).out }
+        if (flat) { req.addOption("--flat-playlist"); req.addOption("--playlist-end","1000") } else req.addOption("--no-playlist")
+        val out = reading { YoutubeDL.getInstance().execute(req).out }
+        // The analysis is reused by the download that usually follows, so it can start immediately.
+        if (!flat) runCatching { infoFile(target).writeText(out) }
+        return out
+    }
+
+    /** Picks an audio-only stream for listening without downloading (screen off and background friendly). */
+    fun streamInfo(url:String,saver:Boolean):Map<String,Any?> {
+        ensureInit()
+        val raw=freshInfo(url)?.readText() ?: dumpJson(url,false)
+        val j=JSONObject(raw)
+        check(!j.optBoolean("is_live")) { "البث المباشر مش مدعوم في وضع الصوت" }
+        val formats=j.optJSONArray("formats") ?: JSONArray()
+        val all=(0 until formats.length()).map { formats.getJSONObject(it) }.filter {
+            val protocol=it.optString("protocol")
+            (protocol=="https" || protocol=="http") && it.optString("url").startsWith("https://") && it.optString("acodec")!="none"
+        }
+        var audio=all.filter { it.optString("vcodec")=="none" && !it.optString("format_id").contains("drc") }
+        if(audio.isNotEmpty()) {
+            val language=audio.maxOf { it.optInt("language_preference",-1) }
+            audio=audio.filter { it.optInt("language_preference",-1)==language }
+        }
+        fun rate(f:JSONObject)=f.optDouble("abr",f.optDouble("tbr",128.0)).let { if(it.isNaN() || it<=0) 128.0 else it }
+        var videoFallback=false
+        val pick=if(audio.isNotEmpty()) {
+            if(saver) audio.filter { rate(it)>=44 }.minByOrNull { rate(it) } ?: audio.maxByOrNull { rate(it) }
+            else audio.maxByOrNull { rate(it)+(if(it.optString("ext")=="m4a") 40 else 0) }
+        } else {
+            // Sites without separate audio: take the lightest stream that has sound; video decoding stays off on screen-off.
+            videoFallback=true
+            all.minByOrNull { it.optDouble("tbr",99999.0) }
+        }
+        val chosen=pick ?: if(j.optString("url").startsWith("https://")) j else null
+        requireNotNull(chosen) { "مفيش مسار صوت مباشر للفيديو ده" }
+        val headers=chosen.optJSONObject("http_headers") ?: j.optJSONObject("http_headers")
+        return mapOf("page" to url,"stream" to chosen.getString("url"),"title" to j.optString("title"),
+            "artist" to j.optString("uploader",j.optString("channel")),"thumbnail" to j.optString("thumbnail"),
+            "ua" to (headers?.optString("User-Agent") ?: ""),"referer" to (headers?.optString("Referer") ?: ""),
+            "kbps" to rate(chosen).toInt(),"videoFallback" to (videoFallback || pick==null))
     }
 
     @Synchronized private fun refreshNotification() {
@@ -337,18 +489,113 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         val f=File(filesDir,"cookies.txt")
         if(f.isFile) request.addOption("--cookies",f.path)
     }
-    private fun startDownload(id: String, row: JSONObject) {
-        val url=row.getString("url"); val selector=row.getString("selector"); val audio=row.getBoolean("audio"); val title=row.getString("title")
+    private fun safeName(raw:String):String = raw.replace(Regex("[\\\\/:*?\"<>|%\\p{Cntrl}]"), " ").replace(Regex("\\s+")," ").trim().trim('.').take(70)
+
+    private val totalPattern=Regex("""of\s+~?\s*([\d.]+\s?[KMGT]?i?B)""")
+    private val speedPattern=Regex("""at\s+([\d.]+\s?[KMGT]?i?B/s)""")
+
+    private fun buildRequest(id:String,row:JSONObject,dir:File,info:File?):YoutubeDLRequest {
+        val url=row.getString("url"); val selector=row.getString("selector"); val audio=row.getBoolean("audio")
         val itemIndex=row.optInt("item",0)
         val afmt=row.optString("afmt","mp3").ifEmpty { "mp3" }
         val abr=row.optInt("abr",0)
+        val req = if(info!=null) YoutubeDLRequest(emptyList<String>()) else YoutubeDLRequest(url)
+        if(info!=null) req.addOption("--load-info-json",info.absolutePath)
+        cookieOption(req)
+        val rate=prefs.getInt("rate",0)
+        if(rate>0) req.addOption("--limit-rate","${rate}K")
+        val subs=if(row.has("subs")) row.optBoolean("subs") else prefs.getBoolean("subs",false)
+        if(!audio && subs) {
+            req.addOption("--write-subs"); req.addOption("--sub-langs","ar.*,en.*"); req.addOption("--embed-subs")
+        }
+        val referer=row.optString("referer")
+        if(referer.startsWith("http")) {
+            // Media captured in the built-in browser: present the same identity and session the page used.
+            req.addOption("--referer",referer)
+            req.addOption("--user-agent",row.optString("ua").ifEmpty { BROWSER_UA })
+            val cookie=runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }.getOrNull()
+            if(!cookie.isNullOrBlank()) req.addOption("--add-header","Cookie:$cookie")
+        }
+        if(itemIndex>0) { req.addOption("--yes-playlist"); req.addOption("--playlist-items",itemIndex.toString()) }
+        else req.addOption("--no-playlist")
+        req.addOption("--no-mtime")
+        req.addOption("--newline")
+        req.addOption("--retries", "10")
+        req.addOption("--fragment-retries", "10")
+        req.addOption("--socket-timeout", "20")
+        req.addOption("--buffer-size", "64K")
+        req.addOption("-N", if(rate>0) "1" else prefs.getInt("connections",8).toString())
+        val host=Uri.parse(url).host ?: ""
+        // Ranged requests avoid the per-connection throttling YouTube applies to large single requests.
+        if(rate==0 && (host.endsWith("youtube.com") || host=="youtu.be")) req.addOption("--http-chunk-size","10M")
+        val custom=safeName(row.optString("name"))
+        val suffix=if(itemIndex>0) "_${itemIndex}" else ""
+        val template=if(custom.isNotEmpty()) "$custom$suffix.%(ext)s" else if(itemIndex>0) "%(title).60B$suffix.%(ext)s" else "%(title).80B.%(ext)s"
+        req.addOption("-o", File(dir, template).absolutePath)
+        req.addOption("-f", selector)
+        if (audio) {
+            req.addOption("-x")
+            req.addOption("--audio-format", if(afmt=="m4a") "m4a" else "mp3")
+            req.addOption("--audio-quality", if(abr>0) "${abr}K" else "0")
+            req.addOption("--embed-thumbnail")
+            req.addOption("--embed-metadata")
+        } else {
+            req.addOption("-S", "res,vcodec:h264,acodec:m4a")
+            req.addOption("--merge-output-format", "mp4")
+        }
+        return req
+    }
+
+    private fun runEngine(id:String,process:String,req:YoutubeDLRequest) {
+        var parts=1; var part=0; var stage="prepare"; var speed=""; var total=""; var last=-1
+        YoutubeDL.getInstance().execute(req, process) progressEvent@ { progress, eta, line ->
+            if (stopped.contains(id)) throw InterruptedException()
+            val before=stage
+            if(line.contains("format(s):")) parts=line.substringAfter("format(s):").count { it=='+' }+1
+            if(line.startsWith("[download] Destination:")) { part++; stage="download" }
+            else if(line.startsWith("[download]") && line.contains("%")) {
+                stage="download"
+                totalPattern.find(line)?.let { total=it.groupValues[1] }
+                speedPattern.find(line)?.let { speed=it.groupValues[1] }
+            }
+            else if(line.startsWith("[Merger]")) stage="merge"
+            else if(line.startsWith("[ExtractAudio]")) stage="convert"
+            else if(line.startsWith("[Embed") || line.startsWith("[Metadata]") || line.startsWith("[Thumbnails")) stage="finish"
+            val raw=progress.toInt().coerceIn(0, 100)
+            // One overall bar: with separate video and audio streams the picture is most of the bytes.
+            val pct=when {
+                stage=="merge" || stage=="convert" || stage=="finish" -> 99
+                stage=="prepare" -> 0
+                parts>=2 && part<=1 -> (raw*0.88).toInt()
+                parts>=2 -> 88+(raw*0.11).toInt()
+                else -> raw
+            }
+            val shown=maxOf(pct,last)
+            val now=android.os.SystemClock.elapsedRealtime()
+            if(stage==before && (shown==last && now-(progressTime[id] ?: 0L)<1000L || now-(progressTime[id] ?: 0L)<300L)) return@progressEvent
+            last=shown
+            progressMap[id]=shown
+            progressTime[id]=now
+            val label=if(stage=="download" && parts>=2) (if(part<=1) "video" else "audio") else stage
+            val live=stage=="download"
+            emit(mapOf("id" to id, "type" to "progress", "progress" to (shown / 100.0), "eta" to eta.coerceAtLeast(0L),
+                "stage" to label, "speed" to (if(live) speed else ""), "size" to total))
+            refreshNotification()
+        }
+    }
+
+    private fun startDownload(id: String, row: JSONObject) {
+        val url=row.getString("url"); val title=row.getString("title")
+        val folder=row.optString("group")
+        // Snapshot on the main thread: the live row is mutated by progress events.
+        val job=JSONObject(row.toString())
         val power = requireNotNull(getSystemService(android.os.PowerManager::class.java))
         val wakeLock = power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "ibetoo:download")
         val process=java.util.UUID.randomUUID().toString()
         processIds[id]=process
         stopped.remove(id)
         active.incrementAndGet()
-        pool.execute {
+        workers.execute {
             try {
                 wakeLock.acquire(6L * 60 * 60 * 1000)
                 val previous=publication(id)
@@ -358,51 +605,28 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
                 }
                 ensureInit()
                 val dir = File(getExternalFilesDir(null), "dl/$id").apply { mkdirs() }
-                val req = YoutubeDLRequest(url)
-                cookieOption(req)
-                val rate=prefs.getInt("rate",0)
-                if(rate>0) req.addOption("--limit-rate","${rate}K")
-                if(!audio && prefs.getBoolean("subs",false)) {
-                    req.addOption("--write-subs"); req.addOption("--sub-langs","ar.*,en.*"); req.addOption("--embed-subs")
-                }
-                if(itemIndex>0) { req.addOption("--yes-playlist"); req.addOption("--playlist-items",itemIndex.toString()) }
-                else req.addOption("--no-playlist")
-                req.addOption("--no-mtime")
-                req.addOption("--retries", "10")
-                req.addOption("--fragment-retries", "10")
-                req.addOption("-N", if(rate>0) "1" else "8")
-                req.addOption("-o", File(dir, if(itemIndex>0) "%(title).60B_${itemIndex}.%(ext)s" else "%(title).80B.%(ext)s").absolutePath)
-                req.addOption("-f", selector)
-                if (audio) {
-                    req.addOption("-x")
-                    req.addOption("--audio-format", if(afmt=="m4a") "m4a" else "mp3")
-                    req.addOption("--audio-quality", if(abr>0) "${abr}K" else "0")
-                    req.addOption("--embed-thumbnail")
-                    req.addOption("--embed-metadata")
-                } else {
-                    req.addOption("-S", "res,vcodec:h264,acodec:m4a")
-                    req.addOption("--merge-output-format", "mp4")
-                }
                 reading {
                     check(!stopped.contains(id))
-                    YoutubeDL.getInstance().execute(req, process) progressEvent@ { progress, eta, _ ->
-                        val pct = progress.toInt().coerceIn(0, 100)
-                        if (stopped.contains(id)) throw InterruptedException()
-                        val now=android.os.SystemClock.elapsedRealtime()
-                        if(progressMap[id]==pct || (pct!=100 && now-(progressTime[id] ?: 0L)<250L)) return@progressEvent
-                        progressMap[id]=pct
-                        progressTime[id]=now
-                        emit(mapOf("id" to id, "type" to "progress", "progress" to (pct / 100.0), "eta" to eta))
-                        refreshNotification()
+                    val cached=if(job.optInt("item",0)==0 && job.optString("referer").isEmpty()) freshInfo(url) else null
+                    var finished=false
+                    if(cached!=null) {
+                        try { runEngine(id,process,buildRequest(id,job,dir,cached)); finished=true }
+                        catch(e:Exception) {
+                            if(stopped.contains(id)) throw e
+                            cached.delete() // expired media links: analyse again below
+                        }
                     }
+                    if(!finished) { check(!stopped.contains(id)); runEngine(id,process,buildRequest(id,job,dir,null)) }
+                    Unit
                 }
                 val out = dir.listFiles()
-                    ?.filter { it.isFile && it.extension.lowercase() in setOf("mp3","m4a","mp4","mkv","webm","opus","ogg","mov","avi","flv","wav","m4v","ts","aac","flac","3gp","jpg","jpeg","png","webp","gif") }
+                    ?.filter { it.isFile && it.extension.lowercase() in MEDIA_EXT }
                     ?.maxByOrNull { it.length() }
                     ?: throw IllegalStateException("لم يتم العثور على الملف الناتج")
                 check(!stopped.contains(id))
-                val published = publish(out, false,job=id)
-                emit(mapOf("id" to id, "type" to "done", "path" to published))
+                val bytes=out.length()
+                val published = publish(out, false,job=id,folder=folder)
+                emit(mapOf("id" to id, "type" to "done", "path" to published, "bytes" to bytes))
                 Notifier.done(this, title.ifEmpty { out.name })
             } catch (e: Throwable) {
                 if (!stopped.contains(id)) {
@@ -419,8 +643,44 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         }
     }
 
+    /** Saves a picture picked in the built-in browser straight to the gallery. */
+    fun saveImage(address:String,referer:String):String {
+        var url=java.net.URL(address)
+        var conn:java.net.HttpURLConnection
+        var redirects=0
+        while(true) {
+            require(url.protocol=="https") { "الصورة لازم تكون من رابط آمن (https)" }
+            conn=(url.openConnection() as java.net.HttpURLConnection).apply {
+                connectTimeout=15000; readTimeout=30000; instanceFollowRedirects=false
+                setRequestProperty("User-Agent",BROWSER_UA)
+                if(referer.startsWith("http")) setRequestProperty("Referer",referer)
+                runCatching { android.webkit.CookieManager.getInstance().getCookie(url.toString()) }.getOrNull()?.let { setRequestProperty("Cookie",it) }
+            }
+            if(conn.responseCode !in 300..399) break
+            val next=requireNotNull(conn.getHeaderField("Location"))
+            conn.disconnect()
+            check(++redirects<=5) { "تحويلات كتير" }
+            url=java.net.URL(url,next)
+        }
+        val dir=File(cacheDir,"images").apply { mkdirs() }
+        var tmp:File?=null
+        try {
+            check(conn.responseCode==200) { "HTTP "+conn.responseCode }
+            val mime=(conn.contentType ?: "").substringBefore(';').trim().lowercase()
+            val ext=mapOf("image/jpeg" to "jpg","image/png" to "png","image/webp" to "webp","image/gif" to "gif")[mime]
+                ?: throw IllegalStateException("الرابط ده مش صورة مدعومة")
+            val file=File(dir,"ibetoo_${System.currentTimeMillis()}_${(address.hashCode() and 0xffff)}.$ext")
+            tmp=file
+            conn.inputStream.use { input -> file.outputStream().use { out ->
+                val buf=ByteArray(65536); var total=0L
+                while(true) { val n=input.read(buf); if(n<0) break; total+=n; check(total<=40L*1024*1024) { "الصورة أكبر من اللازم" }; out.write(buf,0,n) }
+            } }
+            return publish(file,false)
+        } finally { tmp?.delete(); conn.disconnect() }
+    }
+
     /** Copies a finished file into the public Music/Movies folder (visible in gallery/music apps). */
-    fun publish(file: File, removeParentDir: Boolean, vault:Boolean=false, job:String?=null): String {
+    fun publish(file: File, removeParentDir: Boolean, vault:Boolean=false, job:String?=null, folder:String=""): String {
         val ext = file.extension.lowercase()
         val mime = MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: when(ext) { "opus","ogg" -> "audio/ogg"; "m4a" -> "audio/mp4"; "mp3" -> "audio/mpeg"; else -> "application/octet-stream" }
         val isAudio = mime.startsWith("audio")
@@ -441,7 +701,8 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
             put(MediaStore.MediaColumns.MIME_TYPE, mime)
             put(
                 MediaStore.MediaColumns.RELATIVE_PATH,
-                (if (isAudio) Environment.DIRECTORY_MUSIC else if (isImage) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_MOVIES) + "/ibetoo"
+                (if (isAudio) Environment.DIRECTORY_MUSIC else if (isImage) Environment.DIRECTORY_PICTURES else Environment.DIRECTORY_MOVIES) + "/ibetoo" +
+                    safeName(folder).let { if(it.isEmpty()) "" else "/$it" }
             )
         }
         val collection = if (isAudio)

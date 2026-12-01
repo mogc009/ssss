@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/player/player_state.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
+import '../../core/widgets/effects.dart';
 import '../downloads/downloads_provider.dart';
 import 'music_player_screen.dart';
 
@@ -15,6 +16,7 @@ DownloadItem? downloadForUri(List<DownloadItem> all, String uri) {
 }
 
 /// Persistent mini-player shown above the bottom navigation whenever something is loaded.
+/// Swipe it sideways to close.
 class MiniPlayer extends ConsumerWidget {
   const MiniPlayer({super.key});
 
@@ -22,8 +24,8 @@ class MiniPlayer extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final vk = context.vk;
     final p = ref.watch(playerProvider);
-    final item = p.active ? downloadForUri(ref.watch(downloadsProvider), p.uri) : null;
-    final isVideo = item == null ? true : !item.audio;
+    final item = p.active ? ref.watch(downloadsProvider.select((l) => downloadForUri(l, p.uri))) : null;
+    final isVideo = !p.stream && (item == null ? true : !item.audio);
     final notifier = ref.read(playerProvider.notifier);
 
     return AnimatedSwitcher(
@@ -36,40 +38,55 @@ class MiniPlayer extends ConsumerWidget {
       ),
       child: !p.active
           ? const SizedBox(key: ValueKey('mini-off'), width: double.infinity)
-          : Material(
-              key: const ValueKey('mini-on'),
-              color: vk.surfaceElevated,
-              child: InkWell(
-                onTap: () => isVideo ? notifier.openVideo(p.uri) : openFullPlayer(context),
-                child: Container(
-                  decoration: BoxDecoration(border: Border(top: BorderSide(color: vk.separator, width: 0.5))),
-                  child: Column(mainAxisSize: MainAxisSize.min, children: [
-                    LinearProgressIndicator(value: p.progress, minHeight: 2, backgroundColor: vk.separator, color: vk.primary),
-                    SizedBox(
-                      height: 60,
-                      child: Row(children: [
-                        const SizedBox(width: Sp.md),
-                        MediaThumb(url: item?.thumbnail, width: 40, height: 40, audio: !isVideo),
-                        const SizedBox(width: Sp.md),
-                        Expanded(
-                          child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
-                            Text(item?.title ?? p.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.titleSmall),
-                            Text(isVideo ? 'فيديو · اضغط لفتح الشاشة' : 'قيد التشغيل', maxLines: 1, style: context.tt.bodySmall),
-                          ]),
-                        ),
-                        IconButton(
-                          tooltip: p.playing ? 'إيقاف مؤقت' : 'تشغيل',
-                          icon: Icon(p.playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 28),
-                          onPressed: notifier.toggle,
-                        ),
-                        IconButton(
-                          tooltip: 'إغلاق',
-                          icon: Icon(Icons.close_rounded, color: vk.textTertiary),
-                          onPressed: notifier.stop,
-                        ),
-                      ]),
-                    ),
-                  ]),
+          : Dismissible(
+              key: ValueKey('mini-${p.uri}'),
+              // The player state removes this widget; keep it in the tree until then.
+              confirmDismiss: (_) async {
+                await notifier.stop();
+                return false;
+              },
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(Sp.sm, 0, Sp.sm, Sp.xs),
+                child: Material(
+                  color: vk.surfaceElevated,
+                  elevation: 6,
+                  borderRadius: BorderRadius.circular(Rd.dialog),
+                  clipBehavior: Clip.antiAlias,
+                  child: InkWell(
+                    onTap: () => isVideo ? notifier.openVideo(p.uri) : openFullPlayer(context),
+                    child: Column(mainAxisSize: MainAxisSize.min, children: [
+                      SizedBox(
+                        height: 60,
+                        child: Row(children: [
+                          const SizedBox(width: Sp.sm),
+                          MediaThumb(url: item?.thumbnail ?? (p.art.isEmpty ? null : p.art), width: 44, height: 44, audio: !isVideo),
+                          const SizedBox(width: Sp.md),
+                          Expanded(
+                            child: Column(mainAxisAlignment: MainAxisAlignment.center, crossAxisAlignment: CrossAxisAlignment.start, children: [
+                              Text(item?.title ?? p.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.labelLarge),
+                              Text(
+                                p.stream ? 'بث صوتي · صوت فقط' : (isVideo ? 'فيديو · اضغط لفتح الشاشة' : 'قيد التشغيل'),
+                                maxLines: 1,
+                                style: context.tt.bodySmall?.copyWith(fontSize: 11),
+                              ),
+                            ]),
+                          ),
+                          if (p.playing) EqualizerBars(playing: true, color: vk.accent, bars: 3, height: 14),
+                          IconButton(
+                            tooltip: p.playing ? 'إيقاف مؤقت' : 'تشغيل',
+                            icon: Icon(p.playing ? Icons.pause_rounded : Icons.play_arrow_rounded, size: 30),
+                            onPressed: notifier.toggle,
+                          ),
+                          IconButton(
+                            tooltip: 'إغلاق',
+                            icon: Icon(Icons.close_rounded, color: vk.textTertiary),
+                            onPressed: notifier.stop,
+                          ),
+                        ]),
+                      ),
+                      LinearProgressIndicator(value: p.progress, minHeight: 2.5, backgroundColor: vk.separator, color: vk.primary),
+                    ]),
+                  ),
                 ),
               ),
             ),

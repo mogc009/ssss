@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../core/engine/engine.dart';
+import '../../core/player/play.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../collections/collections_screen.dart';
@@ -17,7 +16,6 @@ class LibraryScreen extends ConsumerStatefulWidget {
 }
 
 class _LibraryScreenState extends ConsumerState<LibraryScreen> {
-  static const _native = MethodChannel('vidora/engine');
   int _tab = 0; // 0 all, 1 video, 2 music
   int _sort = 0; // 0 newest, 1 oldest, 2 name
   bool _grid = false;
@@ -52,11 +50,11 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   }
 
   Future<void> _play(DownloadItem d, List<DownloadItem> shown) {
-    final queue = [
+    final queue = <Map<String, String>>[
       for (final x in shown)
         if (x.audio == d.audio) {'uri': x.path!, 'title': x.title},
     ];
-    return _native.invokeMethod('play', {'uri': d.path, 'audio': d.audio, 'queue': queue});
+    return playMedia(uri: d.path!, audio: d.audio, queue: queue);
   }
 
   void _toggle(String id) => setState(() => _sel.contains(id) ? _sel.remove(id) : _sel.add(id));

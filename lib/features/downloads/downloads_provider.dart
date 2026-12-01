@@ -18,6 +18,12 @@ class DownloadItem {
   final String afmt; // mp3 | m4a
   final int abr; // kbps, 0 = best
   final int item; // 1-based entry inside a multi-file post, 0 = whole link
+  final String group; // playlist title, empty for a single download
+  final String name; // custom file name chosen by the user
+  final String referer, ua; // set for media captured in the built-in browser
+  final bool? subs; // per-download subtitles choice, null = follow settings
+  final String speed, size, stage; // live values reported by the engine
+  final int bytes; // final file size
 
   const DownloadItem({
     required this.id,
@@ -36,32 +42,26 @@ class DownloadItem {
     this.afmt = 'mp3',
     this.abr = 0,
     this.item = 0,
+    this.group = '',
+    this.name = '',
+    this.referer = '',
+    this.ua = '',
+    this.subs,
+    this.speed = '',
+    this.size = '',
+    this.stage = '',
+    this.bytes = 0,
   });
-
-  DownloadItem copyWith({DlStatus? status, double? progress, int? eta, String? path, String? error, bool clearError = false}) =>
-      DownloadItem(
-        id: id,
-        title: title,
-        url: url,
-        label: label,
-        selector: selector,
-        audio: audio,
-        createdAt: createdAt,
-        thumbnail: thumbnail,
-        path: path ?? this.path,
-        error: clearError ? null : (error ?? this.error),
-        status: status ?? this.status,
-        progress: progress ?? this.progress,
-        eta: eta ?? this.eta,
-        afmt: afmt,
-        abr: abr,
-        item: item,
-      );
 
   Map<String, dynamic> toJson() => {
         'id': id, 'title': title, 'url': url, 'label': label, 'selector': selector, 'audio': audio,
         'createdAt': createdAt, 'thumbnail': thumbnail, 'path': path, 'error': error,
         'status': status.name, 'progress': progress, 'afmt': afmt, 'abr': abr, 'item': item,
+        if (group.isNotEmpty) 'group': group,
+        if (name.isNotEmpty) 'name': name,
+        if (referer.isNotEmpty) 'referer': referer,
+        if (ua.isNotEmpty) 'ua': ua,
+        if (subs != null) 'subs': subs,
       };
 
   factory DownloadItem.fromJson(Map<String, dynamic> j) => DownloadItem(
@@ -81,6 +81,15 @@ class DownloadItem {
         afmt: (j['afmt'] as String?) ?? 'mp3',
         abr: (j['abr'] as num?)?.toInt() ?? 0,
         item: (j['item'] as num?)?.toInt() ?? 0,
+        group: (j['group'] as String?) ?? '',
+        name: (j['name'] as String?) ?? '',
+        referer: (j['referer'] as String?) ?? '',
+        ua: (j['ua'] as String?) ?? '',
+        subs: j['subs'] as bool?,
+        speed: (j['speed'] as String?) ?? '',
+        size: (j['size'] as String?) ?? '',
+        stage: (j['stage'] as String?) ?? '',
+        bytes: (j['bytes'] as num?)?.toInt() ?? 0,
       );
 }
 
@@ -132,27 +141,25 @@ class DownloadsNotifier extends StateNotifier<List<DownloadItem>> {
     state = rows.map((s) => DownloadItem.fromJson(jsonDecode(s))).toList()
       ..sort((a,b) => b.createdAt.compareTo(a.createdAt));
   }
-  String _row(String title, String url, String? thumbnail, DownloadOption option, int item, String id, int created) =>
-      jsonEncode(DownloadItem(
-        id: id,
+  Future<int> enqueueMany(List<SearchItem> items, DownloadOption option, {String group = '', bool? subs}) async {
+    await ready;
+    final batch = <String>[];
+    for (final e in items) {
+      final created = DateTime.now().microsecondsSinceEpoch + _seq++;
+      batch.add(jsonEncode(DownloadItem(
+        id: '$created',
         createdAt: created,
-        title: title,
-        url: url,
-        thumbnail: thumbnail,
+        title: e.title,
+        url: e.url,
+        thumbnail: e.thumbnail,
         audio: option.audio,
         selector: option.selector,
         label: option.label,
         afmt: option.afmt,
         abr: option.abr,
-        item: item,
-      ).toJson());
-
-  Future<int> enqueueMany(List<SearchItem> items, DownloadOption option) async {
-    await ready;
-    final batch = <String>[];
-    for (final e in items) {
-      final created = DateTime.now().microsecondsSinceEpoch + _seq++;
-      batch.add(_row(e.title, e.url, e.thumbnail, option, 0, '$created', created));
+        group: group,
+        subs: subs,
+      ).toJson()));
     }
     return await channel.invokeMethod<int>('insert', {'rows': batch}) ?? 0;
   }
@@ -164,11 +171,32 @@ class DownloadsNotifier extends StateNotifier<List<DownloadItem>> {
     String? thumbnail,
     required DownloadOption option,
     int item = 0,
+    String name = '',
+    String referer = '',
+    String ua = '',
+    bool? subs,
   }) async {
     await ready;
     final created = DateTime.now().microsecondsSinceEpoch + _seq++;
+    final row = DownloadItem(
+      id: '$created',
+      createdAt: created,
+      title: title,
+      url: url,
+      thumbnail: thumbnail,
+      audio: option.audio,
+      selector: option.selector,
+      label: option.label,
+      afmt: option.afmt,
+      abr: option.abr,
+      item: item,
+      name: name,
+      referer: referer,
+      ua: ua,
+      subs: subs,
+    );
     final added = await channel.invokeMethod<int>('insert', {
-      'rows': [_row(title, url, thumbnail, option, item, '$created', created)],
+      'rows': [jsonEncode(row.toJson())],
     });
     return (added ?? 0) > 0 ? '$created' : null;
   }
@@ -190,6 +218,10 @@ class DownloadsNotifier extends StateNotifier<List<DownloadItem>> {
 
   Future<void> pause(String id) => Engine.cancel(id);
   Future<void> resume(String id) => channel.invokeMethod('resume',{'id':id});
+  /// op: pause | resume | remove, applied to many downloads at once.
+  Future<void> bulk(Iterable<DownloadItem> items, String op) =>
+      channel.invokeMethod('bulk', {'ids': [for (final d in items) d.id], 'op': op});
+  Future<void> prioritize(String id) => channel.invokeMethod('prioritize', {'id': id});
   Future<void> remove(DownloadItem d,{bool deleteFile=false}) async {
     if(deleteFile && d.path!=null) await Engine.delete(d.path!);
     await forget(d.id);
@@ -211,3 +243,7 @@ class DownloadsNotifier extends StateNotifier<List<DownloadItem>> {
 
 final downloadsProvider =
     StateNotifierProvider<DownloadsNotifier, List<DownloadItem>>((ref) => DownloadsNotifier(ref));
+
+/// Number of unfinished downloads; watching this does not rebuild on every progress tick.
+final activeDownloadsProvider = Provider<int>((ref) => ref.watch(downloadsProvider
+    .select((l) => l.where((d) => d.status == DlStatus.running || d.status == DlStatus.queued).length)));

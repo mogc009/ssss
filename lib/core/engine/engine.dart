@@ -88,12 +88,33 @@ String friendlyError(Object e) {
     case FailKind.other:
       break;
   }
-  if (l.contains('unsupported url')) return 'الرابط ده غير مدعوم';
+  if (l.contains('unsupported url')) return 'الرابط ده مش شغال معانا أو مفيهوش فيديو';
+  if (l.contains('http error 404') || l.contains('does not exist')) return 'الرابط ده مش موجود (اتمسح أو اتكتب غلط)';
+  if (l.contains('drm')) return 'المحتوى ده محمي ومينفعش يتحمل';
+  if (l.contains('geo') && l.contains('restrict')) return 'المحتوى ده محجوب في بلدك';
+  if (l.contains('confirm your age') || l.contains('age-restricted')) return 'المحتوى ده مقيد بالعمر ومحتاج تسجيل دخول';
+  if (l.contains('premieres in') || l.contains('live event will begin')) return 'الفيديو ده لسه منزلش';
   if (l.contains('video unavailable') || l.contains('not available') || l.contains('removed')) {
     return 'المحتوى غير متاح';
   }
   if (l.contains('http error 403') || l.contains('http error 429')) return 'الموقع رفض الطلب مؤقتًا. جرب بعد شوية أو حدّث المحرك';
   return 'تعذر تنفيذ العملية';
+}
+
+/// Practical next steps shown under a failure.
+List<String> problemTips(Object e) {
+  switch (failKind(rawError(e))) {
+    case FailKind.network:
+      return const ['اتأكد إن النت شغال', 'جرب تبدل بين الواي فاي وبيانات الموبايل'];
+    case FailKind.login:
+      return const ['افتح الرابط في المتصفح وأكمل التحقق', 'استورد ملف cookies.txt من الإعدادات'];
+    case FailKind.space:
+      return const ['فضّي مساحة على الجهاز', 'نظّف مساحة التطبيق من الإعدادات'];
+    case FailKind.format:
+      return const ['اختار جودة تانية من القائمة'];
+    case FailKind.other:
+      return const ['اتأكد إن الرابط بيفتح في المتصفح', 'حدّث محرك التحميل من الإعدادات', 'جرب تنسخ الرابط من زر «مشاركة» تاني'];
+  }
 }
 
 class DownloadOption {
@@ -480,8 +501,14 @@ class Engine {
   static Future<PlaylistInfo> playlist(String url) async {
     final s = await _m.invokeMethod<String>('search', {'query': url});
     final j = await _decode(s!);
-    return PlaylistInfo((j['title'] ?? 'قائمة تشغيل').toString(), _entries(j));
+    // Deleted/private entries cannot be downloaded, so they are not offered.
+    final entries = _entries(j).where((e) => e.title != '[Private video]' && e.title != '[Deleted video]').toList();
+    return PlaylistInfo((j['title'] ?? 'قائمة تشغيل').toString(), entries);
   }
+
+  /// Resolves the audio-only stream of a page (nothing is saved to the device).
+  static Future<Map<String, dynamic>> streamInfo(String url, {required bool saver}) async =>
+      (await _m.invokeMapMethod<String, dynamic>('streamInfo', {'url': url, 'saver': saver})) ?? <String, dynamic>{};
 
   static Future<void> download({
     required String id,
@@ -499,6 +526,7 @@ class Engine {
 
   static Future<void> cancel(String id) => _m.invokeMethod('cancel', {'id': id});
   static Future<void> discard(String id) => _m.invokeMethod('discard', {'id': id});
+  static Future<void> saveImage(String url, String referer) => _m.invokeMethod('saveImage', {'url': url, 'referer': referer});
   static Future<void> open(String uri) => _m.invokeMethod('open', {'uri': uri});
   static Future<void> delete(String uri) => _m.invokeMethod('delete', {'uri': uri});
   static Future<String?> updateEngine() => _m.invokeMethod<String>('updateEngine');

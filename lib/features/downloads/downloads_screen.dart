@@ -1,8 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
+import '../../core/player/play.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
+import '../../core/widgets/effects.dart';
 import '../collections/collections_screen.dart';
 import '../formats/format_sheet.dart';
 import '../vault/vault_provider.dart';
@@ -38,13 +40,14 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> with WidgetsB
     if(mounted) await inspect();
   }
   int _tab = 0;
+  final _open = <String>{}; // expanded playlists
 
   @override
   Widget build(BuildContext context) {
     final all = ref.watch(downloadsProvider);
-    final active = all.where((d) => d.status != DlStatus.done).toList();
+    // Waiting items are listed in the order they will download.
+    final active = all.where((d) => d.status != DlStatus.done).toList()..sort((a, b) => a.createdAt.compareTo(b.createdAt));
     final finished = all.where((d) => d.status == DlStatus.done).toList();
-    final list = _tab == 0 ? active : finished;
     final vk = context.vk;
 
     return Column(children: [
@@ -55,63 +58,274 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> with WidgetsB
         child: VkTabs(
           labels: ['الجارية (${active.length})', 'المكتملة (${finished.length})'],
           index: _tab,
-          onChanged: (i) {setState(() => _tab = i); if(i==1) inspect();},
+          onChanged: (i) {
+            setState(() => _tab = i);
+            if (i == 1) inspect();
+          },
         ),
       ),
-      if(_tab==1 && (finished.isNotEmpty || selected.isNotEmpty))
+      if (_tab == 0 && active.isNotEmpty) _summary(active),
+      if (_tab == 1 && (finished.isNotEmpty || selected.isNotEmpty))
         Padding(
           padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.sm, Sp.sm, 0),
-          child: Row(children:[
+          child: Row(children: [
             Icon(Icons.sd_storage_outlined, size: 16, color: vk.textTertiary),
             const SizedBox(width: Sp.xs),
-            Text(bytes==0?'0 B':fmtBytes(bytes), style: context.tt.bodySmall),
+            Text(bytes == 0 ? '0 B' : fmtBytes(bytes), style: context.tt.bodySmall),
             const Spacer(),
-            if(selected.isNotEmpty) TextButton.icon(
-              onPressed:()=>deleteSelected(finished),
-              icon: Icon(Icons.delete_outline_rounded, size: 18, color: vk.danger),
-              label: Text('حذف (${selected.length})', style: TextStyle(color: vk.danger)),
+            TextButton(
+              onPressed: () => setState(() {
+                if (selected.length == finished.length) {
+                  selected.clear();
+                } else {
+                  selected.addAll(finished.map((d) => d.id));
+                }
+              }),
+              child: Text(selected.length == finished.length && finished.isNotEmpty ? 'إلغاء التحديد' : 'تحديد الكل'),
             ),
+            if (selected.isNotEmpty)
+              TextButton.icon(
+                onPressed: () => deleteSelected(finished),
+                icon: Icon(Icons.delete_outline_rounded, size: 18, color: vk.danger),
+                label: Text('حذف (${selected.length})', style: TextStyle(color: vk.danger)),
+              ),
           ]),
         ),
       Expanded(
-        child: list.isEmpty
+        child: (_tab == 0 ? active : finished).isEmpty
             ? EmptyState(
                 icon: _tab == 0 ? Icons.downloading_rounded : Icons.folder_open_rounded,
                 title: _tab == 0 ? 'مفيش تحميلات جارية' : 'مفيش ملفات مكتملة',
                 subtitle: 'الصق رابط من الرئيسية أو ابحث عن أي فيديو.',
               )
-            : ListView(
-                padding: const EdgeInsets.only(top: Sp.md, bottom: Sp.lg),
-                children: [
-                  VkGroup(children: [
-                    for (final d in list) _tab == 0 ? _ActiveTile(item: d) : Row(children:[Checkbox(value:selected.contains(d.id),onChanged:(v)=>setState((){if(v==true){selected.add(d.id);}else{selected.remove(d.id);}})),Expanded(child:_DoneTile(item:d))]),
-                  ]),
-                ],
-              ),
+            : (_tab == 0 ? _activeList(all, active) : _doneList(finished)),
       ),
     ]);
   }
+
+  Widget _summary(List<DownloadItem> active) {
+    final vk = context.vk;
+    final n = ref.read(downloadsProvider.notifier);
+    final running = active.where((d) => d.status == DlStatus.running).length;
+    final waiting = active.where((d) => d.status == DlStatus.queued).length;
+    final stopped = active.where((d) => d.status == DlStatus.paused || d.status == DlStatus.error).toList();
+    return Container(
+      margin: const EdgeInsets.fromLTRB(Sp.md, Sp.md, Sp.md, 0),
+      padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.xs, Sp.xs, Sp.xs),
+      decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.dialog)),
+      child: Row(children: [
+        EqualizerBars(playing: running > 0, color: vk.accent, bars: 4),
+        const SizedBox(width: Sp.md),
+        Expanded(child: Text('شغال $running · منتظر $waiting · متوقف ${stopped.length}', style: context.tt.labelLarge)),
+        if (running + waiting > 0)
+          IconButton(tooltip: 'إيقاف الكل', icon: const Icon(Icons.pause_circle_outline_rounded), onPressed: () => n.bulk(active, 'pause')),
+        if (stopped.isNotEmpty)
+          IconButton(tooltip: 'استئناف الكل', icon: Icon(Icons.play_circle_fill_rounded, color: vk.accent), onPressed: () => n.bulk(stopped, 'resume')),
+      ]),
+    );
+  }
+
+  Widget _activeList(List<DownloadItem> all, List<DownloadItem> active) {
+    // Rows are either a single download or a playlist header followed by its pending items.
+    final groups = <String, List<DownloadItem>>{};
+    final singles = <DownloadItem>[];
+    for (final d in active) {
+      if (d.group.isEmpty) {
+        singles.add(d);
+      } else {
+        groups.putIfAbsent(d.group, () => []).add(d);
+      }
+    }
+    final rows = <Object>[...singles];
+    for (final entry in groups.entries) {
+      rows.add(entry.key);
+      final expanded = _open.contains(entry.key);
+      // Collapsed: only what is moving (or needs attention) stays visible.
+      rows.addAll(entry.value.where((d) => expanded || d.status == DlStatus.running || d.status == DlStatus.error));
+    }
+    return ListView.builder(
+      padding: const EdgeInsets.fromLTRB(Sp.md, Sp.md, Sp.md, Sp.xl),
+      itemCount: rows.length,
+      itemBuilder: (_, i) {
+        final row = rows[i];
+        if (row is String) {
+          return _GroupHeader(
+            key: ValueKey('group-$row'),
+            name: row,
+            all: all.where((d) => d.group == row).toList(),
+            pending: groups[row] ?? const [],
+            expanded: _open.contains(row),
+            onToggle: () => setState(() {
+              if (!_open.remove(row)) _open.add(row);
+            }),
+          );
+        }
+        final d = row as DownloadItem;
+        return _ActiveTile(key: ValueKey(d.id), item: d);
+      },
+    );
+  }
+
+  Widget _doneList(List<DownloadItem> finished) => ListView.builder(
+        padding: const EdgeInsets.fromLTRB(0, Sp.sm, Sp.sm, Sp.xl),
+        itemCount: finished.length,
+        itemBuilder: (_, i) {
+          final d = finished[i];
+          return Row(key: ValueKey(d.id), children: [
+            Checkbox(
+              value: selected.contains(d.id),
+              onChanged: (v) => setState(() {
+                if (v == true) {
+                  selected.add(d.id);
+                } else {
+                  selected.remove(d.id);
+                }
+              }),
+            ),
+            Expanded(child: _DoneTile(item: d)),
+          ]);
+        },
+      );
 }
 
-class _ActiveTile extends ConsumerWidget {
-  final DownloadItem item;
-  const _ActiveTile({required this.item});
+class _GroupHeader extends ConsumerWidget {
+  final String name;
+  final List<DownloadItem> all, pending;
+  final bool expanded;
+  final VoidCallback onToggle;
+  const _GroupHeader({super.key, required this.name, required this.all, required this.pending, required this.expanded, required this.onToggle});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final vk = context.vk;
     final n = ref.read(downloadsProvider.notifier);
+    final done = all.length - pending.length;
+    final fraction = all.isEmpty ? 0.0 : (done + pending.fold<double>(0, (s, d) => s + d.progress)) / all.length;
+    final moving = pending.where((d) => d.status == DlStatus.running || d.status == DlStatus.queued).toList();
+    final stopped = pending.where((d) => d.status == DlStatus.paused || d.status == DlStatus.error).toList();
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Sp.sm, top: Sp.xs),
+      child: Material(
+        color: vk.surfaceElevated,
+        borderRadius: BorderRadius.circular(Rd.dialog),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(Rd.dialog),
+          onTap: onToggle,
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(Sp.md, Sp.sm, Sp.xs, Sp.md),
+            child: Column(children: [
+              Row(children: [
+                Icon(Icons.playlist_play_rounded, color: vk.accent, size: 30),
+                const SizedBox(width: Sp.sm),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.labelLarge),
+                    Text('خلص $done من ${all.length}', style: context.tt.bodySmall),
+                  ]),
+                ),
+                if (moving.isNotEmpty)
+                  IconButton(tooltip: 'إيقاف القائمة', icon: const Icon(Icons.pause_rounded), onPressed: () => n.bulk(moving, 'pause')),
+                if (stopped.isNotEmpty)
+                  IconButton(tooltip: 'استئناف القائمة', icon: Icon(Icons.play_arrow_rounded, color: vk.accent), onPressed: () => n.bulk(stopped, 'resume')),
+                IconButton(
+                  tooltip: 'إلغاء الباقي',
+                  icon: Icon(Icons.delete_outline_rounded, color: vk.textSecondary),
+                  onPressed: () async {
+                    final yes = await showDialog<bool>(
+                      context: context,
+                      builder: (ctx) => AlertDialog(
+                        title: Text('إلغاء ${pending.length} عنصر متبقي؟'),
+                        content: const Text('الملفات اللي خلصت هتفضل موجودة.'),
+                        actions: [
+                          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('رجوع')),
+                          FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('إلغاء الباقي')),
+                        ],
+                      ),
+                    );
+                    if (yes == true) await n.bulk(pending, 'remove');
+                  },
+                ),
+                Icon(expanded ? Icons.expand_less_rounded : Icons.expand_more_rounded, color: vk.textSecondary),
+              ]),
+              const SizedBox(height: Sp.sm),
+              _SmoothBar(value: fraction.clamp(0.0, 1.0).toDouble(), color: vk.success),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Progress that glides between the engine's updates.
+class _SmoothBar extends StatelessWidget {
+  final double? value;
+  final Color color;
+  const _SmoothBar({required this.value, required this.color});
+
+  @override
+  Widget build(BuildContext context) {
+    final track = context.vk.surfaceAlt;
+    Widget bar(double? v) => ClipRRect(
+          borderRadius: BorderRadius.circular(6),
+          child: LinearProgressIndicator(value: v, minHeight: 7, backgroundColor: track, color: color),
+        );
+    final v = value;
+    if (v == null) return bar(null);
+    return TweenAnimationBuilder<double>(
+      tween: Tween<double>(end: v),
+      duration: const Duration(milliseconds: 450),
+      curve: Curves.easeOut,
+      builder: (_, x, __) => bar(x),
+    );
+  }
+}
+
+String _stageLabel(String stage) {
+  switch (stage) {
+    case 'prepare':
+      return 'بنجهز الرابط';
+    case 'video':
+      return 'تحميل الصورة';
+    case 'audio':
+      return 'تحميل الصوت';
+    case 'merge':
+      return 'دمج الصوت والصورة';
+    case 'convert':
+      return 'تحويل الصوت';
+    case 'finish':
+      return 'اللمسات الأخيرة';
+    default:
+      return 'جارٍ التحميل';
+  }
+}
+
+class _ActiveTile extends ConsumerWidget {
+  final DownloadItem item;
+  const _ActiveTile({super.key, required this.item});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final vk = context.vk;
+    final n = ref.read(downloadsProvider.notifier);
+    final percent = '${(item.progress * 100).toStringAsFixed(0)}%';
     String sub;
+    var details = '';
     Color subColor = vk.textSecondary;
     switch (item.status) {
       case DlStatus.queued:
-        sub = 'في الانتظار · ${item.label}';
+        sub = item.stage == 'retry' ? 'هنحاول تاني تلقائيًا بعد لحظات' : 'في الانتظار · ${item.label}';
         break;
       case DlStatus.running:
-        sub = '${item.label} · ${(item.progress * 100).toStringAsFixed(0)}%${item.eta > 0 ? ' · باقي ${item.eta}ث' : ''}';
+        sub = '${_stageLabel(item.stage)} · ${item.label}';
+        details = [
+          if (item.speed.isNotEmpty) item.speed.replaceAll('iB', 'B'),
+          if (item.size.isNotEmpty) item.size.replaceAll('iB', 'B'),
+          if (item.eta > 0 && item.speed.isNotEmpty) 'ETA ${fmtDuration(item.eta)}',
+        ].join('  •  ');
         break;
       case DlStatus.paused:
-        sub = 'متوقف مؤقتًا · ${(item.progress * 100).toStringAsFixed(0)}%';
+        sub = 'متوقف مؤقتًا · تقدر تكمّل من مكانك';
         break;
       case DlStatus.error:
         sub = item.error == null ? 'فشل التحميل' : friendlyError(item.error!);
@@ -122,40 +336,68 @@ class _ActiveTile extends ConsumerWidget {
         break;
     }
     final running = item.status == DlStatus.running || item.status == DlStatus.queued;
+    final showBar = item.status == DlStatus.running || item.status == DlStatus.paused;
 
     return Padding(
-      padding: const EdgeInsets.all(Sp.md),
-      child: Column(children: [
-        Row(children: [
-          MediaThumb(url: item.thumbnail, width: 92, height: 52, audio: item.audio),
-          const SizedBox(width: Sp.md),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.bodyLarge),
-              const SizedBox(height: 2),
-              Text(sub, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall?.copyWith(color: subColor)),
+      padding: const EdgeInsets.only(bottom: Sp.sm),
+      child: Material(
+        color: vk.surface,
+        borderRadius: BorderRadius.circular(Rd.dialog),
+        child: Padding(
+          padding: const EdgeInsets.all(Sp.md),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(children: [
+              MediaThumb(url: item.thumbnail, width: 84, height: 50, audio: item.audio),
+              const SizedBox(width: Sp.md),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.bodyMedium?.copyWith(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 2),
+                  Text(sub, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall?.copyWith(color: subColor)),
+                ]),
+              ),
+              if (running)
+                IconButton(tooltip: 'إيقاف مؤقت', icon: const Icon(Icons.pause_rounded), onPressed: () => n.pause(item.id))
+              else
+                IconButton(tooltip: 'استئناف', icon: Icon(Icons.play_arrow_rounded, color: vk.accent), onPressed: () => n.resume(item.id)),
+              PopupMenuButton<String>(
+                icon: Icon(Icons.more_vert_rounded, color: vk.textSecondary),
+                onSelected: (a) {
+                  if (a == 'first') n.prioritize(item.id);
+                  if (a == 'quality') showFormatSheet(context, item.url, replaceId: item.id);
+                  if (a == 'remove') n.remove(item);
+                },
+                itemBuilder: (_) => [
+                  if (item.status != DlStatus.running) const PopupMenuItem(value: 'first', child: Text('حمّل ده الأول')),
+                  if (item.referer.isEmpty && item.item == 0) const PopupMenuItem(value: 'quality', child: Text('غيّر الجودة')),
+                  const PopupMenuItem(value: 'remove', child: Text('إلغاء التحميل')),
+                ],
+              ),
             ]),
-          ),
-          if (running)
-            IconButton(icon: const Icon(Icons.pause_rounded), onPressed: () => n.pause(item.id))
-          else
-            IconButton(icon: Icon(Icons.play_arrow_rounded, color: vk.accent), onPressed: () => n.resume(item.id)),
-          IconButton(icon: Icon(Icons.close_rounded, color: vk.textSecondary), onPressed: () => n.remove(item)),
-        ]),
-        if (item.status == DlStatus.error) _FixActions(item: item),
-        if (item.status == DlStatus.running || item.status == DlStatus.paused) ...[
-          const SizedBox(height: Sp.sm),
-          ClipRRect(
-            borderRadius: BorderRadius.circular(4),
-            child: LinearProgressIndicator(
-              value: item.progress <= 0 ? null : item.progress,
-              minHeight: 5,
-              backgroundColor: vk.surfaceAlt,
-              color: item.status == DlStatus.paused ? vk.textSecondary : vk.primary,
-            ),
-          ),
-        ],
-      ]),
+            if (showBar) ...[
+              const SizedBox(height: Sp.sm),
+              _SmoothBar(
+                value: item.progress <= 0 && item.status == DlStatus.running ? null : item.progress,
+                color: item.status == DlStatus.paused ? vk.textSecondary : vk.primary,
+              ),
+              const SizedBox(height: 6),
+              Row(children: [
+                Text(percent, style: context.tt.labelMedium?.copyWith(color: vk.accent, fontWeight: FontWeight.w700)),
+                const SizedBox(width: Sp.sm),
+                Expanded(
+                  child: Text(details,
+                      textDirection: TextDirection.ltr,
+                      textAlign: TextAlign.left,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: context.tt.labelSmall?.copyWith(color: vk.textSecondary)),
+                ),
+              ]),
+            ],
+            if (item.status == DlStatus.error) _FixActions(item: item),
+          ]),
+        ),
+      ),
     );
   }
 }
@@ -247,11 +489,11 @@ class _DoneTile extends ConsumerWidget {
     return VkCell(
       leading: MediaThumb(url: item.thumbnail, width: 92, height: 52, audio: item.audio),
       title: item.title,
-      subtitle: '${item.label} · تم التحميل',
+      subtitle: '${item.label} · ${item.bytes > 0 ? fmtBytes(item.bytes) : 'تم التحميل'}',
       subtitleColor: vk.success,
       onTap: item.path == null
           ? null
-          : () => DownloadsNotifier.channel.invokeMethod('play',{'uri':item.path,'audio':item.audio}),
+          : () => playMedia(uri: item.path!, audio: item.audio),
       trailing: PopupMenuButton<String>(
         icon: Icon(Icons.more_vert_rounded, color: vk.textSecondary),
         onSelected: (a) {
