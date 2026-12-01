@@ -5,7 +5,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 ANDROID = ROOT / "android"
 PKG = "com.vidora.vidora"
 YTDL = "0.18.1"
-# ABIs are chosen when gradle runs (IBETOO_ABIS env var): the release ships a single 64-bit APK.
+# The release ships one APK for both ARM families (IBETOO_ABIS env var).
 
 # 1) Kotlin sources
 kotlin_root = ANDROID / "app/src/main/kotlin"
@@ -193,12 +193,20 @@ dependencies {
     testImplementation("junit:junit:4.13.2")
 }
 """
+    # Flutter's Gradle plugin adds its own ABI filters, so filters alone let engine libraries for other
+    # processors slip in without libflutter.so (the app then installs and crashes). Exclude them explicitly.
     extra += '''
 android {
+    val ibetooAbis = (System.getenv("IBETOO_ABIS") ?: "arm64-v8a,armeabi-v7a").split(",").map { it.trim() }.filter { it.isNotEmpty() }
+    packaging {
+        jniLibs {
+            listOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64").filter { it !in ibetooAbis }.forEach { excludes.add("**/$it/**") }
+        }
+    }
     defaultConfig {
         ndk {
             abiFilters.clear()
-            abiFilters.addAll((System.getenv("IBETOO_ABIS") ?: "arm64-v8a").split(",").map { it.trim() }.filter { it.isNotEmpty() })
+            abiFilters.addAll(ibetooAbis)
         }
     }
 }

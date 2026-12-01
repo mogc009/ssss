@@ -27,12 +27,7 @@ class NativeOptions {
       final tag = release['tag_name'] as String;
       final number = RegExp(r'^v1\.1\.(\d+)$').firstMatch(tag)?.group(1);
       if (number == null || 1000 + int.parse(number) <= code) return 'عندك أحدث إصدار متاح ✅';
-      // The release ships one APK, built for 64-bit phones.
-      var abi = '';
-      try {
-        abi = ((await load())['abi'] as String?) ?? '';
-      } catch (_) {}
-      if (abi.startsWith('armeabi')) return 'التحديثات الجديدة لأجهزة 64-بت فقط';
+      // One APK serves every supported phone.
       const file = 'ibetoo.apk';
       final url = 'https://github.com/$repo/releases/download/$tag/$file';
       if (!(release['assets'] as List).any((a) => a['browser_download_url'] == url)) throw Exception('ملف التحديث غير متاح');

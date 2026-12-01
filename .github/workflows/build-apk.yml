@@ -74,18 +74,24 @@ jobs:
             git push origin "$commit:$ref"
           fi
           keytool -list -keystore "$KEYSTORE_PATH" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" >/dev/null
-          # A single APK for 64-bit phones.
-          build() { # $1=flutter platform  $2=gradle ABI  $3=output name
-            IBETOO_ABIS="$2" flutter build apk --release --target-platform "$1" --split-debug-info=build/symbols --build-number="$code" --build-name="1.1.$GITHUB_RUN_NUMBER" --dart-define="RELEASE_REPO=$GITHUB_REPOSITORY" --dart-define="RELEASE_CODE=$code"
-            cp build/app/outputs/flutter-apk/app-release.apk "$3"
-            verifier=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
-            "$verifier" verify --verbose "$3"
-            unzip -Z1 "$3" "lib/$2/libflutter.so"
-            ls -lh "$3"
-          }
+          # One APK that runs on both 64-bit and 32-bit ARM phones.
           code=$((1000 + GITHUB_RUN_NUMBER))
-          build android-arm64 arm64-v8a ibetoo.apk
-          (cd android && IBETOO_ABIS=arm64-v8a ./gradlew :app:testDebugUnitTest)
+          export IBETOO_ABIS="arm64-v8a,armeabi-v7a"
+          flutter build apk --release --target-platform android-arm,android-arm64 --split-debug-info=build/symbols --build-number="$code" --build-name="1.1.$GITHUB_RUN_NUMBER" --dart-define="RELEASE_REPO=$GITHUB_REPOSITORY" --dart-define="RELEASE_CODE=$code"
+          cp build/app/outputs/flutter-apk/app-release.apk ibetoo.apk
+          verifier=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          "$verifier" verify --verbose ibetoo.apk
+          # Every processor folder in the APK must carry the whole app, or phones of that type crash on start.
+          unzip -Z1 ibetoo.apk > "$RUNNER_TEMP/apk-files"
+          found=$(grep '^lib/' "$RUNNER_TEMP/apk-files" | cut -d/ -f2 | sort -u | tr '\n' ' ')
+          if [[ "$found" != "arm64-v8a armeabi-v7a " ]]; then echo "::error::Unexpected processor folders: $found"; exit 1; fi
+          for abi in $found; do
+            for so in libflutter.so libapp.so libpython.zip.so libffmpeg.zip.so; do
+              grep -qx "lib/$abi/$so" "$RUNNER_TEMP/apk-files" || { echo "::error::Missing lib/$abi/$so"; exit 1; }
+            done
+          done
+          ls -lh ibetoo.apk
+          (cd android && ./gradlew :app:testDebugUnitTest)
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.1.${{ github.run_number }}
