@@ -22,6 +22,23 @@ class NativeOptions {
       final req = await http.getUrl(Uri.https('api.github.com', '/repos/$repo/releases/latest'));
       req.headers.set('User-Agent', 'ibetoo');
       final res = await req.close();
+      if (res.statusCode == 404 || res.statusCode == 401 || res.statusCode == 403) {
+        // The release list is private, so the app cannot read it without signing in: hand over to the browser.
+        if (!context.mounted) return null;
+        final open = await showDialog<bool>(
+          context: context,
+          builder: (ctx) => AlertDialog(
+            title: const Text('افتح صفحة التحديث'),
+            content: const Text('التحديث هيتنزل من صفحة الإصدارات. نزّل أحدث ملف ibetoo.apk وثبّته فوق النسخة الحالية، وبياناتك هتفضل زي ما هي.'),
+            actions: [
+              TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('لاحقًا')),
+              FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('افتح الصفحة')),
+            ],
+          ),
+        );
+        if (open == true) await channel.invokeMethod('web', 'https://github.com/$repo/releases/latest');
+        return null;
+      }
       if (res.statusCode != 200) throw Exception('تعذر الوصول للإصدار المنشور (${res.statusCode})');
       final release = jsonDecode(await utf8.decoder.bind(res).join()) as Map;
       final tag = release['tag_name'] as String;

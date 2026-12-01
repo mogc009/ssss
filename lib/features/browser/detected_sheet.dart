@@ -3,6 +3,8 @@ import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
+import '../../core/engine/links.dart';
+import '../../core/widgets/effects.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../downloads/downloads_provider.dart';
@@ -15,6 +17,7 @@ import 'sniffer.dart';
 Future<void> showDetectedSheet(
   BuildContext context, {
   required String pageUrl,
+  required String videoUrl,
   required String pageTitle,
   required String userAgent,
   required List<SniffedMedia> media,
@@ -28,6 +31,7 @@ Future<void> showDetectedSheet(
     backgroundColor: Colors.transparent,
     builder: (_) => _DetectedSheet(
       pageUrl: pageUrl,
+      videoUrl: videoUrl,
       pageTitle: pageTitle,
       userAgent: userAgent,
       media: media,
@@ -38,12 +42,13 @@ Future<void> showDetectedSheet(
 }
 
 class _DetectedSheet extends ConsumerStatefulWidget {
-  final String pageUrl, pageTitle, userAgent;
+  final String pageUrl, videoUrl, pageTitle, userAgent;
   final List<SniffedMedia> media;
   final bool hasVideo;
   final VoidCallback pausePage;
   const _DetectedSheet({
     required this.pageUrl,
+    required this.videoUrl,
     required this.pageTitle,
     required this.userAgent,
     required this.media,
@@ -60,6 +65,7 @@ class _DetectedSheetState extends ConsumerState<_DetectedSheet> {
   final _added = <String>{};
   int _saving = 0, _total = 0;
   String? _note;
+  Future<MediaInfo>? _info;
 
   List<SniffedMedia> get _files => widget.media.where((m) => !m.image).toList();
   List<SniffedMedia> get _images => widget.media.where((m) => m.image).toList();
@@ -68,6 +74,10 @@ class _DetectedSheetState extends ConsumerState<_DetectedSheet> {
   void initState() {
     super.initState();
     if (_files.isEmpty && !widget.hasVideo && _images.isNotEmpty) _tab = 1;
+    if (widget.videoUrl.isNotEmpty && !isYoutubeBrowsePage(widget.videoUrl)) {
+      _info = Engine.info(cleanMediaUrl(widget.videoUrl));
+      _info!.then((_) {}, onError: (Object _) {});
+    }
   }
 
   Future<void> _downloadFile(SniffedMedia m) async {
@@ -127,14 +137,14 @@ class _DetectedSheetState extends ConsumerState<_DetectedSheet> {
   void _pageFormats() {
     Navigator.pop(context);
     final root = navigatorKey.currentContext;
-    if (root != null) showFormatSheet(root, widget.pageUrl);
+    if (root != null) showFormatSheet(root, widget.videoUrl);
   }
 
   void _pageListen() {
     widget.pausePage();
     Navigator.pop(context);
     final root = navigatorKey.currentContext;
-    if (root != null) showListenSheet(root, widget.pageUrl, title: widget.pageTitle.isEmpty ? null : widget.pageTitle);
+    if (root != null) showListenSheet(root, widget.videoUrl, title: widget.pageTitle.isEmpty ? null : widget.pageTitle);
   }
 
   @override
@@ -188,23 +198,64 @@ class _DetectedSheetState extends ConsumerState<_DetectedSheet> {
     );
   }
 
+  Widget _videoCard() {
+    final vk = context.vk;
+    return FutureBuilder<MediaInfo>(
+      future: _info,
+      builder: (context, snap) {
+        final info = snap.data;
+        final title = info?.title ?? (widget.pageTitle.isEmpty ? '' : widget.pageTitle);
+        return Container(
+          padding: const EdgeInsets.all(Sp.md),
+          decoration: BoxDecoration(color: vk.surfaceAlt, borderRadius: BorderRadius.circular(Rd.dialog)),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              MediaThumb(url: info?.thumbnail, width: 124, height: 70, badge: fmtDuration(info?.duration).isEmpty ? null : fmtDuration(info?.duration)),
+              const SizedBox(width: Sp.md),
+              Expanded(
+                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  if (title.isEmpty) ...[
+                    const VkSkeleton(height: 14),
+                    const SizedBox(height: 8),
+                    const VkSkeleton(width: 100, height: 14),
+                  ] else
+                    Text(title, maxLines: 3, overflow: TextOverflow.ellipsis, style: context.tt.titleSmall),
+                  const SizedBox(height: 4),
+                  Text(info?.uploader ?? Uri.tryParse(widget.videoUrl)?.host.replaceFirst(RegExp(r'^(www|m)\.'), '') ?? '',
+                      maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
+                ]),
+              ),
+            ]),
+            const SizedBox(height: Sp.md),
+            Row(children: [
+              Expanded(child: VkButton(label: 'تحميل', icon: VI.download_rounded, onPressed: _pageFormats)),
+              const SizedBox(width: Sp.sm),
+              Expanded(child: VkButton(label: 'استماع فقط', icon: VI.headphones_rounded, mode: VkButtonMode.outline, onPressed: _pageListen)),
+            ]),
+          ]),
+        );
+      },
+    );
+  }
+
   Widget _mediaTab() {
     final vk = context.vk;
     return ListView(shrinkWrap: true, padding: const EdgeInsets.all(Sp.lg), children: [
-      Container(
-        padding: const EdgeInsets.all(Sp.lg),
-        decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.dialog)),
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('فيديو الصفحة دي', style: context.tt.titleSmall),
-          const SizedBox(height: 2),
-          Text(widget.pageTitle.isEmpty ? widget.pageUrl : widget.pageTitle,
-              maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
-          const SizedBox(height: Sp.md),
-          VkButton(label: 'اختار الجودة وحمّل', icon: VI.high_quality_rounded, onPressed: _pageFormats),
-          const SizedBox(height: Sp.sm),
-          VkButton(label: 'استمع صوت فقط من غير تحميل', icon: VI.headphones_rounded, mode: VkButtonMode.outline, onPressed: _pageListen),
-        ]),
-      ),
+      if (widget.videoUrl.isEmpty)
+        Container(
+          padding: const EdgeInsets.all(Sp.lg),
+          decoration: BoxDecoration(color: vk.surfaceAlt, borderRadius: BorderRadius.circular(Rd.dialog)),
+          child: Row(children: [
+            Ico(VI.play_circle_outline_rounded, color: vk.accent, size: 30),
+            const SizedBox(width: Sp.md),
+            Expanded(
+              child: Text('افتح الفيديو اللي عايزه الأول، وبعدها اضغط على سهم التحميل تاني عشان تختار الجودة أو تسمعه',
+                  style: context.tt.bodyMedium),
+            ),
+          ]),
+        )
+      else
+        _videoCard(),
       if (_files.isNotEmpty) ...[
         const SizedBox(height: Sp.lg),
         Text('ملفات مباشرة اتلقطت من الصفحة', style: context.tt.labelLarge),

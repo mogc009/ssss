@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:video_player/video_player.dart';
 import '../../core/engine/engine.dart';
+import '../../core/engine/links.dart';
 import '../../core/player/play.dart';
 import '../../core/settings/settings_provider.dart';
 import '../../core/theme/vk_tokens.dart';
@@ -23,7 +24,7 @@ Future<void> showFormatSheet(BuildContext context, String url, {SearchItem? seed
     isScrollControlled: true,
     useSafeArea: true,
     backgroundColor: Colors.transparent,
-    builder: (_) => FormatSheet(url: url, seed: seed, replaceId: replaceId),
+    builder: (_) => FormatSheet(url: cleanMediaUrl(url), seed: seed, replaceId: replaceId),
   );
 }
 
@@ -117,7 +118,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
 
   void _startLoad({bool refresh = false}) {
     _error = null;
-    Engine.info(widget.url, refresh: refresh).then((i) {
+    Engine.info(widget.url, refresh: refresh).timeout(const Duration(seconds: 75), onTimeout: () => throw Exception('الاتصال بطيء: التحليل أخذ وقت أطول من المعتاد')).then((i) {
       if (!mounted) return;
       setState(() {
         _loaded = i;
@@ -574,7 +575,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
       keep.add(videoIdx.first);
     }
     if (_selected >= 0) keep.add(_selected);
-    final showAll = _expanded || o.length <= 5;
+    const showAll = true; // every quality is listed, so the person can pick any of them
     bool visible(int i) => showAll || keep.contains(i);
 
     final presets = <(String, String, VIcon)>[
@@ -639,22 +640,6 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
       ),
       section('الموسيقى', audioIdx),
       section('فيديو', videoIdx),
-      if (o.length > 5)
-        InkWell(
-          borderRadius: BorderRadius.circular(Rd.lg),
-          onTap: () => setState(() => _expanded = !_expanded),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(vertical: Sp.md),
-            child: Row(children: [
-              Expanded(child: Text(_expanded ? 'عرض أقل' : 'المزيد من التنسيقات', style: context.tt.labelLarge)),
-              AnimatedRotation(
-                turns: _expanded ? 0.5 : 0,
-                duration: const Duration(milliseconds: 220),
-                child: Ico(VI.keyboard_arrow_down_rounded, color: vk.textSecondary),
-              ),
-            ]),
-          ),
-        ),
       _advancedOptions(),
       const SizedBox(height: Sp.sm),
     ];

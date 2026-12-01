@@ -2,6 +2,7 @@ import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/engine/engine.dart';
+import '../../core/engine/links.dart';
 import '../../core/player/play.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/effects.dart';
@@ -37,17 +38,22 @@ class _ListenSheetState extends State<_ListenSheet> {
       _error = null;
     });
     try {
-      final info = await Engine.streamInfo(widget.url, saver: saver);
+      final url = cleanMediaUrl(widget.url);
+      if (isYoutubeBrowsePage(url)) {
+        throw Exception('ده مش فيديو واحد (صفحة نتائج أو قناة). افتح الفيديو نفسه الأول وبعدين اختار الاستماع');
+      }
+      final info = await Engine.streamInfo(url, saver: saver).timeout(const Duration(seconds: 90),
+          onTimeout: () => throw Exception('التجهيز أخذ وقت طويل. اتأكد من النت وجرب تاني'));
       // The sheet may have been closed while analysing: then do not start anything.
       if (!mounted) return;
-      await _native.invokeMethod('player', {'op': 'playStream', ...info});
+      await _native.invokeMethod('player', {'op': 'playStream', ...info, 'page': url});
       if (!mounted) return;
       final messenger = ScaffoldMessenger.of(context);
       Navigator.pop(context);
       if (info['videoFallback'] == true) {
         messenger.showSnackBar(const SnackBar(content: Text('الموقع ده مفيهوش مسار صوت منفصل، فاستهلاك البيانات هيكون أعلى')));
       }
-      await showMusicPlayerWhenReady(widget.url);
+      await showMusicPlayerWhenReady(url);
     } catch (e) {
       if (mounted) {
         setState(() {

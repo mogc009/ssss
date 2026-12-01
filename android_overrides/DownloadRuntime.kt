@@ -425,7 +425,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     }
     private fun freshInfo(url:String):File? = infoFile(url).takeIf { it.isFile && it.length()>2 && System.currentTimeMillis()-it.lastModified()<INFO_TTL }
 
-    fun dumpJson(target: String, flat: Boolean): String {
+    fun dumpJson(target: String, flat: Boolean, firstOnly: Boolean = false): String {
         val req = YoutubeDLRequest(target)
         cookieOption(req)
         req.addOption("-J")
@@ -433,18 +433,21 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         req.addOption("--skip-download")
         req.addOption("--socket-timeout","15")
         if (!flat) req.addOption("--extractor-args","youtube:skip=translated_subs")
+        if (firstOnly) req.addOption("--playlist-items","1")
         if (flat) { req.addOption("--flat-playlist"); req.addOption("--playlist-end","1000") } else req.addOption("--no-playlist")
         val out = reading { YoutubeDL.getInstance().execute(req).out }
         // The analysis is reused by the download that usually follows, so it can start immediately.
-        if (!flat) runCatching { infoFile(target).writeText(out) }
+        if (!flat && !firstOnly) runCatching { infoFile(target).writeText(out) }
         return out
     }
 
     /** Picks an audio-only stream for listening without downloading (screen off and background friendly). */
     fun streamInfo(url:String,saver:Boolean):Map<String,Any?> {
         ensureInit()
-        val raw=freshInfo(url)?.readText() ?: dumpJson(url,false)
-        val j=JSONObject(raw)
+        val raw=freshInfo(url)?.readText() ?: dumpJson(url,false,true)
+        var j=JSONObject(raw)
+        // A page that turned out to be a list: listen to its first video instead of failing.
+        if(j.optJSONArray("formats")==null) j.optJSONArray("entries")?.let { e -> if(e.length()>0) e.optJSONObject(0)?.let { j=it } }
         check(!j.optBoolean("is_live")) { "البث المباشر مش مدعوم في وضع الصوت" }
         val formats=j.optJSONArray("formats") ?: JSONArray()
         val all=(0 until formats.length()).map { formats.getJSONObject(it) }.filter {

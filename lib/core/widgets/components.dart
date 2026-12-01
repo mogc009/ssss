@@ -179,7 +179,7 @@ class VkButton extends StatelessWidget {
     final text = Text(label);
     return icon == null
         ? FilledButton(style: style, onPressed: onPressed, child: text)
-        : FilledButton.icon(style: style, onPressed: onPressed, icon: Ico(icon, size: 20), label: text);
+        : FilledButton.icon(style: style, onPressed: onPressed, icon: Ico(icon!, size: 20), label: text);
   }
 }
 
@@ -203,7 +203,7 @@ class VkChip extends StatelessWidget {
         child: Padding(
           padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
           child: Row(mainAxisSize: MainAxisSize.min, children: [
-            if (icon != null) ...[Ico(icon, size: 16, color: fg), const SizedBox(width: 6)],
+            if (icon != null) ...[Ico(icon!, size: 16, color: fg), const SizedBox(width: 6)],
             Text(label, style: context.tt.labelMedium?.copyWith(color: fg, fontWeight: FontWeight.w600)),
           ]),
         ),

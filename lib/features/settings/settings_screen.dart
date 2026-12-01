@@ -1,5 +1,6 @@
 import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
+import 'engine_check_sheet.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
 import '../../core/settings/settings_provider.dart';
@@ -102,27 +103,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
     }
   }
 
-  /// Runs a real analysis on a public video and shows the full raw result/error.
   Future<void> _test() async {
     setState(() => _testing = true);
-    String report;
-    try {
-      await Engine.init();
-      final info = await Engine.info('https://www.youtube.com/watch?v=jNQXAC9IVRw', refresh: true);
-      report = 'المحرك شغال ✅\nالعنوان: ${info.title}\nالجودات: ${info.options.map((o) => o.label).join(', ')}';
-    } catch (e) {
-      report = 'فشل الفحص ❌\n${friendlyError(e)}\n\n${rawError(e)}';
-    }
-    if (!mounted) return;
-    setState(() => _testing = false);
-    showDialog<void>(
-      context: context,
-      builder: (_) => AlertDialog(
-        title: const Text('فحص المحرك'),
-        content: SingleChildScrollView(child: SelectableText(report, textDirection: TextDirection.rtl)),
-        actions: [TextButton(onPressed: () => Navigator.pop(context), child: const Text('إغلاق'))],
-      ),
-    );
+    await showEngineCheck(context);
+    if (mounted) setState(() => _testing = false);
   }
 
   Future<void> _updateApp() async {
@@ -328,7 +312,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
           VkGroup(header: 'محرك التحميل', children: [
             VkCell(
               leading: _icon(VI.system_update_alt_rounded),
-              title: 'تحديث المحرك (yt-dlp)',
+              title: 'تحديث المحرك',
               subtitle: 'لو موقع وقف يحمّل، حدّث المحرك',
               trailing: _updating ? _spin() : null,
               onTap: _updating ? null : _update,
@@ -336,7 +320,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
             VkCell(
               leading: _icon(VI.bug_report_outlined),
               title: 'فحص المحرك',
-              subtitle: 'يختبر التحليل ويعرض سبب أي خطأ',
+              subtitle: 'اختبار سريع يطمّنك إن كل حاجة شغالة',
               trailing: _testing ? _spin() : null,
               onTap: _testing ? null : _test,
             ),

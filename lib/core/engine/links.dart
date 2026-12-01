@@ -51,3 +51,40 @@ LinkCheck checkLink(String input) {
   }
   return LinkCheck.ok(url);
 }
+
+bool _isYoutubeHost(String host) {
+  final h = host.toLowerCase();
+  return h == 'youtube.com' || h.endsWith('.youtube.com') || h == 'youtu.be';
+}
+
+/// True for a YouTube page that is not one video (home, search results, a channel...).
+/// Such pages cannot be analysed as a video: analysing them takes minutes and then fails.
+bool isYoutubeBrowsePage(String url) {
+  final u = Uri.tryParse(url);
+  if (u == null || !_isYoutubeHost(u.host) || u.host.toLowerCase() == 'youtu.be') return false;
+  final p = u.path;
+  if (p == '/watch') return !(u.queryParameters['v'] ?? '').isNotEmpty;
+  if (p.startsWith('/shorts/') || p.startsWith('/live/') || p.startsWith('/embed/')) return false;
+  if (p == '/playlist') return false; // a playlist is handled as a playlist
+  return true;
+}
+
+/// Cleans a page address before analysis: the mobile / music hosts become the standard one and
+/// tracking parameters are dropped, so the same video always maps to the same link (and cache entry).
+String cleanMediaUrl(String url) {
+  final u = Uri.tryParse(url);
+  if (u == null || !_isYoutubeHost(u.host)) return url;
+  final host = u.host.toLowerCase();
+  if (host == 'youtu.be') {
+    final id = u.pathSegments.isEmpty ? '' : u.pathSegments.first;
+    return id.isEmpty ? url : 'https://www.youtube.com/watch?v=$id';
+  }
+  final v = u.queryParameters['v'];
+  final list = u.queryParameters['list'];
+  if (u.path == '/watch' && v != null && v.isNotEmpty) {
+    return 'https://www.youtube.com/watch?v=$v${list != null && list.isNotEmpty ? '&list=$list' : ''}';
+  }
+  if (u.path == '/playlist' && list != null && list.isNotEmpty) return 'https://www.youtube.com/playlist?list=$list';
+  if (host != 'www.youtube.com') return u.replace(host: 'www.youtube.com').toString();
+  return url;
+}

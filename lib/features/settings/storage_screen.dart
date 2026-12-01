@@ -91,7 +91,7 @@ class _StorageScreenState extends State<StorageScreen> {
                     ),
                   ),
                   VkGroup(header: 'أساسية (مش هتتمسح)', children: [
-                    _row('engine', 'محرك التحميل', 'Python و yt-dlp و FFmpeg، من غيرهم مفيش تحميل', VI.memory_rounded),
+                    VkCell(leading: Ico(VI.memory_rounded, color: context.vk.accent), title: 'المحرك'),
                     _row('partial', 'تحميلات غير مكتملة', 'محفوظة عشان تكمّل من مكانك', VI.downloading_rounded),
                     _row('vault', 'الخزنة الخاصة', 'ملفاتك المشفرة', VI.shield_outlined),
                   ]),

@@ -1,8 +1,10 @@
 import '../../core/icons/vk_icons.dart';
+import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import '../../core/engine/engine.dart';
+import '../../core/engine/links.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../../core/widgets/effects.dart';
@@ -10,6 +12,27 @@ import 'browser_home.dart';
 import 'browser_store.dart';
 import 'detected_sheet.dart';
 import 'sniffer.dart';
+
+const _kFindVideoScript = r'''
+(function () {
+  function abs(u) { try { return new URL(u, location.href).href; } catch (e) { return ''; } }
+  if (/^\/(watch|shorts|live)/.test(location.pathname) && (/[?&]v=[\w-]{11}/.test(location.search) || /^\/(shorts|live)\//.test(location.pathname))) return location.href;
+  var vids = [].slice.call(document.querySelectorAll('video'));
+  var cur = vids.filter(function (x) { return !x.paused && x.readyState > 2; })[0] || vids[0];
+  if (cur) {
+    var el = cur;
+    for (var i = 0; i < 16 && el; i++) {
+      el = el.parentElement;
+      if (!el) break;
+      var a = el.querySelector('a[href*="/watch?v="],a[href*="/shorts/"]');
+      if (a) return abs(a.href);
+    }
+  }
+  var og = document.querySelector('meta[property="og:url"]');
+  if (og && /watch\?v=/.test(og.content)) return og.content;
+  return '';
+})()
+''';
 
 class SiteShortcut {
   final String id, name, url;
@@ -359,12 +382,30 @@ class BrowserScreenState extends State<BrowserScreen> {
     }
   }
 
-  void _openDetected() {
+  /// The address of the video the person is looking at right now. On YouTube result lists the
+  /// address bar still shows the list, so the playing preview is traced back to its own link.
+  Future<String> _currentVideoUrl() async {
+    try {
+      final r = await _wc.runJavaScriptReturningResult(_kFindVideoScript);
+      var s = r.toString();
+      if (s.startsWith('"')) s = jsonDecode(s) as String;
+      final uri = Uri.tryParse(s);
+      if (uri != null && (uri.scheme == 'https' || uri.scheme == 'http')) return s;
+    } catch (_) {}
+    return '';
+  }
+
+  Future<void> _openDetected() async {
     final url = _url;
     if (url == null) return;
+    final found = await _currentVideoUrl();
+    if (!mounted) return;
+    final browse = isYoutubeBrowsePage(url);
+    final videoUrl = found.isNotEmpty ? found : (browse ? '' : url);
     showDetectedSheet(
       context,
       pageUrl: url,
+      videoUrl: videoUrl,
       pageTitle: _title,
       userAgent: _ua,
       media: _media.values.toList(),
