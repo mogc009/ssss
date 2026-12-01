@@ -4,6 +4,7 @@ import '../../core/engine/engine.dart';
 import '../../core/icons/vk_icons.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
+import '../../core/widgets/effects.dart';
 import 'downloads_provider.dart';
 
 /// "٢:٠٠ ص" style clock text, independent of any locale setup.
