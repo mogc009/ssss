@@ -229,7 +229,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
           leading: _icon(context, Icons.downloading_rounded),
           title: 'التحميلات',
           trailing: Icon(Icons.chevron_left_rounded, color: vk.textSecondary),
-          onTap: () => widget.onGoTab(3),
+          onTap: () => widget.onGoTab(2),
         ),
         VkCell(
           leading: _icon(context, Icons.video_library_rounded),

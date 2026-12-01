@@ -121,7 +121,6 @@ class _SearchScreenState extends State<SearchScreen> {
   Widget build(BuildContext context) {
     final vk = context.vk;
     return Column(children: [
-      const PanelHeader(title: 'بحث'),
       Container(
         color: vk.surface,
         padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.md, Sp.lg, Sp.md),

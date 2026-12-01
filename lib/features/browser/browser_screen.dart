@@ -165,7 +165,7 @@ class BrowserScreenState extends State<BrowserScreen> {
   @override
   Widget build(BuildContext context) {
     final vk = context.vk;
-    final top = MediaQuery.of(context).padding.top;
+    final top = MediaQuery.of(context).padding.top; // 0 when hosted inside Discover
     final media = _url != null && looksLikeMedia(_url!);
     return Column(children: [
       Container(

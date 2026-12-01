@@ -72,6 +72,7 @@ class MainActivity : FlutterActivity() {
     private var share:MethodChannel?=null
     override fun onNewIntent(intent:Intent) { super.onNewIntent(intent); setIntent(intent); if(intent.action==Intent.ACTION_SEND) share?.invokeMethod("available",null) }
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        PlayerBridge.connect(this)
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
 
@@ -128,6 +129,11 @@ class MainActivity : FlutterActivity() {
                         intent.putExtra("titles",q.map { (it["title"] ?: "").toString() }.toTypedArray())
                     }
                     startActivity(intent); result.success(null)
+                }
+                "player" -> result.success(PlayerBridge.handle(call.argument<String>("op")!!,call))
+                "storage" -> {
+                    val st=android.os.StatFs(android.os.Environment.getExternalStorageDirectory().path)
+                    result.success(mapOf("free" to st.availableBytes,"total" to st.totalBytes))
                 }
                 "playbackState" -> {
                     val key=call.argument<String>("uri")!!

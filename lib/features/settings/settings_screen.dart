@@ -149,7 +149,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final qualityMap = Map<String, String>.from(_qualityLabels);
 
     return Column(children: [
-      const PanelHeader(title: 'الإعدادات'),
+      PanelHeader(
+        title: 'الإعدادات',
+        leading: Navigator.canPop(context) ? IconButton(icon: const Icon(Icons.arrow_back_rounded), onPressed: () => Navigator.pop(context)) : null,
+      ),
       Expanded(
         child: ListView(padding: const EdgeInsets.only(top: Sp.md, bottom: Sp.xl), children: [
           VkGroup(header: 'التحميل', children: [
