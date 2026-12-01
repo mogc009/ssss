@@ -85,7 +85,13 @@ bool looksLikeMedia(String url) {
 
 class BrowserScreen extends StatefulWidget {
   final VoidCallback? onClose;
-  const BrowserScreen({super.key, this.onClose});
+  final bool active; // only the visible tab reacts to scrolling and shows the floating arrow
+  final String? initialUrl;
+  final int tabCount;
+  final VoidCallback? onTabs;
+  final VoidCallback? onNewTab;
+  final void Function(String title, String? url)? onInfo;
+  const BrowserScreen({super.key, this.onClose, this.active = true, this.initialUrl, this.tabCount = 1, this.onTabs, this.onNewTab, this.onInfo});
   @override
   State<BrowserScreen> createState() => BrowserScreenState();
 }
@@ -146,6 +152,7 @@ class BrowserScreenState extends State<BrowserScreen> {
             _title = title;
             _canForward = forward;
           });
+          _report();
           if (u.startsWith('http')) _store.visit(u, title);
         },
         onUrlChange: (c) {
@@ -174,13 +181,12 @@ class BrowserScreenState extends State<BrowserScreen> {
       if (_store.desktop) _wc.setUserAgent(_desktopUa);
       setState(() {});
     });
-    browserRequest.addListener(_onRequest);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _onRequest());
+    final first = widget.initialUrl;
+    if (first != null) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _open(first) : null);
   }
 
   @override
   void dispose() {
-    browserRequest.removeListener(_onRequest);
     _focus.removeListener(_onFocus);
     _addr.dispose();
     _focus.dispose();
@@ -194,12 +200,18 @@ class BrowserScreenState extends State<BrowserScreen> {
     setState(() {});
   }
 
-  void _onRequest() {
-    final r = browserRequest.value;
-    if (r == null) return;
-    browserRequest.value = null;
-    if (mounted) _open(r.url);
-  }
+  /// Opens an address or a search in this tab.
+  void openUrl(String input) => _open(input);
+
+  /// True while this tab shows its start page (no site loaded).
+  bool get atHome => _url == null;
+
+  String get currentTitle => _title;
+  String? get currentUrl => _url;
+
+  void goToStart() => _goHome();
+
+  void _report() => widget.onInfo?.call(_title, _url);
 
   Future<void> _inject() async {
     try {
@@ -219,7 +231,7 @@ class BrowserScreenState extends State<BrowserScreen> {
     if (data == null) return;
     switch (data['type']) {
       case 'scroll':
-        if (!_focus.hasFocus) chromeHidden.value = data['hide'] == true;
+        if (widget.active && !_focus.hasFocus) chromeHidden.value = data['hide'] == true;
         break;
       case 'media':
         final items = data['items'];
@@ -256,6 +268,7 @@ class BrowserScreenState extends State<BrowserScreen> {
         }
         if (!_focus.hasFocus) _addr.text = u;
       });
+      _report();
     }
   }
 
@@ -281,6 +294,7 @@ class BrowserScreenState extends State<BrowserScreen> {
       _hasVideo = false;
       _title = '';
     });
+    _report();
     _wc.loadRequest(target);
   }
 
@@ -294,7 +308,9 @@ class BrowserScreenState extends State<BrowserScreen> {
       _loading = false;
       _media.clear();
       _hasVideo = false;
+      _title = '';
     });
+    _report();
     _wc.loadRequest(Uri.parse('about:blank'));
   }
 
@@ -322,6 +338,9 @@ class BrowserScreenState extends State<BrowserScreen> {
     switch (action) {
       case 'home':
         _goHome();
+        break;
+      case 'newtab':
+        widget.onNewTab?.call();
         break;
       case 'forward':
         await _wc.goForward();
@@ -460,6 +479,22 @@ class BrowserScreenState extends State<BrowserScreen> {
             ),
           ),
         ),
+        if (widget.onTabs != null)
+          Semantics(
+            button: true,
+            label: 'التبويبات',
+            child: InkResponse(
+              onTap: widget.onTabs,
+              radius: 22,
+              child: Container(
+                width: 28,
+                height: 28,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(borderRadius: BorderRadius.circular(8), border: Border.all(color: vk.textSecondary, width: 1.8)),
+                child: Text('${widget.tabCount}', style: TextStyle(color: vk.text, fontSize: 12.5, fontWeight: FontWeight.w800, height: 1.1)),
+              ),
+            ),
+          ),
         PopupMenuButton<String>(
           tooltip: 'القائمة',
           icon: const Ico(VI.more_vert_rounded),
@@ -473,6 +508,7 @@ class BrowserScreenState extends State<BrowserScreen> {
             if (_url != null) const PopupMenuItem(value: 'share', child: Text('مشاركة')),
             CheckedPopupMenuItem(value: 'desktop', checked: _store.desktop, child: const Text('نسخة الكمبيوتر')),
             CheckedPopupMenuItem(value: 'ads', checked: _store.blockAds, child: const Text('حظر النوافذ الإعلانية')),
+            const PopupMenuItem(value: 'newtab', child: Text('تبويب جديد')),
             const PopupMenuItem(value: 'close', child: Text('إغلاق المتصفح')),
           ],
         ),

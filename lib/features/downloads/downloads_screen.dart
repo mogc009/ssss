@@ -11,6 +11,7 @@ import '../formats/format_sheet.dart';
 import '../vault/vault_provider.dart';
 import '../vault/vault_screen.dart';
 import 'downloads_provider.dart';
+import 'schedule_sheet.dart';
 
 class DownloadsScreen extends ConsumerStatefulWidget {
   const DownloadsScreen({super.key});
@@ -118,6 +119,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> with WidgetsB
         EqualizerBars(playing: running > 0, color: vk.accent, bars: 4),
         const SizedBox(width: Sp.md),
         Expanded(child: Text('شغال $running · منتظر $waiting · متوقف ${stopped.length}', style: context.tt.labelLarge)),
+        IconButton(tooltip: 'جدولة التحميل', icon: Ico(VI.schedule_rounded, color: vk.accent), onPressed: () => showScheduleManager(context)),
         if (running + waiting > 0)
           IconButton(tooltip: 'إيقاف الكل', icon: const Ico(VI.pause_circle_outline_rounded), onPressed: () => n.bulk(active, 'pause')),
         if (stopped.isNotEmpty)
@@ -168,23 +170,19 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> with WidgetsB
   }
 
   Widget _doneList(List<DownloadItem> finished) => ListView.builder(
-        padding: const EdgeInsets.fromLTRB(0, Sp.sm, Sp.sm, Sp.xl),
+        padding: const EdgeInsets.fromLTRB(0, Sp.xs, 0, Sp.xl),
         itemCount: finished.length,
         itemBuilder: (_, i) {
           final d = finished[i];
-          return Row(key: ValueKey(d.id), children: [
-            Checkbox(
-              value: selected.contains(d.id),
-              onChanged: (v) => setState(() {
-                if (v == true) {
-                  selected.add(d.id);
-                } else {
-                  selected.remove(d.id);
-                }
-              }),
-            ),
-            Expanded(child: _DoneTile(item: d)),
-          ]);
+          return _DoneTile(
+            key: ValueKey(d.id),
+            item: d,
+            selecting: selected.isNotEmpty,
+            selected: selected.contains(d.id),
+            onToggle: () => setState(() {
+              if (!selected.remove(d.id)) selected.add(d.id);
+            }),
+          );
         },
       );
 }
@@ -366,11 +364,13 @@ class _ActiveTile extends ConsumerWidget {
                 onSelected: (a) {
                   if (a == 'first') n.prioritize(item.id);
                   if (a == 'quality') showFormatSheet(context, item.url, replaceId: item.id);
+                  if (a == 'schedule') scheduleDownloads(context, [item.id]);
                   if (a == 'remove') n.remove(item);
                 },
                 itemBuilder: (_) => [
                   if (item.status != DlStatus.running) const PopupMenuItem(value: 'first', child: Text('حمّل ده الأول')),
                   if (item.referer.isEmpty && item.item == 0) const PopupMenuItem(value: 'quality', child: Text('غيّر الجودة')),
+                  const PopupMenuItem(value: 'schedule', child: Text('جدولة لوقت تاني')),
                   const PopupMenuItem(value: 'remove', child: Text('إلغاء التحميل')),
                 ],
               ),
@@ -457,7 +457,9 @@ class _FixActions extends ConsumerWidget {
 
 class _DoneTile extends ConsumerWidget {
   final DownloadItem item;
-  const _DoneTile({required this.item});
+  final bool selecting, selected;
+  final VoidCallback onToggle;
+  const _DoneTile({super.key, required this.item, required this.selecting, required this.selected, required this.onToggle});
 
   Future<void> _toVault(BuildContext context, WidgetRef ref) async {
     final v = ref.read(vaultProvider);
@@ -487,42 +489,86 @@ class _DoneTile extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final vk = context.vk;
     final n = ref.read(downloadsProvider.notifier);
-    return VkCell(
-      leading: MediaThumb(url: item.thumbnail, width: 92, height: 52, audio: item.audio),
-      title: item.title,
-      subtitle: '${item.label} · ${item.bytes > 0 ? fmtBytes(item.bytes) : 'تم التحميل'}',
-      subtitleColor: vk.success,
-      onTap: item.path == null
-          ? null
-          : () => playMedia(uri: item.path!, audio: item.audio),
-      trailing: PopupMenuButton<String>(
-        icon: Ico(VI.more_vert_rounded, color: vk.textSecondary),
-        onSelected: (a) {
-          switch (a) {
-            case 'external':
-              n.openExternally(item);
-              break;
-            case 'vault':
-              _toVault(context, ref);
-              break;
-            case 'collection':
-              showAddToCollection(context, ref, title: item.title, url: item.url, thumbnail: item.thumbnail);
-              break;
-            case 'remove':
-              n.remove(item);
-              break;
-            case 'delete':
-              n.remove(item, deleteFile: true);
-              break;
-          }
-        },
-        itemBuilder: (_) => const [
-          PopupMenuItem(value: 'external', child: Text('فتح في تطبيق آخر')),
-          PopupMenuItem(value: 'vault', child: Text('نقل إلى الخزنة')),
-          PopupMenuItem(value: 'collection', child: Text('إضافة إلى مجموعة')),
-          PopupMenuItem(value: 'remove', child: Text('إزالة من القائمة')),
-          PopupMenuItem(value: 'delete', child: Text('حذف الملف')),
-        ],
+    return InkWell(
+      onTap: selecting ? onToggle : (item.path == null ? null : () => playMedia(uri: item.path!, audio: item.audio)),
+      onLongPress: onToggle,
+      child: Container(
+        color: selected ? vk.primaryTint : Colors.transparent,
+        padding: const EdgeInsetsDirectional.fromSTEB(Sp.lg, Sp.sm, Sp.xs, Sp.sm),
+        child: Row(children: [
+          Stack(children: [
+            MediaThumb(url: item.thumbnail, width: 104, height: 60, audio: item.audio),
+            if (selecting || selected)
+              PositionedDirectional(
+                top: 5,
+                start: 5,
+                child: AnimatedContainer(
+                  duration: const Duration(milliseconds: 140),
+                  width: 22,
+                  height: 22,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: selected ? vk.primary : Colors.black45,
+                    border: Border.all(color: Colors.white, width: 1.6),
+                  ),
+                  child: selected ? Ico(VI.check_rounded, size: 14, color: vk.onPrimary) : null,
+                ),
+              ),
+          ]),
+          const SizedBox(width: Sp.md),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.bodyMedium?.copyWith(fontWeight: FontWeight.w600, height: 1.35)),
+              const SizedBox(height: 5),
+              Row(children: [
+                Ico(item.audio ? VI.music_note_rounded : VI.play_circle_outline_rounded, size: 15, color: vk.textTertiary),
+                const SizedBox(width: 4),
+                Flexible(
+                  child: Text(
+                    '${item.label}${item.bytes > 0 ? '  ·  ${fmtBytes(item.bytes)}' : ''}',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textDirection: TextDirection.ltr,
+                    style: context.tt.labelSmall?.copyWith(color: vk.textSecondary),
+                  ),
+                ),
+              ]),
+            ]),
+          ),
+          SizedBox(
+            width: 40,
+            child: PopupMenuButton<String>(
+              padding: EdgeInsets.zero,
+              icon: Ico(VI.more_vert_rounded, color: vk.textSecondary, size: 20),
+              onSelected: (a) {
+                switch (a) {
+                  case 'external':
+                    n.openExternally(item);
+                    break;
+                  case 'vault':
+                    _toVault(context, ref);
+                    break;
+                  case 'collection':
+                    showAddToCollection(context, ref, title: item.title, url: item.url, thumbnail: item.thumbnail);
+                    break;
+                  case 'remove':
+                    n.remove(item);
+                    break;
+                  case 'delete':
+                    n.remove(item, deleteFile: true);
+                    break;
+                }
+              },
+              itemBuilder: (_) => const [
+                PopupMenuItem(value: 'external', child: Text('فتح في تطبيق آخر')),
+                PopupMenuItem(value: 'vault', child: Text('نقل إلى الخزنة')),
+                PopupMenuItem(value: 'collection', child: Text('إضافة إلى مجموعة')),
+                PopupMenuItem(value: 'remove', child: Text('إزالة من القائمة')),
+                PopupMenuItem(value: 'delete', child: Text('حذف الملف')),
+              ],
+            ),
+          ),
+        ]),
       ),
     );
   }

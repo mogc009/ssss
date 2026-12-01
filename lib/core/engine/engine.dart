@@ -386,6 +386,18 @@ class EngineEvent {
       );
 }
 
+class ScheduleEntry {
+  final String sid;
+  final DateTime at;
+  final List<String> ids;
+  const ScheduleEntry(this.sid, this.at, this.ids);
+  factory ScheduleEntry.fromMap(Map m) => ScheduleEntry(
+        m['sid'].toString(),
+        DateTime.fromMillisecondsSinceEpoch((m['at'] as num).toInt()),
+        ((m['ids'] as List?) ?? const []).map((e) => e.toString()).toList(),
+      );
+}
+
 class StatusFile {
   final String uri, name, mime;
   final int modified, size;
@@ -525,6 +537,17 @@ class Engine {
       });
 
   static Future<void> cancel(String id) => _m.invokeMethod('cancel', {'id': id});
+
+  // ---- scheduled downloads
+  static Future<List<ScheduleEntry>> scheduleList() async {
+    final raw = await _m.invokeListMethod<dynamic>('scheduleList') ?? const <dynamic>[];
+    return raw.whereType<Map>().map(ScheduleEntry.fromMap).toList();
+  }
+
+  static Future<void> scheduleAdd(List<String> ids, DateTime at) =>
+      _m.invokeMethod('scheduleAdd', {'ids': ids, 'at': at.millisecondsSinceEpoch});
+  static Future<void> scheduleCancel(String sid, {bool resume = false}) =>
+      _m.invokeMethod('scheduleCancel', {'sid': sid, 'resume': resume});
   static Future<void> discard(String id) => _m.invokeMethod('discard', {'id': id});
   static Future<void> saveImage(String url, String referer) => _m.invokeMethod('saveImage', {'url': url, 'referer': referer});
   static Future<void> open(String uri) => _m.invokeMethod('open', {'uri': uri});

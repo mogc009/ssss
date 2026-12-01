@@ -14,6 +14,7 @@ import '../player/listen.dart';
 import '../collections/collections_provider.dart';
 import '../collections/collections_screen.dart';
 import '../downloads/downloads_provider.dart';
+import '../downloads/schedule_sheet.dart';
 
 /// Opens the download sheet. [seed] lets the sheet show the title/thumbnail instantly
 /// (from a search result) while the formats are still being analysed. [replaceId] swaps an
@@ -97,6 +98,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
   bool _previewing = false;
   String? _previewErr;
   bool _busy = false;
+  DateTime? _at; // when set, the download waits for this time
 
   @override
   void initState() {
@@ -280,6 +282,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
       // Multi-file post: download the selected images/videos.
       if (info != null && info.items.isNotEmpty) {
         var added = 0;
+        final ids = <String>[];
         for (final it in info.items.where((x) => _picked.contains(x.index))) {
           final id = await n.enqueueOne(
             title: info.items.length > 1 ? '${info.title} (${it.index})' : info.title,
@@ -288,8 +291,12 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
             option: const DownloadOption('الأصلي', false, 'b'),
             item: it.index,
           );
-          if (id != null) added++;
+          if (id != null) {
+            added++;
+            ids.add(id);
+          }
         }
+        if (_at != null && ids.isNotEmpty) await Engine.scheduleAdd(ids, _at!);
         _done(added == 0 ? 'الملفات دي موجودة بالفعل في القائمة' : 'تمت إضافة $added ملف للتحميل');
         return;
       }
@@ -317,6 +324,11 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
       if (id != null && info == null) {
         // Download started before analysis finished: fix title/thumbnail once known.
         Engine.info(widget.url).then((i) => n.retitle(id, i.title, i.thumbnail), onError: (Object _) {});
+      }
+      if (_at != null && id != null) {
+        await Engine.scheduleAdd([id], _at!);
+        _done('اتجدول التحميل · ${fmtWhen(_at!)}');
+        return;
       }
       _done(id == null ? 'الرابط موجود بالفعل في القائمة' : 'بدأ التحميل · ${opt.label}');
     } catch (e) {
@@ -781,6 +793,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
     } else if (info == null) {
       label = 'تحميل بالجودة المفضلة';
     }
+    if (_at != null) label = 'جدولة · ${fmtClock(_at!)}';
     return Container(
       padding: EdgeInsets.fromLTRB(Sp.lg, Sp.md, Sp.lg, Sp.md + MediaQuery.of(context).viewPadding.bottom),
       decoration: BoxDecoration(color: vk.surface, border: Border(top: BorderSide(color: vk.separator, width: 0.5))),
@@ -804,6 +817,19 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
             onPressed: () => _listen(title),
           ),
         ],
+        const SizedBox(width: Sp.xs),
+        IconButton.filledTonal(
+          tooltip: _at == null ? 'تحميل في وقت محدد' : 'إلغاء الجدولة',
+          icon: Ico(_at == null ? VI.schedule_rounded : VI.close_rounded, color: _at == null ? null : vk.accent),
+          onPressed: () async {
+            if (_at != null) {
+              setState(() => _at = null);
+              return;
+            }
+            final t = await pickScheduleTime(context);
+            if (t != null && mounted) setState(() => _at = t);
+          },
+        ),
         const SizedBox(width: Sp.md),
         Expanded(
           child: AnimatedSwitcher(
@@ -811,7 +837,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
             child: VkButton(
               key: ValueKey(label),
               label: _busy ? 'جارٍ الإضافة…' : label,
-              icon: VI.download_rounded,
+              icon: _at == null ? VI.download_rounded : VI.schedule_rounded,
               onPressed: (enabled && !_busy) ? _download : null,
             ),
           ),

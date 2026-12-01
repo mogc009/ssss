@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 import '../../core/widgets/effects.dart';
+import '../browser/browser_host.dart';
 import '../browser/browser_screen.dart';
 import '../search/search_screen.dart';
 
@@ -14,7 +15,7 @@ class DiscoverScreen extends StatefulWidget {
 class DiscoverScreenState extends State<DiscoverScreen> {
   bool _browserBuilt = false;
   bool _browserOpen = false;
-  final _browser = GlobalKey<BrowserScreenState>();
+  final _browser = GlobalKey<BrowserHostState>();
 
   @override
   void initState() {
@@ -67,7 +68,7 @@ class DiscoverScreenState extends State<DiscoverScreen> {
             offstage: !_browserOpen,
             child: TickerMode(
               enabled: _browserOpen,
-              child: BrowserScreen(key: _browser, onClose: _closeBrowser),
+              child: BrowserHost(key: _browser, onClose: _closeBrowser),
             ),
           ),
         ),

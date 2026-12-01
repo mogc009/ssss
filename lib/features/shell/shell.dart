@@ -125,12 +125,12 @@ class _Tabbar extends StatelessWidget {
   final int badgeOnDownloads;
   const _Tabbar({required this.index, required this.onTap, required this.badgeOnDownloads});
 
-  static const _items = <(VIcon, VIcon, String)>[
-    (VI.home_outlined, VI.home_rounded, 'الرئيسية'),
-    (VI.explore_outlined, VI.explore_rounded, 'اكتشف'),
-    (VI.download_outlined, VI.download_rounded, 'التحميلات'),
-    (VI.video_library_outlined, VI.video_library_rounded, 'المكتبة'),
-    (VI.person_outline_rounded, VI.person_rounded, 'حسابي'),
+  static const _items = <(VIcon, String)>[
+    (VI.home_rounded, 'الرئيسية'),
+    (VI.explore_rounded, 'اكتشف'),
+    (VI.download_rounded, 'التحميلات'),
+    (VI.video_library_rounded, 'المكتبة'),
+    (VI.person_rounded, 'حسابي'),
   ];
 
   @override
@@ -142,43 +142,52 @@ class _Tabbar extends StatelessWidget {
         border: Border(top: BorderSide(color: vk.separator, width: 0.5)),
       ),
       child: SizedBox(
-        height: 64,
+        height: 62,
         child: Row(children: [
           for (var i = 0; i < _items.length; i++)
             Expanded(
               child: Semantics(
                 button: true,
                 selected: i == index,
-                label: _items[i].$3,
-                child: InkWell(
+                label: _items[i].$2,
+                child: InkResponse(
                   onTap: () => onTap(i),
+                  radius: 34,
+                  highlightShape: BoxShape.circle,
                   child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
                     AnimatedContainer(
                       duration: Mo.toggle,
-                      curve: Curves.easeOut,
-                      width: i == index ? 56 : 40,
+                      curve: Curves.easeOutCubic,
+                      width: i == index ? 52 : 34,
                       height: 30,
                       decoration: BoxDecoration(
                         color: i == index ? vk.primaryTint : Colors.transparent,
                         borderRadius: BorderRadius.circular(Rd.pill),
                       ),
                       alignment: Alignment.center,
-                      child: Badge(
-                        isLabelVisible: i == 2 && badgeOnDownloads > 0,
-                        label: Text('$badgeOnDownloads'),
-                        child: Ico(
-                          i == index ? _items[i].$2 : _items[i].$1,
-                          size: 23,
-                          color: i == index ? vk.accent : vk.textTertiary,
-                        ),
-                      ),
+                      child: Stack(clipBehavior: Clip.none, children: [
+                        Ico(_items[i].$1, size: 22, soft: i == index, color: i == index ? vk.accent : vk.textTertiary),
+                        if (i == 2 && badgeOnDownloads > 0)
+                          PositionedDirectional(
+                            top: -5,
+                            end: -9,
+                            child: Container(
+                              constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+                              padding: const EdgeInsets.symmetric(horizontal: 4),
+                              decoration: BoxDecoration(color: vk.primary, borderRadius: BorderRadius.circular(8), border: Border.all(color: vk.surface, width: 1.5)),
+                              alignment: Alignment.center,
+                              child: Text('$badgeOnDownloads', style: TextStyle(color: vk.onPrimary, fontSize: 9.5, fontWeight: FontWeight.w800, height: 1.1)),
+                            ),
+                          ),
+                      ]),
                     ),
-                    const SizedBox(height: 2),
+                    const SizedBox(height: 3),
                     Text(
-                      _items[i].$3,
+                      _items[i].$2,
                       style: context.tt.labelSmall?.copyWith(
+                        fontSize: 10.5,
                         color: i == index ? vk.accent : vk.textTertiary,
-                        fontWeight: i == index ? FontWeight.w600 : FontWeight.w500,
+                        fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
                       ),
                     ),
                   ]),

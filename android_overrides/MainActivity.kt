@@ -152,6 +152,13 @@ class MainActivity : FlutterActivity() {
                     result.success(null)
                 }
                 "streamInfo" -> runtime.background(result) { runtime.streamInfo(call.argument<String>("url")!!,call.argument<Boolean>("saver")==true) }
+                "scheduleList" -> result.success(Scheduler.list(this))
+                "scheduleAdd" -> {
+                    val ids=call.argument<List<String>>("ids")!!
+                    val at=(call.argument<Number>("at")!!).toLong()
+                    runtime.background(result) { Scheduler.add(this,ids,at) }
+                }
+                "scheduleCancel" -> { Scheduler.cancel(this,call.argument<String>("sid")!!,call.argument<Boolean>("resume")==true); result.success(null) }
                 "bulk" -> { runtime.bulk(call.argument<List<String>>("ids")!!,call.argument<String>("op")!!); result.success(null) }
                 "prioritize" -> { runtime.prioritize(call.argument<String>("id")!!); result.success(null) }
                 "saveImage" -> runtime.background(result) { runtime.saveImage(call.argument<String>("url")!!,call.argument<String>("referer") ?: "") }
