@@ -2,7 +2,7 @@
 /// (matched by suffix), and hosts that must never be blocked.
 
 const Set<String> kAdHosts = {
-  // Google / big ad networks
+  // Google / big ad networks,
   'doubleclick.net', 'googlesyndication.com', 'googleadservices.com', 'adservice.google.com', 'googletagservices.com',
   'google-analytics.com', 'googletagmanager.com', 'adsense.google.com', 'pagead2.googlesyndication.com', 'admob.com',
   'adnxs.com', 'adsrvr.org', 'amazon-adsystem.com', 'advertising.com', 'adform.net', 'criteo.com', 'criteo.net',
@@ -13,11 +13,11 @@ const Set<String> kAdHosts = {
   'exelator.com', 'bluekai.com', 'krxd.net', 'demdex.net', 'rlcdn.com', 'agkn.com', 'adsymptotic.com', 'tapad.com',
   'scorecardresearch.com', 'quantserve.com', 'quantcount.com', 'chartbeat.net', 'chartbeat.com', 'newrelic.com',
   'moatads.com', 'adsafeprotected.com', 'doubleverify.com', 'serving-sys.com', 'flashtalking.com', 'innovid.com',
-  // native / content recommendation
+  // native / content recommendation,
   'taboola.com', 'outbrain.com', 'mgid.com', 'revcontent.com', 'zemanta.com', 'content.ad', 'adblade.com',
   'nativeads.com', 'nativo.com', 'ligatus.com', 'plista.com', 'adskeeper.com', 'adskeeper.co.uk', 'jubna.com',
   'dable.io', 'engageya.com', 'clickio.com', 'rcmd.ru',
-  // popunder / pop-up / push networks (typical of video and download sites)
+  // popunder / pop-up / push networks (typical of video and download sites),
   'popads.net', 'popcash.net', 'propellerads.com', 'propellerclick.com', 'onclickads.net', 'onclasrv.com',
   'onclkds.com', 'exoclick.com', 'exosrv.com', 'exdynsrv.com', 'exoticads.com', 'juicyads.com', 'adsterra.com',
   'adsterratools.com', 'clickadu.com', 'clickaine.com', 'hilltopads.net', 'hilltopads.com', 'trafficjunky.net',
@@ -36,14 +36,14 @@ const Set<String> kAdHosts = {
   'cpmstar.com', 'cpalead.com', 'cpagrip.com', 'cpx.to', 'clickdealer.com', 'clickwork7.com', 'adk2.com',
   'adk2x.com', 'adrta.com', 'aff-ad.com', 'affiliate-b.com', 'afftrack.com', 'adgoi.com', 'adgoal.net',
   'yllix.com', 'ylx-1.com', 'ylx-2.com', 'ylx-3.com', 'ylx-4.com', 'clickfuse.com', 'clickfuel.com',
-  'smartyads.com', 'adsupply.com', 'adskeeper.com', 'dsp.com', 'dspmega.com', 'adbit.co', 'adbinaries.com',
+  'smartyads.com', 'adsupply.com', 'dsp.com', 'dspmega.com', 'adbit.co', 'adbinaries.com',
   'bitads.net', 'coinzilla.com', 'coinzillatag.com', 'a-ads.net', 'cointraffic.io', 'bitmedia.io',
-  // redirectors and tracking that hijack clicks
+  // redirectors and tracking that hijack clicks,
   'go2jump.org', 'go2cloud.org', 'go2affise.com', 'trk.link', 'trkn.us', 'trck.me', 'tkmk.net', 'prfct.cc',
   'trafficfactory.biz', 'trafficstars.com', 'tsyndicate.net', 'adverticum.net', 'oclasrv.com', 'ojrq.net',
   'redirectingat.com', 'viglink.com', 'skimresources.com', 'linksynergy.com', 'awin1.com', 'shareasale.com',
   'dpbolvw.net', 'jdoqocy.com', 'tkqlhce.com', 'anrdoezrs.net', 'kqzyfj.com', 'clickbank.net', 'jvzoo.com',
-  // analytics / session tracking
+  // analytics / session tracking,
   'histats.com', 'statcounter.com', 'hotjar.com', 'hotjar.io', 'mouseflow.com', 'crazyegg.com', 'fullstory.com',
   'luckyorange.com', 'inspectlet.com', 'clicky.com', 'mixpanel.com', 'segment.io', 'segment.com', 'amplitude.com',
   'heapanalytics.com', 'matomo.cloud', 'mc.yandex.ru', 'counter.yadro.ru', 'top.mail.ru',
@@ -51,14 +51,14 @@ const Set<String> kAdHosts = {
   'facebook.net', 'connect.facebook.net', 'analytics.twitter.com', 'ads-twitter.com', 'ads.linkedin.com',
   'px.ads.linkedin.com', 'analytics.tiktok.com', 'ads.tiktok.com', 'business-api.tiktok.com',
   'bat.bing.com', 'clarity.ms', 'ads.pinterest.com', 'snap.licdn.com', 'sc-static.net',
-  'adsymptotic.com', 'branch.io', 'appsflyer.com', 'adjust.com', 'kochava.com', 'singular.net',
-  // misc ad and scam hosts commonly injected into free video sites
+  'branch.io', 'appsflyer.com', 'adjust.com', 'kochava.com', 'singular.net',
+  // misc ad and scam hosts commonly injected into free video sites,
   'adspixiangon.com', 'cdn.adsafeprotected.com', 'adsbygoogle.com', 'adserverplus.com', 'adtelligent.com',
   'adnium.com', 'adocean.pl', 'gemius.pl', 'gemius.com', 'adriver.ru', 'between.digital', 'otm-r.com',
   'ad-score.com', 'hb.adscale.de', 'cdn.tapjoy.com', 'tapjoy.com', 'applovin.com', 'ironsrc.com',
   'unityads.unity3d.com', 'vungle.com', 'chartboost.com', 'inmobi.com', 'mopub.com', 'startapp.com',
   'smaato.net', 'smaato.com', 'mobfox.com', 'millennialmedia.com', 'adcolony.com', 'fyber.com',
-  'pushails.com', 'pushmewow.com', 'thecoolads.com', 'bestadbid.com', 'adsmeasurement.com', 'amazon-adsystem.com',
+  'pushails.com', 'pushmewow.com', 'thecoolads.com', 'bestadbid.com', 'adsmeasurement.com',
   'onesignal.com', 'adprovider.net', 'imasdk.googleapis.com',
   'betweendigital.com', 'wwads.cn', 'vidoomy.com', 'vidazoo.com', 'vidcrunch.com', 'videoo.tv',
   'lkqd.net', 'lkqd.com', 'spotible.com', 'tremorhub.com', 'tremormedia.com', 'adaptv.advertising.com',
