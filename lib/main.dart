@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/player/play.dart';
 import 'core/settings/settings_provider.dart';
 import 'core/theme/app_theme.dart';
+import 'core/widgets/effects.dart';
 import 'features/shell/shell.dart';
 
 Future<void> main() async {
