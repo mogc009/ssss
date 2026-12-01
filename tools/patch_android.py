@@ -5,7 +5,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 ANDROID = ROOT / "android"
 PKG = "com.vidora.vidora"
 YTDL = "0.18.1"
-# ABIs are chosen when gradle runs (IBETOO_ABIS env var): one APK per CPU family keeps each download small.
+# ABIs are chosen when gradle runs (IBETOO_ABIS env var): the release ships a single 64-bit APK.
 
 # 1) Kotlin sources
 kotlin_root = ANDROID / "app/src/main/kotlin"
@@ -105,6 +105,9 @@ styles31 = ('<?xml version="1.0" encoding="utf-8"?><resources>'
 for folder_name in ("values-v31", "values-night-v31"):
     (res/folder_name).mkdir(exist_ok=True)
     (res/folder_name/"styles.xml").write_text(styles31)
+
+# Crash screen: shows the real error instead of only Android's generic dialog.
+t=t.replace("</application>",'<provider android:name=".CrashInstaller" android:authorities="${applicationId}.crash" android:exported="false" android:initOrder="100"/><activity android:name=".CrashActivity" android:exported="false" android:process=":crash" android:theme="@android:style/Theme.DeviceDefault.NoActionBar"/></application>')
 
 wa_pkgs = '<package android:name="com.whatsapp"/><package android:name="com.whatsapp.w4b"/>'
 if "com.whatsapp.w4b" not in t:

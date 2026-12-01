@@ -31,7 +31,7 @@ jobs:
       - run: flutter pub get
       - run: flutter analyze lib test --no-fatal-infos --no-fatal-warnings
       - run: flutter test
-      - name: Build and verify signed universal APK
+      - name: Build and verify signed APK
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
@@ -74,8 +74,7 @@ jobs:
             git push origin "$commit:$ref"
           fi
           keytool -list -keystore "$KEYSTORE_PATH" -storepass:env KEYSTORE_PASSWORD -alias "$KEY_ALIAS" >/dev/null
-          # One APK per CPU family: each stays small, and no checkbox is needed any more.
-          # ibetoo.apk = 64-bit phones (most phones), ibetoo-armv7.apk = 32-bit phones. The in-app updater picks the right one.
+          # A single APK for 64-bit phones.
           build() { # $1=flutter platform  $2=gradle ABI  $3=output name
             IBETOO_ABIS="$2" flutter build apk --release --target-platform "$1" --split-debug-info=build/symbols --build-number="$code" --build-name="1.1.$GITHUB_RUN_NUMBER" --dart-define="RELEASE_REPO=$GITHUB_REPOSITORY" --dart-define="RELEASE_CODE=$code"
             cp build/app/outputs/flutter-apk/app-release.apk "$3"
@@ -86,11 +85,8 @@ jobs:
           }
           code=$((1000 + GITHUB_RUN_NUMBER))
           build android-arm64 arm64-v8a ibetoo.apk
-          build android-arm armeabi-v7a ibetoo-armv7.apk
           (cd android && IBETOO_ABIS=arm64-v8a ./gradlew :app:testDebugUnitTest)
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.1.${{ github.run_number }}
-          files: |
-            ibetoo.apk
-            ibetoo-armv7.apk
+          files: ibetoo.apk

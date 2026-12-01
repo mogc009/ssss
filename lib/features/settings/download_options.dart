@@ -27,12 +27,13 @@ class NativeOptions {
       final tag = release['tag_name'] as String;
       final number = RegExp(r'^v1\.1\.(\d+)$').firstMatch(tag)?.group(1);
       if (number == null || 1000 + int.parse(number) <= code) return 'عندك أحدث إصدار متاح ✅';
-      // 32-bit phones need their own APK (the 64-bit one cannot be installed on them).
+      // The release ships one APK, built for 64-bit phones.
       var abi = '';
       try {
         abi = ((await load())['abi'] as String?) ?? '';
       } catch (_) {}
-      final file = abi.startsWith('armeabi') ? 'ibetoo-armv7.apk' : 'ibetoo.apk';
+      if (abi.startsWith('armeabi')) return 'التحديثات الجديدة لأجهزة 64-بت فقط';
+      const file = 'ibetoo.apk';
       final url = 'https://github.com/$repo/releases/download/$tag/$file';
       if (!(release['assets'] as List).any((a) => a['browser_download_url'] == url)) throw Exception('ملف التحديث غير متاح');
       if (!context.mounted) return null;
