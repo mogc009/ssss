@@ -85,6 +85,8 @@ const Set<String> kAllowHosts = {
   'jsdelivr.net', 'unpkg.com', 'cdnjs.cloudflare.com', 'bootstrapcdn.com', 'fontawesome.com',
   'apple.com', 'microsoft.com', 'live.com', 'github.com', 'wikipedia.org', 'archive.org',
   'paypal.com', 'stripe.com', 'recaptcha.net',
+  // sign-in providers ("Sign in with ..."): their pages and the redirect back are never ad redirects
+  'microsoftonline.com', 'okta.com', 'auth0.com', 'linkedin.com', 'discord.com',
 };
 
 /// Sites with their own anti-ad machinery and complex players: only the light rules
@@ -93,6 +95,7 @@ const Set<String> kSoftProfileHosts = {
   'youtube.com', 'youtu.be', 'tiktok.com', 'facebook.com', 'fb.com', 'instagram.com', 'twitter.com', 'x.com',
   'vimeo.com', 'soundcloud.com', 'twitch.tv', 'dailymotion.com', 'reddit.com', 'google.com', 'github.com',
   'wikipedia.org', 'archive.org', 'apple.com', 'microsoft.com', 'live.com', 'paypal.com',
+  'microsoftonline.com', 'okta.com', 'auth0.com', 'linkedin.com', 'discord.com',
 };
 
 /// Walks the host up its parent domains (a.b.example.com -> b.example.com -> example.com) and

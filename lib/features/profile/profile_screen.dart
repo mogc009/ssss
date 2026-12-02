@@ -7,6 +7,8 @@ import '../../core/engine/engine.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/brand_mark.dart';
 import '../../core/widgets/components.dart';
+import '../browser/browser_screen.dart' show openInBrowser;
+import '../browser/browser_ua.dart' show kGoogleAccountUrl;
 import '../collections/collections_screen.dart';
 import '../downloads/downloads_provider.dart';
 import '../media_manager/media_manager_screen.dart';
@@ -194,31 +196,45 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
       builder: (context, signed, _) {
         return Padding(
           padding: const EdgeInsets.symmetric(horizontal: Sp.lg),
-          child: Container(
-            padding: const EdgeInsets.all(Sp.lg),
-            decoration: BoxDecoration(color: signed ? vk.primaryTint : vk.surface, borderRadius: BorderRadius.circular(Rd.xl), border: Border.all(color: vk.separator, width: 0.5)),
-            child: Row(children: [
-              _icon(signed ? VI.check_rounded : VI.person_rounded),
-              const SizedBox(width: Sp.md),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(signed ? 'حساب Google متصل' : 'سجّل الدخول بحساب Google', style: context.tt.titleSmall),
-                  const SizedBox(height: 2),
-                  Text(signed ? 'ترشيحاتك واشتراكاتك وقنواتك بتظهر في صفحة اكتشف.' : 'علشان تظهر ترشيحاتك واشتراكاتك في اكتشف. اختياري.', style: context.tt.bodySmall),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Container(
+                padding: const EdgeInsets.all(Sp.lg),
+                decoration: BoxDecoration(color: signed ? vk.primaryTint : vk.surface, borderRadius: BorderRadius.circular(Rd.xl), border: Border.all(color: vk.separator, width: 0.5)),
+                child: Row(children: [
+                  _icon(signed ? VI.check_rounded : VI.person_rounded),
+                  const SizedBox(width: Sp.md),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      Text(signed ? 'حساب Google متصل' : 'سجّل الدخول بحساب Google', style: context.tt.titleSmall),
+                      const SizedBox(height: 2),
+                      Text(signed ? 'ترشيحاتك واشتراكاتك وقنواتك بتظهر في صفحة اكتشف.' : 'علشان تظهر ترشيحاتك واشتراكاتك في اكتشف. اختياري.', style: context.tt.bodySmall),
+                    ]),
+                  ),
+                  TextButton(
+                    onPressed: () async {
+                      if (signed) {
+                        await YtApi.signOut();
+                      } else {
+                        await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => const YtLoginScreen()));
+                      }
+                    },
+                    child: Text(signed ? 'خروج' : 'دخول'),
+                  ),
                 ]),
               ),
-              TextButton(
-                onPressed: () async {
-                  if (signed) {
-                    await YtApi.signOut();
-                  } else {
-                    await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => const YtLoginScreen()));
-                  }
-                },
-                child: Text(signed ? 'خروج' : 'دخول'),
-              ),
-            ]),
-          ),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(Sp.xs, Sp.sm, Sp.xs, 0),
+              child: Row(children: [
+                Expanded(
+                  child: Text(
+                    'المتصفح بيستخدم نفس جلسة Google: افتح أي موقع واضغط «تسجيل الدخول بجوجل» هتلاقي حسابك جاهز.',
+                    style: context.tt.bodySmall?.copyWith(color: vk.textSecondary),
+                  ),
+                ),
+                TextButton(onPressed: () => openInBrowser(kGoogleAccountUrl), child: const Text('افتح حسابي في المتصفح')),
+              ]),
+            ),
+          ]),
         );
       },
     );
@@ -230,7 +246,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
   Widget build(BuildContext context) {
     final vk = context.vk;
     final all = ref.watch(downloadsProvider);
-    final done = all.where((d) => d.status == DlStatus.done).toList();
+    final done = all.where((d) => !d.isFile && d.status == DlStatus.done).toList();
     final audio = done.where((d) => d.audio).length;
     final active = all.where((d) => d.status == DlStatus.running || d.status == DlStatus.queued).length;
     final used = (_total != null && _free != null) ? _total! - _free! : null;

@@ -8,13 +8,22 @@ import 'package:flutter/services.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import '../../core/engine/engine.dart';
 import '../../core/engine/links.dart';
+import '../../core/engine/passwords.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../../core/widgets/effects.dart';
 import 'adblock/ad_block.dart';
+import '../settings/passwords_screen.dart';
+import 'blob_script.dart';
 import 'browser_home.dart';
+import 'browser_library_screen.dart';
+import 'browser_ua.dart';
 import 'browser_store.dart';
 import 'detected_sheet.dart';
+import 'file_detect.dart';
+import 'file_download_flow.dart';
+import 'password_flow.dart';
+import 'password_js.dart';
 import 'sniffer.dart';
 import 'site_profiles.dart';
 import 'yt_route.dart';
@@ -96,9 +105,8 @@ class BrowserScreen extends StatefulWidget {
 }
 
 class BrowserScreenState extends State<BrowserScreen> {
-  static const _mobileUa =
-      'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
-  static const _desktopUa = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36';
+  static const _mobileUa = kChromeMobileUa; // same Chrome identity as the Google sign-in page
+  static const _desktopUa = kChromeDesktopUa;
   late final WebViewController _wc;
   final _store = BrowserStore();
   final _guard = AdGuard(); // ad blocker: touch tracking and the blocked counter for this tab
@@ -120,6 +128,15 @@ class BrowserScreenState extends State<BrowserScreen> {
   Offset _fab = const Offset(16, 20); // distance from the end and bottom edges
   DateTime _lastMainNav = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastBlockToast = DateTime.fromMillisecondsSinceEpoch(0);
+  StreamSubscription<dynamic>? _dlSub; // downloads the page asks for (pdf, zip, apk ...)
+  static String? _lastDlUrl; // shared by all tabs so one download never opens two sheets
+  static DateTime _lastDlAt = DateTime.fromMillisecondsSinceEpoch(0);
+  late final BlobReceiver _blob = BlobReceiver(
+    onDone: (n) => _toast('اتحفظ الملف: $n ✅'),
+    onError: (m) => _toast('تعذر حفظ الملف: $m'),
+  );
+  List<LoginChoice>? _logins; // saved logins for the page on screen (the "تعبئة" chip)
+  bool _pwPrompting = false;
 
   String get _ua => _store.desktop ? _desktopUa : _mobileUa;
 
@@ -131,6 +148,7 @@ class BrowserScreenState extends State<BrowserScreen> {
       ..setBackgroundColor(Colors.white)
       ..setUserAgent(_mobileUa)
       ..addJavaScriptChannel('IbetooBridge', onMessageReceived: (m) => _onPageMessage(m.message))
+      ..addJavaScriptChannel(kBlobChannel, onMessageReceived: (m) => _blob.handle(m.message))
       ..setNavigationDelegate(NavigationDelegate(
         onProgress: (p) {
           if (!mounted) return;
@@ -225,12 +243,24 @@ class BrowserScreenState extends State<BrowserScreen> {
               return NavigationDecision.prevent;
             }
           }
+          if (r.isMainFrame && isFileNavigation(r.url)) {
+            // A link to a file (zip, pdf, apk, Drive/Dropbox direct link ...): offer to save it instead of opening it.
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) _offerDownload(WebDownload(url: r.url, userAgent: _ua, referer: _url));
+            });
+            return NavigationDecision.prevent;
+          }
           if (r.isMainFrame) _lastMainNav = DateTime.now();
           if (uri.scheme == 'http' || uri.scheme == 'https' || uri.scheme == 'about') return NavigationDecision.navigate;
           return NavigationDecision.prevent; // intent:, vnd.youtube:, market: ...
         },
       ));
     _focus.addListener(_onFocus);
+    _dlSub = Engine.webDownloadEvents.listen((dynamic e) {
+      if (e is! Map) return;
+      final d = WebDownload.fromEvent(e);
+      if (d != null && mounted && widget.active) _offerDownload(d);
+    });
     AdBlock.init();
     _probeTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) => _probeSiteVideo());
     _store.load().then((_) {
@@ -245,6 +275,7 @@ class BrowserScreenState extends State<BrowserScreen> {
   @override
   void dispose() {
     _probeTimer?.cancel();
+    _dlSub?.cancel();
     _focus.removeListener(_onFocus);
     _addr.dispose();
     _focus.dispose();
@@ -322,6 +353,7 @@ class BrowserScreenState extends State<BrowserScreen> {
       if (isTiktokUrl(_url)) await _wc.runJavaScript(kTiktokScript);
       await _wc.runJavaScript(kSnifferScript);
       await _wc.runJavaScript(kHideScrollbarsScript);
+      await _wc.runJavaScript(kPasswordScript);
     } catch (_) {
       // The page may be navigating away; the next load injects again.
     }
@@ -371,6 +403,115 @@ class BrowserScreenState extends State<BrowserScreen> {
         final m = SniffedMedia.tryParse({'u': data['u'], 'k': 'i'});
         if (m != null) _imageSheet(m);
         break;
+      case 'pwsave':
+        _onPasswordSubmit(data);
+        break;
+      case 'pwfield':
+        _onPasswordField();
+        break;
+    }
+  }
+
+  // ---- saved passwords ----------------------------------------------------------------------------
+
+  Future<List<LoginChoice>> _loginsFor(String host) async {
+    if (host.isEmpty) return const [];
+    // the engine also matches saved logins of the parent domain
+    return [for (final e in await Passwords.find(host)) LoginChoice(e.user, e.pass)];
+  }
+
+  /// The person submitted a login: offer to save it (or update it), unless they said never for this site.
+  Future<void> _onPasswordSubmit(Map<String, dynamic> data) async {
+    final cap = parsePasswordMessage(data, passwordHostOf(_url));
+    if (cap == null || _pwPrompting) return;
+    _pwPrompting = true;
+    try {
+      if (await PasswordNever.contains(cap.host)) return;
+      var update = false;
+      for (final e in await Passwords.find(cap.host)) {
+        if (e.user == cap.user) {
+          if (e.pass == cap.pass) return; // already saved exactly like this
+          update = true;
+        }
+      }
+      if (!mounted) return;
+      final choice = await showSavePasswordSheet(context, host: cap.host, user: cap.user, update: update);
+      if (choice == SaveChoice.save) {
+        await Passwords.save(host: cap.host, user: cap.user, pass: cap.pass);
+        _toast(update ? 'اتحدّثت كلمة السر' : 'اتحفظت كلمة السر');
+      } else if (choice == SaveChoice.never) {
+        await PasswordNever.add(cap.host);
+      }
+    } catch (_) {
+      // storage unavailable: the page keeps working, nothing is saved
+    } finally {
+      _pwPrompting = false;
+    }
+  }
+
+  /// A login form is on screen: show the "تعبئة" chip when logins are saved for this site.
+  Future<void> _onPasswordField() async {
+    final host = passwordHostOf(_url);
+    if (host.isEmpty) return;
+    try {
+      final list = await _loginsFor(host);
+      if (!mounted || list.isEmpty || passwordHostOf(_url) != host) return;
+      setState(() => _logins = list);
+    } catch (_) {}
+  }
+
+  Future<void> _fillLogin(LoginChoice c) async {
+    try {
+      await _wc.runJavaScript(passwordFillScript(c.user, c.pass));
+    } catch (_) {}
+    if (mounted) setState(() => _logins = null);
+  }
+
+  // ---- file downloads -----------------------------------------------------------------------------
+
+  void _downloadStarted() {
+    if (!mounted) return;
+    final m = ScaffoldMessenger.of(context);
+    m.hideCurrentSnackBar();
+    m.showSnackBar(SnackBar(content: const Text('بدأ التحميل'), action: SnackBarAction(label: 'التحميلات', onPressed: () => goToTab(2))));
+  }
+
+  /// A page asked for a file (or a link points to one): ask what to call it, then save it.
+  Future<void> _offerDownload(WebDownload event) async {
+    if (!mounted || !widget.active || event.isStreamManifest) return;
+    if (!event.isWeb && !event.isBlob && !event.isData) return;
+    final now = DateTime.now();
+    if (_lastDlUrl == event.url && now.difference(_lastDlAt) < const Duration(seconds: 4)) return;
+    _lastDlUrl = event.url;
+    _lastDlAt = now;
+    if (AdultGuard.isAdultUrl(event.url)) {
+      AdultGuard.warn();
+      return;
+    }
+    final d = WebDownload(
+      url: event.url,
+      userAgent: event.userAgent ?? _ua,
+      referer: event.referer ?? _url,
+      contentDisposition: event.contentDisposition,
+      mimeType: event.mimeType,
+      contentLength: event.contentLength,
+    );
+    final name = await showFileDownloadSheet(context, d);
+    if (name == null || !mounted) return;
+    try {
+      if (d.isBlob) {
+        _blob.reset();
+        _toast('بنجهّز الملف…');
+        await _wc.runJavaScript(blobFetchScript(url: d.url, id: '${DateTime.now().microsecondsSinceEpoch}', name: name, mime: d.mimeType));
+      } else if (d.isData) {
+        await saveDataUrl(d, name);
+        _toast('اتحفظ الملف: $name ✅');
+      } else {
+        await startFileDownload(d, name);
+        _downloadStarted();
+      }
+    } catch (e) {
+      _toast('تعذر بدء التحميل: ${rawError(e).split('<-').first}');
     }
   }
 
@@ -381,6 +522,7 @@ class BrowserScreenState extends State<BrowserScreen> {
       setState(() {
         _url = u;
         if (!samePage) {
+          _logins = null;
           _media.clear();
           _hasVideo = false;
           _siteVideo = null;
@@ -534,6 +676,27 @@ class BrowserScreenState extends State<BrowserScreen> {
         if (url != null) await _wc.reload();
         if (mounted) setState(() {});
         break;
+      case 'google':
+        _open(kGoogleAccountUrl);
+        break;
+      case 'passwords':
+        await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const PasswordsScreen()));
+        break;
+      case 'library':
+        await Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+            builder: (ctx) => BrowserLibraryScreen(
+              store: _store,
+              onOpen: (u) {
+                Navigator.pop(ctx);
+                _open(u);
+              },
+            ),
+          ),
+        );
+        if (mounted) setState(() {});
+        break;
       case 'copy':
         if (url == null) return;
         await Clipboard.setData(ClipboardData(text: url));
@@ -639,20 +802,30 @@ class BrowserScreenState extends State<BrowserScreen> {
                   color: warn ? vk.danger : (secure ? vk.success : vk.textSecondary),
                 ),
               ),
+              suffixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 36),
               suffixIcon: _url == null
                   ? null
-                  : IconButton(
-                      tooltip: _loading ? 'إيقاف' : 'تحديث',
-                      icon: Ico(_loading ? VI.close_rounded : VI.refresh_rounded, size: 20),
-                      onPressed: () {
-                        if (_loading) {
-                          _wc.runJavaScript('window.stop()').catchError((Object _) {});
-                          setState(() => _loading = false);
-                        } else {
-                          _wc.reload();
-                        }
-                      },
-                    ),
+                  : Row(mainAxisSize: MainAxisSize.min, children: [
+                      IconButton(
+                        tooltip: _store.bookmarked(_url!) ? 'إزالة من المحفوظات' : 'حفظ الصفحة',
+                        visualDensity: VisualDensity.compact,
+                        icon: Ico(VI.star_rounded, size: 19, color: _store.bookmarked(_url!) ? vk.primary : vk.textSecondary),
+                        onPressed: () => _menu('bookmark'),
+                      ),
+                      IconButton(
+                        tooltip: _loading ? 'إيقاف' : 'تحديث',
+                        visualDensity: VisualDensity.compact,
+                        icon: Ico(_loading ? VI.close_rounded : VI.refresh_rounded, size: 20),
+                        onPressed: () {
+                          if (_loading) {
+                            _wc.runJavaScript('window.stop()').catchError((Object _) {});
+                            setState(() => _loading = false);
+                          } else {
+                            _wc.reload();
+                          }
+                        },
+                      ),
+                    ]),
               filled: true,
               fillColor: vk.surfaceAlt,
               contentPadding: const EdgeInsets.symmetric(vertical: 10),
@@ -703,6 +876,9 @@ class BrowserScreenState extends State<BrowserScreen> {
               CheckedPopupMenuItem(value: 'adsite', checked: AdBlock.siteEnabled(_url), child: const Text('الحظر في هذا الموقع')),
             if (_url != null && AdBlock.siteEnabled(_url) && _guard.total > 0)
               PopupMenuItem(enabled: false, height: 32, child: Text('تم حظر ${_guard.total} إعلان', style: const TextStyle(fontSize: 12))),
+            const PopupMenuItem(value: 'library', child: Text('الإشارات والسجل')),
+            const PopupMenuItem(value: 'google', child: Text('حسابي Google')),
+            const PopupMenuItem(value: 'passwords', child: Text('كلمات المرور المحفوظة')),
             const PopupMenuItem(value: 'newtab', child: Text('تبويب جديد')),
             const PopupMenuItem(value: 'close', child: Text('إغلاق المتصفح')),
           ],
@@ -773,6 +949,16 @@ class BrowserScreenState extends State<BrowserScreen> {
                       },
                     ),
                   ),
+                ),
+              ),
+            if (_url != null && _logins != null && _logins!.isNotEmpty)
+              Positioned(
+                left: Sp.md,
+                right: Sp.md,
+                bottom: 12 + MediaQuery.of(context).viewInsets.bottom,
+                child: Align(
+                  alignment: Alignment.bottomCenter,
+                  child: FillChip(logins: _logins!, onFill: _fillLogin, onClose: () => setState(() => _logins = null)),
                 ),
               ),
             // Floating download arrow: appears when the page has something to save, and can be dragged anywhere.

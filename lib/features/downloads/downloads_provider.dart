@@ -25,6 +25,8 @@ class DownloadItem {
   final bool? subs; // per-download subtitles choice, null = follow settings
   final String speed, size, stage; // live values reported by the engine
   final int bytes; // final file size
+  final String kind; // '' = media from yt-dlp, 'file' = direct download of any file (pdf, zip, apk...)
+  final String mime; // mime type of a direct file download
 
   const DownloadItem({
     required this.id,
@@ -52,7 +54,12 @@ class DownloadItem {
     this.size = '',
     this.stage = '',
     this.bytes = 0,
+    this.kind = '',
+    this.mime = '',
   });
+
+  /// A direct file download (not video/audio): shown with a file badge, opened with the system, never played.
+  bool get isFile => kind == 'file';
 
   Map<String, dynamic> toJson() => {
         'id': id, 'title': title, 'url': url, 'label': label, 'selector': selector, 'audio': audio,
@@ -63,6 +70,8 @@ class DownloadItem {
         if (referer.isNotEmpty) 'referer': referer,
         if (ua.isNotEmpty) 'ua': ua,
         if (subs != null) 'subs': subs,
+        if (kind.isNotEmpty) 'kind': kind,
+        if (mime.isNotEmpty) 'mime': mime,
       };
 
   factory DownloadItem.fromJson(Map<String, dynamic> j) => DownloadItem(
@@ -91,7 +100,14 @@ class DownloadItem {
         size: (j['size'] as String?) ?? '',
         stage: (j['stage'] as String?) ?? '',
         bytes: (j['bytes'] as num?)?.toInt() ?? 0,
+        kind: (j['kind'] as String?) ?? '',
+        mime: (j['mime'] as String?) ?? '',
       );
+}
+
+extension DownloadListMedia on List<DownloadItem> {
+  /// Only video/audio downloads: library, recent lists and counters use this so direct files (pdf, zip...) stay out of them.
+  List<DownloadItem> get media => where((d) => !d.isFile).toList();
 }
 
 class DownloadsNotifier extends StateNotifier<List<DownloadItem>> {

@@ -635,6 +635,51 @@ class Engine {
   static Future<void> discard(String id) => _m.invokeMethod('discard', {'id': id});
   static Future<void> saveImage(String url, String referer) => _m.invokeMethod('saveImage', {'url': url, 'referer': referer});
   static Future<void> open(String uri) => _m.invokeMethod('open', {'uri': uri});
+  /// Opens a finished download with the app that handles its type. For an .apk it starts the installer; false means
+  /// the person must first allow installs from this app (the settings page was opened) and press open again.
+  static Future<bool> openFile(String uri) async => (await _m.invokeMethod<bool>('open', {'uri': uri})) ?? true;
+
+  // ---- direct file downloads (anything the browser or a link points to: pdf, zip, apk, docx, images...)
+  static const _web = EventChannel('ibetoo/webdl');
+
+  /// Files the in-app browser pages try to download: {url, userAgent, contentDisposition, mimeType, contentLength, referer}.
+  static Stream<Map<dynamic, dynamic>> get webDownloadEvents =>
+      _web.receiveBroadcastStream().where((e) => e is Map).map((e) => Map<dynamic, dynamic>.from(e as Map));
+
+  /// Queues a direct download with resume, retries and progress in the normal downloads list. Returns the row id.
+  /// The file name comes from the server (Content-Disposition), then [filename], then the address; a name in the
+  /// list is replaced by the real one as soon as the server answers.
+  static Future<String> fileDownload({
+    required String url,
+    String? filename,
+    String? userAgent,
+    String? referer,
+    String? mime,
+  }) async {
+    if (AdultGuard.isAdultResult(title: filename ?? '', url: url)) {
+      AdultGuard.warn();
+      throw const AdultBlockedException();
+    }
+    final id = await _m.invokeMethod<String>('fileDownload', {
+      'url': url,
+      'filename': filename,
+      'userAgent': userAgent,
+      'referer': referer,
+      'mime': mime,
+    });
+    return id ?? '';
+  }
+
+  /// Saves a file the page built itself (blob: or data: address) in base64 chunks: the first chunk has append=false,
+  /// the last one done=true. Returns the id of the finished row on the last chunk, null before that.
+  static Future<String?> saveBytes({
+    required String name,
+    required String mime,
+    required String base64,
+    required bool append,
+    required bool done,
+  }) =>
+      _m.invokeMethod<String>('saveBytes', {'name': name, 'mime': mime, 'base64': base64, 'append': append, 'done': done});
   static Future<void> delete(String uri) => _m.invokeMethod('delete', {'uri': uri});
   static Future<String?> updateEngine() => _m.invokeMethod<String>('updateEngine');
   static Future<void> requestNotifications() => _m.invokeMethod('requestNotif');

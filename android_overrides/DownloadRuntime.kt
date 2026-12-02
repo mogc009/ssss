@@ -48,6 +48,9 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
 
     private val processIds=ConcurrentHashMap<String,String>()
     private val stopped = ConcurrentHashMap.newKeySet<String>()
+    /** Live connections of direct file downloads, so a pause can close a blocked read. */
+    private val fileConns = ConcurrentHashMap<String, java.net.HttpURLConnection>()
+    private val fileSeq = java.util.concurrent.atomic.AtomicLong(0)
     private val progressMap = ConcurrentHashMap<String, Int>()
     private val progressTime=ConcurrentHashMap<String,Long>()
     private val active = AtomicInteger(0)
@@ -59,6 +62,8 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     companion object {
         const val MAX_PARALLEL = 8
         const val MAX_AUTO_RETRIES = 3
+        /** Marks the worker of a direct file download in [processIds] (there is no yt-dlp process to kill). */
+        const val FILE_PROCESS = "file-download"
         const val BROWSER_UA = "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36"
         const val INFO_TTL = 25L * 60 * 1000
         private val MEDIA_EXT = setOf("mp3","m4a","mp4","mkv","webm","opus","ogg","mov","avi","flv","wav","m4v","ts","aac","flac","3gp","jpg","jpeg","png","webp","gif")
@@ -83,7 +88,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
             }
         }
     }
-    fun playlist(audio:Boolean)=rows.values.filter { it.optString("status")=="done" && it.optBoolean("audio")==audio }.map {
+    fun playlist(audio:Boolean)=rows.values.filter { it.optString("status")=="done" && it.optBoolean("audio")==audio && it.optString("kind")!="file" }.map {
         val meta=androidx.media3.common.MediaMetadata.Builder().setTitle(it.getString("title"))
         val art=it.optString("thumbnail")
         if(art.startsWith("https://")) meta.setArtworkUri(Uri.parse(art))
@@ -239,7 +244,10 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     }
     private fun stopWorker(id:String) {
         val process=processIds[id] ?: return
-        if(id in running && stopped.add(id)) pool.execute { YoutubeDL.getInstance().destroyProcessById(process) }
+        if(id in running && stopped.add(id)) {
+            if(process==FILE_PROCESS) pool.execute { runCatching { fileConns[id]?.disconnect() } }
+            else pool.execute { YoutubeDL.getInstance().destroyProcessById(process) }
+        }
     }
     fun cancelAll() {
         rows.values.filter { it.optString("status") in listOf("queued","running") }.toList().forEach {
@@ -420,9 +428,17 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
             "progress" -> if (row.optString("status") == "running") {
                 row.put("progress", m["progress"]).put("eta", m["eta"]).put("stage", m["stage"]).put("speed", m["speed"]).put("size", m["size"])
             } else return@post
+            "meta" -> {
+                (m["title"] as? String)?.let { row.put("title",it) }
+                (m["label"] as? String)?.let { row.put("label",it) }
+                (m["mime"] as? String)?.let { row.put("mime",it) }
+                save(row)
+            }
             "done" -> {
                 row.put("status","done").put("progress",1).put("path",m["path"]).put("stage","").put("speed","")
                 (m["bytes"] as? Long)?.let { row.put("bytes",it) }
+                (m["title"] as? String)?.let { row.put("title",it) }
+                (m["mime"] as? String)?.let { row.put("mime",it) }
                 save(row)
                 db.delete("publications","id=?",arrayOf(id))
                 pool.execute { File(getExternalFilesDir(null),"dl/$id").deleteRecursively() }
@@ -644,7 +660,8 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         val job=JSONObject(row.toString())
         val power = requireNotNull(getSystemService(android.os.PowerManager::class.java))
         val wakeLock = power.newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "ibetoo:download")
-        val process=java.util.UUID.randomUUID().toString()
+        val isFile=job.optString("kind")=="file"
+        val process=if(isFile) FILE_PROCESS else java.util.UUID.randomUUID().toString()
         processIds[id]=process
         stopped.remove(id)
         active.incrementAndGet()
@@ -656,6 +673,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
                     emit(mapOf("id" to id,"type" to "done","path" to previous))
                     return@execute
                 }
+                if(isFile) { downloadFile(id,job); return@execute }
                 ensureInit()
                 val dir = File(getExternalFilesDir(null), "dl/$id").apply { mkdirs() }
                 reading {
@@ -694,6 +712,135 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
                 ui.post { running.remove(id); if(id !in rows) File(getExternalFilesDir(null),"dl/$id").deleteRecursively(); pump() }
             }
         }
+    }
+
+    // ------------------------------------------------------------------ direct file downloads (any file type)
+
+    /** Queues a direct download of any file (pdf, zip, apk...). Returns the id of the new row, or of the identical one already waiting. */
+    fun fileDownload(url:String,filename:String?,ua:String?,referer:String?,mime:String?):String {
+        require(url.startsWith("http://") || url.startsWith("https://")) { "الرابط لازم يبدأ بـ http أو https" }
+        rows.values.firstOrNull { it.optString("kind")=="file" && it.optString("url")==url && it.optString("status") in listOf("queued","running","paused","error") }?.let { existing ->
+            val id=existing.getString("id")
+            if(existing.optString("status") in listOf("paused","error")) resume(id)
+            return id
+        }
+        val created=fileSeq.updateAndGet { maxOf(it+1,System.currentTimeMillis()*1000) }
+        val id=created.toString()
+        val given=FileNames.clean(filename ?: "")
+        val title=given.ifEmpty { FileNames.fromUrl(url) }.ifEmpty { "ملف" }
+        val row=JSONObject().put("id",id).put("createdAt",created).put("title",title).put("url",url)
+            .put("label",FileNames.labelFor(title)).put("selector","file:$id").put("audio",false)
+            .put("status","queued").put("progress",0).put("afmt","mp3").put("abr",0).put("item",0)
+            .put("kind","file").put("name",given).put("ua",ua ?: "").put("referer",referer ?: "").put("mime",mime ?: "")
+        insert(listOf(row.toString()),false)
+        return id
+    }
+
+    private fun sizeText(bytes:Long):String {
+        val mib=bytes/1048576.0
+        return if(mib>=1024) "%.2fGiB".format(java.util.Locale.US,mib/1024) else if(mib>=1) "%.1fMiB".format(java.util.Locale.US,mib) else "%.0fKiB".format(java.util.Locale.US,bytes/1024.0)
+    }
+
+    private fun downloadFile(id:String,job:JSONObject) {
+        val dir=File(getExternalFilesDir(null),"dl/$id").apply { mkdirs() }
+        val part=File(dir,"data.part")
+        var lastBytes=-1L; var lastTime=0L; var rate=0.0
+        val result=FileSaver.download(this,job,part,{ stopped.contains(id) },
+            { c -> if(c==null) { fileConns.remove(id) } else { fileConns[id]=c } },
+            { name,mime,_ -> emit(mapOf("id" to id,"type" to "meta","title" to name,"label" to FileNames.labelFor(name),"mime" to mime)) },
+            { done,total ->
+                val now=android.os.SystemClock.elapsedRealtime()
+                if(lastBytes>=0 && now>lastTime) {
+                    val instant=(done-lastBytes)*1000.0/(now-lastTime)
+                    rate=if(rate==0.0) instant else rate*0.7+instant*0.3
+                }
+                lastBytes=done; lastTime=now
+                val pct=if(total>0) (done*100/total).toInt().coerceIn(0,99) else 0
+                val eta=if(total>0 && rate>1) ((total-done)/rate).toLong() else 0L
+                progressMap[id]=pct
+                emit(mapOf("id" to id,"type" to "progress","progress" to (if(total>0) done.toDouble()/total else 0.0),"eta" to eta,
+                    "stage" to "download","speed" to (if(rate>0) sizeText(rate.toLong())+"/s" else ""),
+                    "size" to (if(total>0) sizeText(total) else sizeText(done))))
+                refreshNotification()
+            })
+        check(!stopped.contains(id))
+        val published=publishDownload(part,result.name,result.mime,id)
+        val shown=displayName(Uri.parse(published)) ?: result.name
+        emit(mapOf("id" to id,"type" to "done","path" to published,"bytes" to result.bytes,"title" to shown,"mime" to result.mime))
+        Notifier.done(this,shown)
+    }
+
+    private fun displayName(uri:Uri):String? = runCatching {
+        contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use { c -> if(c.moveToFirst()) c.getString(0) else null }
+    }.getOrNull()
+
+    /** Copies a finished download into public Downloads/ibetoo (or the folder chosen in settings). Returns the uri. */
+    fun publishDownload(file:File,name:String,mime:String,job:String?):String {
+        val tree=prefs.getString("tree",null)
+        if(tree!=null || Build.VERSION.SDK_INT<29) {
+            check(tree!=null) { "اختار مجلد التحميل من الإعدادات الأول" }
+            val root=Uri.parse(tree)
+            val parent=DocumentsContract.buildDocumentUriUsingTree(root,DocumentsContract.getTreeDocumentId(root))
+            val uri=requireNotNull(DocumentsContract.createDocument(contentResolver,parent,mime,name))
+            try { recordTarget(job,uri,file); requireNotNull(contentResolver.openOutputStream(uri)).use { out -> file.inputStream().use { it.copyTo(out) } }; copied(job) }
+            catch(e:Throwable){ DocumentsContract.deleteDocument(contentResolver,uri); if(job!=null) db.delete("publications","id=?",arrayOf(job)); throw e }
+            return uri.toString()
+        }
+        val values=ContentValues().apply {
+            put(MediaStore.MediaColumns.IS_PENDING,1)
+            put(MediaStore.MediaColumns.DISPLAY_NAME,name)
+            put(MediaStore.MediaColumns.MIME_TYPE,mime)
+            put(MediaStore.MediaColumns.RELATIVE_PATH,Environment.DIRECTORY_DOWNLOADS+"/ibetoo")
+        }
+        val uri=contentResolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),values) ?: error("تعذر إنشاء الملف في التنزيلات")
+        try {
+            recordTarget(job,uri,file)
+            requireNotNull(contentResolver.openOutputStream(uri)).use { out -> file.inputStream().use { it.copyTo(out) } }
+            copied(job)
+            check(contentResolver.update(uri,ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING,0) },null,null)==1)
+        } catch(e:Throwable) {
+            if(file.exists() || job==null) {
+                contentResolver.delete(uri,null,null)
+                if(job!=null) db.delete("publications","id=?",arrayOf(job))
+            }
+            throw e
+        }
+        return uri.toString()
+    }
+
+    /**
+     * A file the page built itself (blob: / data: addresses) arrives in base64 chunks: append=false starts a new one,
+     * done=true saves it to Downloads and adds a finished row. Returns that row's id on the last chunk, null before.
+     */
+    fun saveBytes(name:String,mime:String,base64:String,append:Boolean,done:Boolean):String? {
+        val safe=FileNames.clean(name).ifEmpty { "download" }
+        val dir=File(cacheDir,"blobs").apply { mkdirs() }
+        val tmp=File(dir,Integer.toHexString(safe.hashCode())+".part")
+        if(!append) tmp.delete()
+        if(base64.isNotEmpty()) {
+            val bytes=android.util.Base64.decode(base64,android.util.Base64.DEFAULT)
+            check(tmp.length()+bytes.size<=1_500_000_000L) { "الملف كبير جدًا" }
+            java.io.FileOutputStream(tmp,true).use { it.write(bytes) }
+        }
+        if(!done) return null
+        try {
+            check(tmp.length()>0) { "الملف فاضي" }
+            val clean=mime.substringBefore(';').trim().lowercase()
+            val finalName=FileNames.ensureExt(safe,clean)
+            val finalMime=if(clean.isEmpty() || clean=="application/octet-stream") FileNames.mimeFor(finalName) else clean
+            val bytes=tmp.length()
+            val uri=publishDownload(tmp,finalName,finalMime,null)
+            val shown=displayName(Uri.parse(uri)) ?: finalName
+            val created=fileSeq.updateAndGet { maxOf(it+1,System.currentTimeMillis()*1000) }
+            val id=created.toString()
+            val row=JSONObject().put("id",id).put("createdAt",created).put("title",shown).put("url","blob:$id")
+                .put("label",FileNames.labelFor(shown)).put("selector","file:$id").put("audio",false)
+                .put("status","done").put("progress",1).put("afmt","mp3").put("abr",0).put("item",0)
+                .put("kind","file").put("path",uri).put("bytes",bytes).put("mime",finalMime)
+            MainThread.call { insert(listOf(row.toString()),false) }
+            Notifier.done(this,shown)
+            return id
+        } finally { tmp.delete() }
     }
 
     /** Saves a picture picked in the built-in browser straight to the gallery. */

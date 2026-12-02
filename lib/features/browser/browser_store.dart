@@ -42,14 +42,24 @@ class BrowserStore {
     if (bookmarked(url)) {
       bookmarks = bookmarks.where((e) => e.url != url).toList();
     } else {
-      bookmarks = [WebEntry(url, title.isEmpty ? url : title), ...bookmarks].take(60).toList();
+      bookmarks = [WebEntry(url, title.isEmpty ? url : title), ...bookmarks].take(300).toList();
     }
     return _save('web_bookmarks', bookmarks);
   }
 
   Future<void> visit(String url, String title) {
-    history = [WebEntry(url, title.isEmpty ? url : title), ...history.where((e) => e.url != url)].take(80).toList();
+    history = [WebEntry(url, title.isEmpty ? url : title), ...history.where((e) => e.url != url)].take(500).toList();
     return _save('web_history', history);
+  }
+
+  Future<void> removeHistory(String url) {
+    history = history.where((e) => e.url != url).toList();
+    return _save('web_history', history);
+  }
+
+  Future<void> removeBookmark(String url) {
+    bookmarks = bookmarks.where((e) => e.url != url).toList();
+    return _save('web_bookmarks', bookmarks);
   }
 
   Future<void> clearHistory() {

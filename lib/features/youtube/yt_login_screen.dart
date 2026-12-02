@@ -3,6 +3,7 @@ import 'package:webview_flutter/webview_flutter.dart';
 import '../../core/icons/vk_icons.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
+import '../browser/browser_ua.dart';
 import 'yt_api.dart';
 
 /// Google sign-in inside the app. When the session cookies appear they are stored natively
@@ -14,7 +15,7 @@ class YtLoginScreen extends StatefulWidget {
 }
 
 class _YtLoginScreenState extends State<YtLoginScreen> {
-  static const _ua = 'Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36';
+  static const _ua = kChromeMobileUa;
   late final WebViewController _wc;
   int _progress = 0;
   bool _done = false;

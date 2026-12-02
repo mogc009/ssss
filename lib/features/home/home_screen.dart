@@ -142,8 +142,8 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final vk = context.vk;
     final top = MediaQuery.of(context).padding.top;
     // Watch only the ids: progress ticks must not rebuild the whole page.
-    ref.watch(downloadsProvider.select((l) => l.where((d) => d.status == DlStatus.done).take(4).map((d) => d.id).join(',')));
-    final recent = ref.read(downloadsProvider).where((d) => d.status == DlStatus.done).take(4).toList();
+    ref.watch(downloadsProvider.select((l) => l.where((d) => !d.isFile && d.status == DlStatus.done).take(4).map((d) => d.id).join(',')));
+    final recent = ref.read(downloadsProvider).where((d) => !d.isFile && d.status == DlStatus.done).take(4).toList();
 
     return ListView(padding: EdgeInsets.zero, children: [
       // ---- Hero header: brand, tagline and the link box ----

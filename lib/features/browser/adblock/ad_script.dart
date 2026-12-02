@@ -57,6 +57,18 @@ String buildAdBlockScript({required bool soft}) {
     try { return new URL(u, location.href).hostname; } catch (e) { return ''; }
   }
   function blockedUrl(u) { return !!u && blockedHost(hostOf(u)); }
+  // Sign-in providers ("Sign in with Google / Apple / Microsoft / Facebook / GitHub / X"): never treated as pop-up ads.
+  // The WebView has no second window, so these open in this tab and come back to the site by redirect.
+  function isIdp(u) {
+    try {
+      var x = new URL(u, location.href), h = x.hostname.toLowerCase(), p = x.pathname.toLowerCase();
+      if (h === 'accounts.google.com' || h === 'appleid.apple.com' || h === 'login.microsoftonline.com' || h === 'login.live.com' || h === 'id.twitch.tv') return true;
+      if ((h === 'facebook.com' || h.endsWith('.facebook.com')) && (p.indexOf('/dialog/oauth') >= 0 || p.indexOf('/login') >= 0 || p.indexOf('/plugins/login') >= 0)) return true;
+      if (h === 'github.com' && p.indexOf('/login') === 0) return true;
+      if ((h === 'twitter.com' || h === 'x.com' || h === 'api.twitter.com') && (p.indexOf('oauth') >= 0 || p.indexOf('/i/flow/login') >= 0 || p.indexOf('authorize') >= 0)) return true;
+      return false;
+    } catch (e) { return false; }
+  }
   function hit() {
     count++;
     if (timer) return;
@@ -124,6 +136,10 @@ String buildAdBlockScript({required bool soft}) {
     return w;
   };
   window.open = function (u) {
+    if (u && isIdp(u)) {
+      try { location.assign(new URL(u, location.href).href); } catch (e) {}
+      return stub();
+    }
     if (blockedUrl(u)) { hit(); return stub(); }
     if (SOFT) {
       if (!gesture()) { hit(); return null; }
@@ -190,6 +206,7 @@ String buildAdBlockScript({required bool soft}) {
       e.preventDefault(); e.stopImmediatePropagation(); hit(); return;
     }
     if (el.target === '_blank' || el.target === '_new') {
+      if (isIdp(href)) { el.target = '_self'; return; }
       var h = hostOf(href);
       if (sameSite(h)) { el.target = '_self'; }
       else if (!longPress) { e.preventDefault(); e.stopImmediatePropagation(); hit(); }
@@ -197,6 +214,7 @@ String buildAdBlockScript({required bool soft}) {
   }, true);
   var realClick = HTMLAnchorElement.prototype.click;
   HTMLAnchorElement.prototype.click = function () {
+    if (this.href && isIdp(this.href)) { this.target = '_self'; return realClick.apply(this, arguments); }
     if (blockedUrl(this.href) || (!gesture() && this.target === '_blank')) { hit(); return; }
     return realClick.apply(this, arguments);
   };

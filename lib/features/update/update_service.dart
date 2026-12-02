@@ -93,7 +93,7 @@ class UpdateService {
           available.value = known;
         }
       }
-      if (now - last < const Duration(hours: 24).inMilliseconds) return;
+      if (now - last < const Duration(hours: 6).inMilliseconds) return;
       final info = await check();
       await prefs.setInt('update_last_check', now);
       if (info == null) {

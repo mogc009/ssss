@@ -1,5 +1,6 @@
 import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 import 'engine_check_sheet.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
@@ -11,6 +12,7 @@ import '../../core/widgets/components.dart';
 import '../vault/vault_screen.dart';
 import 'download_options.dart';
 import '../update/update_service.dart';
+import 'passwords_screen.dart';
 import 'power_settings.dart';
 import 'storage_screen.dart';
 import '../security/security_settings.dart';
@@ -172,6 +174,31 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
 
   String _qLabel(String q) => _qualityLabels[q] ?? q;
 
+  /// Explicit, never automatic: the browser keeps its sign-ins between launches until the person asks.
+  Future<void> _clearBrowsingData() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('مسح بيانات التصفح؟'),
+        content: const Text('هيتمسح الكاش وبيانات المواقع وتسجيل الدخول (الكوكيز) من المتصفح، فهتتسجل خروج من المواقع ومن Google هناك. كلمات المرور المحفوظة والإشارات مش هتتأثر.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('مسح')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    try {
+      await WebViewCookieManager().clearCookies();
+      final c = WebViewController();
+      await c.clearCache();
+      await c.clearLocalStorage();
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('اتمسحت بيانات التصفح ✅')));
+    } catch (e) {
+      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر المسح: ${rawError(e)}')));
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final vk = context.vk;
@@ -315,6 +342,20 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
               subtitle: hasCookies ? 'ملف الجلسة موجود' : 'للمحتوى اللي حسابك يقدر يفتحه (صيغة Netscape)',
               trailing: hasCookies ? IconButton(icon: const Ico(VI.delete_outline_rounded), tooltip: 'حذف', onPressed: () => _opt('clearCookies')) : _chev(),
               onTap: () => _opt('cookies'),
+            ),
+            VkCell(
+              leading: _icon(VI.lock_rounded),
+              title: 'كلمات المرور المحفوظة',
+              subtitle: 'حسابات المواقع اللي حفظتها من المتصفح',
+              trailing: _chev(),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PasswordsScreen())),
+            ),
+            VkCell(
+              leading: _icon(VI.cleaning_services_rounded),
+              title: 'مسح بيانات التصفح',
+              subtitle: 'الكاش وتسجيل الدخول في المواقع (كوكيز)',
+              trailing: _chev(),
+              onTap: _clearBrowsingData,
             ),
           ]),
           VkGroup(header: 'الصلاحيات', children: [

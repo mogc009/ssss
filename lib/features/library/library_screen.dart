@@ -39,7 +39,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   }
 
   List<DownloadItem> _files(List<DownloadItem> all) {
-    var l = all.where((d) => d.status == DlStatus.done && d.path != null).toList();
+    var l = all.where((d) => !d.isFile && d.status == DlStatus.done && d.path != null).toList();
     if (_tab == 1) l = l.where((d) => !d.audio).toList();
     if (_tab == 2) l = l.where((d) => d.audio).toList();
     final q = _query.trim().toLowerCase();

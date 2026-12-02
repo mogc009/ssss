@@ -16,6 +16,9 @@ import '../home/home_screen.dart';
 import '../library/library_screen.dart';
 import '../player/mini_player.dart';
 import '../profile/profile_screen.dart';
+import '../update/update_service.dart';
+import '../update/update_sheet.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 /// Five tabs: Home, Discover (search + browser), Downloads, Library, Profile.
 class Shell extends ConsumerStatefulWidget {
@@ -76,6 +79,7 @@ class _ShellState extends ConsumerState<Shell> with SingleTickerProviderStateMix
     _thaw?.cancel();
     browserRequest.removeListener(_onBrowserRequest);
     tabRequest.removeListener(_onTabRequest);
+    UpdateService.available.removeListener(_promptUpdate);
     _fade.dispose();
     super.dispose();
   }
@@ -86,12 +90,25 @@ class _ShellState extends ConsumerState<Shell> with SingleTickerProviderStateMix
     WidgetsBinding.instance.addObserver(this);
     browserRequest.addListener(_onBrowserRequest);
     tabRequest.addListener(_onTabRequest);
+    UpdateService.available.addListener(_promptUpdate);
+    Future<void>.delayed(const Duration(seconds: 5), _promptUpdate);
     // Heavy start-up work waits until the opening animation has finished, so it plays smoothly.
     Future<void>.delayed(const Duration(milliseconds: 900), () {
       const MethodChannel("vidora/engine").invokeMethod("migrateVault").catchError((Object _) => null);
       Engine.init().catchError((Object _) {}); // warm up yt-dlp + FFmpeg (and refresh yt-dlp in background)
       Engine.requestNotifications().catchError((Object _) {});
     });
+  }
+
+  /// A new release pops up once per version (the account badge and the system notification stay until installed).
+  Future<void> _promptUpdate() async {
+    final info = UpdateService.available.value;
+    if (info == null || !mounted) return;
+    final prefs = await SharedPreferences.getInstance();
+    if ((prefs.getInt('update_prompted') ?? 0) >= info.code) return;
+    await prefs.setInt('update_prompted', info.code);
+    if (!mounted) return;
+    await showUpdateSheet(context, info);
   }
 
   @override

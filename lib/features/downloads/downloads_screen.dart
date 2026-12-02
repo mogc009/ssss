@@ -11,6 +11,7 @@ import '../formats/format_sheet.dart';
 import '../vault/vault_provider.dart';
 import '../vault/vault_screen.dart';
 import 'downloads_provider.dart';
+import 'file_type.dart';
 import 'schedule_sheet.dart';
 import '../settings/power_settings.dart';
 import '../media_tools/rename_dialog.dart';
@@ -354,7 +355,7 @@ class _ActiveTile extends ConsumerWidget {
           padding: const EdgeInsets.all(Sp.md),
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
             Row(children: [
-              MediaThumb(url: item.thumbnail, width: 84, height: 50, audio: item.audio),
+              item.isFile ? FileBadge(name: item.title, width: 84, height: 50) : MediaThumb(url: item.thumbnail, width: 84, height: 50, audio: item.audio),
               const SizedBox(width: Sp.md),
               Expanded(
                 child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
@@ -377,7 +378,7 @@ class _ActiveTile extends ConsumerWidget {
                 },
                 itemBuilder: (_) => [
                   if (item.status != DlStatus.running) const PopupMenuItem(value: 'first', child: Text('حمّل ده الأول')),
-                  if (item.referer.isEmpty && item.item == 0) const PopupMenuItem(value: 'quality', child: Text('غيّر الجودة')),
+                  if (item.referer.isEmpty && item.item == 0 && !item.isFile) const PopupMenuItem(value: 'quality', child: Text('غيّر الجودة')),
                   const PopupMenuItem(value: 'schedule', child: Text('جدولة لوقت تاني')),
                   const PopupMenuItem(value: 'remove', child: Text('إلغاء التحميل')),
                 ],
@@ -419,7 +420,7 @@ class _FixActions extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final n = ref.read(downloadsProvider.notifier);
-    final kind = failKind(item.error);
+    final kind = item.isFile && failKind(item.error) != FailKind.space ? FailKind.network : failKind(item.error);
     final actions = <Widget>[];
     Widget btn(String label, VIcon icon, VoidCallback f) => Padding(
           padding: const EdgeInsetsDirectional.only(end: Sp.sm, top: Sp.sm),
@@ -469,6 +470,17 @@ class _DoneTile extends ConsumerWidget {
   final VoidCallback onToggle;
   const _DoneTile({super.key, required this.item, required this.selecting, required this.selected, required this.onToggle});
 
+  Future<void> _openFile(BuildContext context, DownloadItem item) async {
+    if (item.path == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    try {
+      final ok = await Engine.openFile(item.path!);
+      if (!ok) messenger.showSnackBar(const SnackBar(content: Text('اسمح بتثبيت التطبيقات من ibetoo في الصفحة اللي اتفتحت، وبعدين اضغط فتح تاني')));
+    } catch (_) {
+      messenger.showSnackBar(const SnackBar(content: Text('مفيش تطبيق على الجهاز يفتح الملف ده')));
+    }
+  }
+
   Future<void> _toVault(BuildContext context, WidgetRef ref) async {
     final v = ref.read(vaultProvider);
     if (!v.hasPin) {
@@ -498,14 +510,14 @@ class _DoneTile extends ConsumerWidget {
     final vk = context.vk;
     final n = ref.read(downloadsProvider.notifier);
     return InkWell(
-      onTap: selecting ? onToggle : (item.path == null ? null : () => playMedia(uri: item.path!, audio: item.audio)),
+      onTap: selecting ? onToggle : (item.path == null ? null : (item.isFile ? () => _openFile(context, item) : () => playMedia(uri: item.path!, audio: item.audio))),
       onLongPress: onToggle,
       child: Container(
         color: selected ? vk.primaryTint : Colors.transparent,
         padding: const EdgeInsetsDirectional.fromSTEB(Sp.lg, Sp.sm, Sp.xs, Sp.sm),
         child: Row(children: [
           Stack(children: [
-            MediaThumb(url: item.thumbnail, width: 104, height: 60, audio: item.audio),
+            item.isFile ? FileBadge(name: item.title, width: 104, height: 60) : MediaThumb(url: item.thumbnail, width: 104, height: 60, audio: item.audio),
             if (selecting || selected)
               PositionedDirectional(
                 top: 5,
@@ -529,8 +541,10 @@ class _DoneTile extends ConsumerWidget {
               Text(item.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.bodyMedium?.copyWith(fontWeight: FontWeight.w600, height: 1.35)),
               const SizedBox(height: 5),
               Row(children: [
-                Ico(item.audio ? VI.music_note_rounded : VI.play_circle_outline_rounded, size: 15, color: vk.textTertiary),
-                const SizedBox(width: 4),
+                if (!item.isFile) ...[
+                  Ico(item.audio ? VI.music_note_rounded : VI.play_circle_outline_rounded, size: 15, color: vk.textTertiary),
+                  const SizedBox(width: 4),
+                ],
                 Flexible(
                   child: Text(
                     '${item.label}${item.bytes > 0 ? '  ·  ${fmtBytes(item.bytes)}' : ''}',
@@ -568,6 +582,9 @@ class _DoneTile extends ConsumerWidget {
                   case 'external':
                     n.openExternally(item);
                     break;
+                  case 'open':
+                    _openFile(context, item);
+                    break;
                   case 'vault':
                     _toVault(context, ref);
                     break;
@@ -582,7 +599,15 @@ class _DoneTile extends ConsumerWidget {
                     break;
                 }
               },
-              itemBuilder: (_) => const [
+              itemBuilder: (_) => item.isFile
+                  ? const [
+                      PopupMenuItem(value: 'open', child: Text('فتح')),
+                      PopupMenuItem(value: 'share', child: Text('مشاركة')),
+                      PopupMenuItem(value: 'rename', child: Text('إعادة تسمية')),
+                      PopupMenuItem(value: 'remove', child: Text('إزالة من القائمة')),
+                      PopupMenuItem(value: 'delete', child: Text('حذف الملف')),
+                    ]
+                  : const [
                 PopupMenuItem(value: 'share', child: Text('مشاركة')),
                 PopupMenuItem(value: 'rename', child: Text('إعادة تسمية')),
                 PopupMenuItem(value: 'trim', child: Text('قص')),

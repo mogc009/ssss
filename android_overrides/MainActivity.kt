@@ -30,25 +30,11 @@ class MainActivity : FlutterActivity() {
     private val runtime by lazy { DownloadRuntime.get(this) }
     private var picker:MethodChannel.Result?=null
     private val prefs by lazy { getSharedPreferences("queue",MODE_PRIVATE) }
-    private var lastScrollbarPass = 0L
-    /** In-app browser pages never show the native scroll bar; scrolling itself is untouched. */
-    private fun hideWebScrollbars(v: android.view.View) {
-        if (v is android.webkit.WebView) {
-            if (v.isVerticalScrollBarEnabled) v.isVerticalScrollBarEnabled = false
-            if (v.isHorizontalScrollBarEnabled) v.isHorizontalScrollBarEnabled = false
-            v.overScrollMode = android.view.View.OVER_SCROLL_NEVER
-        } else if (v is android.view.ViewGroup) {
-            for (i in 0 until v.childCount) hideWebScrollbars(v.getChildAt(i))
-        }
-    }
-
     override fun onCreate(savedInstanceState:android.os.Bundle?) {
         super.onCreate(savedInstanceState)
-        window.decorView.viewTreeObserver.addOnGlobalLayoutListener {
-            val now = android.os.SystemClock.uptimeMillis()
-            if (now - lastScrollbarPass > 700) { lastScrollbarPass = now; hideWebScrollbars(window.decorView) }
-        }
+        WebHooks.start(this)
         preferSmoothDisplay()
+        UpdateWatch.schedule(this)
     }
     /** Asks for the highest refresh rate at the current resolution (90/120 Hz screens scroll much smoother). */
     @Suppress("DEPRECATION")
@@ -61,6 +47,8 @@ class MainActivity : FlutterActivity() {
             window.attributes=window.attributes.apply { preferredDisplayModeId=best.modeId }
         }
     }
+    override fun onPause() { WebHooks.flush(); super.onPause() }
+    override fun onStop() { WebHooks.flush(); super.onStop() }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
         if(MediaTools.onActivityResult(this,requestCode,resultCode,data)) return
@@ -104,6 +92,7 @@ class MainActivity : FlutterActivity() {
     }
     override fun cleanUpFlutterEngine(flutterEngine:FlutterEngine) {
         runtime.sink=null
+        WebHooks.sink=null
         share?.setMethodCallHandler(null)
         super.cleanUpFlutterEngine(flutterEngine)
     }
@@ -114,6 +103,8 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         SecurityTools.register(this,messenger)
+        WebHooks.register(messenger)
+        PasswordStore.register(this,messenger)
         SecurityTools.applySavedSecure(this)
 
         share=MethodChannel(messenger,"ibetoo/share").also { channel -> channel.setMethodCallHandler { _,res ->
@@ -196,6 +187,14 @@ class MainActivity : FlutterActivity() {
                 "autoCheck" -> runtime.background(result) { AutoDownload.checkAll(this).also { AutoDownload.rearm(this) } }
                 "bulk" -> { runtime.bulk(call.argument<List<String>>("ids")!!,call.argument<String>("op")!!); result.success(null) }
                 "prioritize" -> { runtime.prioritize(call.argument<String>("id")!!); result.success(null) }
+                "fileDownload" -> try {
+                    result.success(runtime.fileDownload(call.argument<String>("url")!!,call.argument<String>("filename"),call.argument<String>("userAgent"),
+                        call.argument<String>("referer"),call.argument<String>("mime")))
+                } catch(e:Exception) { result.error("FILE",runtime.describe(e),null) }
+                "saveBytes" -> runtime.background(result) {
+                    runtime.saveBytes(call.argument<String>("name") ?: "download",call.argument<String>("mime") ?: "",call.argument<String>("base64") ?: "",
+                        call.argument<Boolean>("append")==true,call.argument<Boolean>("done")==true)
+                }
                 "saveImage" -> runtime.background(result) { runtime.saveImage(call.argument<String>("url")!!,call.argument<String>("referer") ?: "") }
                 "storageUsage" -> { val ids=runtime.jobIds(); runtime.background(result) { runtime.storageUsage(ids) } }
                 "cleanStorage" -> { val ids=runtime.jobIds(); runtime.background(result) { runtime.cleanStorage(ids) } }
@@ -305,6 +304,13 @@ class MainActivity : FlutterActivity() {
                     try {
                         val uri = Uri.parse(call.argument<String>("uri"))
                         val mime = contentResolver.getType(uri) ?: "*/*"
+                        val apk = mime == "application/vnd.android.package-archive" || (uri.lastPathSegment ?: "").endsWith(".apk", true)
+                        if (apk && Build.VERSION.SDK_INT >= 26 && !packageManager.canRequestPackageInstalls()) {
+                            // First time: the person must allow installs from ibetoo, then press open again.
+                            startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+                            result.success(false)
+                            return@setMethodCallHandler
+                        }
                         startActivity(
                             Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime)
                                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
