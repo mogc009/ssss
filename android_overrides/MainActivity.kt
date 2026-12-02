@@ -30,8 +30,24 @@ class MainActivity : FlutterActivity() {
     private val runtime by lazy { DownloadRuntime.get(this) }
     private var picker:MethodChannel.Result?=null
     private val prefs by lazy { getSharedPreferences("queue",MODE_PRIVATE) }
+    private var lastScrollbarPass = 0L
+    /** In-app browser pages never show the native scroll bar; scrolling itself is untouched. */
+    private fun hideWebScrollbars(v: android.view.View) {
+        if (v is android.webkit.WebView) {
+            if (v.isVerticalScrollBarEnabled) v.isVerticalScrollBarEnabled = false
+            if (v.isHorizontalScrollBarEnabled) v.isHorizontalScrollBarEnabled = false
+            v.overScrollMode = android.view.View.OVER_SCROLL_NEVER
+        } else if (v is android.view.ViewGroup) {
+            for (i in 0 until v.childCount) hideWebScrollbars(v.getChildAt(i))
+        }
+    }
+
     override fun onCreate(savedInstanceState:android.os.Bundle?) {
         super.onCreate(savedInstanceState)
+        window.decorView.viewTreeObserver.addOnGlobalLayoutListener {
+            val now = android.os.SystemClock.uptimeMillis()
+            if (now - lastScrollbarPass > 700) { lastScrollbarPass = now; hideWebScrollbars(window.decorView) }
+        }
         preferSmoothDisplay()
     }
     /** Asks for the highest refresh rate at the current resolution (90/120 Hz screens scroll much smoother). */

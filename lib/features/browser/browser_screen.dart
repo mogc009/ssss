@@ -19,6 +19,9 @@ import 'sniffer.dart';
 import 'site_profiles.dart';
 import 'yt_route.dart';
 
+/// Hides every scroll bar inside web pages; scrolling by touch is unchanged.
+const String kHideScrollbarsScript = '''(function(){try{if(document.getElementById('ib-noscroll'))return;var s=document.createElement('style');s.id='ib-noscroll';s.textContent='html,body,*{scrollbar-width:none!important;-ms-overflow-style:none!important}*::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}';(document.head||document.documentElement).appendChild(s);}catch(e){}})();''';
+
 class SiteShortcut {
   final String id, name, url;
   final VIcon icon;
@@ -318,6 +321,7 @@ class BrowserScreenState extends State<BrowserScreen> {
     try {
       if (isTiktokUrl(_url)) await _wc.runJavaScript(kTiktokScript);
       await _wc.runJavaScript(kSnifferScript);
+      await _wc.runJavaScript(kHideScrollbarsScript);
     } catch (_) {
       // The page may be navigating away; the next load injects again.
     }
