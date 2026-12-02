@@ -5,7 +5,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 ANDROID = ROOT / "android"
 PKG = "com.vidora.vidora"
 YTDL = "0.18.1"
-GECKO = "161.0.20261118180411"
+GECKO = "140.0.20250707120347"
 # The release ships one APK for both ARM families (IBETOO_ABIS env var).
 
 # 1) Kotlin sources
@@ -256,6 +256,13 @@ android {
         extra += """
 dependencies {
     implementation("org.mozilla.geckoview:geckoview-arm64-v8a:%s")
+}
+// Newer androidx.core needs compileSdk 37 / AGP 9: keep the versions this project builds with.
+configurations.all {
+    resolutionStrategy {
+        force("androidx.core:core:1.16.0")
+        force("androidx.core:core-ktx:1.16.0")
+    }
 }
 """ % GECKO
     g.write_text(s + extra, encoding="utf-8")
