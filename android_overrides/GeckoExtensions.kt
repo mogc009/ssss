@@ -55,7 +55,7 @@ object GeckoExtensions {
             c.setPromptDelegate(object : WebExtensionController.PromptDelegate {
                 override fun onInstallPromptRequest(extension: WebExtension, permissions: Array<String>, origins: Array<String>): GeckoResult<WebExtension.PermissionPromptResponse>? =
                     GeckoResult.fromValue(if (isOurs(extension)) WebExtension.PermissionPromptResponse(true, true) else WebExtension.PermissionPromptResponse(false, false))
-                override fun onUpdatePrompt(extension: WebExtension, newPermissions: Array<String>, newOrigins: Array<String>): GeckoResult<AllowOrDeny>? =
+                override fun onUpdatePrompt(extension: WebExtension, updatedExtension: WebExtension, newPermissions: Array<String>, newOrigins: Array<String>): GeckoResult<AllowOrDeny>? =
                     GeckoResult.fromValue(if (isOurs(extension)) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
                 override fun onOptionalPrompt(extension: WebExtension, permissions: Array<String>, origins: Array<String>): GeckoResult<AllowOrDeny>? =
                     GeckoResult.fromValue(if (isOurs(extension)) AllowOrDeny.ALLOW else AllowOrDeny.DENY)
