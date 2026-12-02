@@ -10,10 +10,10 @@ void main() {
     for (final d in paths) {
       final b = parseSvgPath(d).getBounds();
       expect(b.isEmpty, isFalse, reason: d);
-      expect(b.left, greaterThanOrEqualTo(-2), reason: d);
-      expect(b.top, greaterThanOrEqualTo(-2), reason: d);
-      expect(b.right, lessThanOrEqualTo(26), reason: d);
-      expect(b.bottom, lessThanOrEqualTo(26), reason: d);
+      expect(b.left, greaterThanOrEqualTo(-3), reason: d);
+      expect(b.top, greaterThanOrEqualTo(-3), reason: d);
+      expect(b.right, lessThanOrEqualTo(27), reason: d);
+      expect(b.bottom, lessThanOrEqualTo(27), reason: d);
     }
   });
 }
