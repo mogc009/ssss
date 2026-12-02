@@ -274,7 +274,12 @@ class WebDownload {
   final String url;
   final String? userAgent, referer, contentDisposition, mimeType;
   final int? contentLength;
-  const WebDownload({required this.url, this.userAgent, this.referer, this.contentDisposition, this.mimeType, this.contentLength});
+
+  /// Set when the engine holds the download until Dart accepts or rejects it.
+  final String? downloadId;
+  final String? tabId;
+  final String? filename; // name the engine suggests
+  const WebDownload({required this.url, this.userAgent, this.referer, this.contentDisposition, this.mimeType, this.contentLength, this.downloadId, this.tabId, this.filename});
 
   bool get isBlob => url.startsWith('blob:');
   bool get isData => url.startsWith('data:');
@@ -285,7 +290,7 @@ class WebDownload {
     return Uri.tryParse(url)?.host ?? '';
   }
 
-  String get suggestedName => guessFileName(url: isWeb ? url : '', disposition: contentDisposition, mime: mimeType);
+  String get suggestedName => (filename != null && filename!.isNotEmpty) ? filename! : guessFileName(url: isWeb ? url : '', disposition: contentDisposition, mime: mimeType);
   FileKind get kind => kindOf(suggestedName, mimeType);
 
   /// From the native event: url, userAgent, contentDisposition, mimeType, contentLength, referer.
@@ -297,7 +302,7 @@ class WebDownload {
       return v is String && v.isNotEmpty ? v : null;
     }
 
-    final len = e['contentLength'];
+    final len = e['contentLength'] ?? e['size'];
     int? size;
     if (len is num) {
       size = len.toInt();
@@ -309,8 +314,11 @@ class WebDownload {
       userAgent: str('userAgent'),
       referer: str('referer'),
       contentDisposition: str('contentDisposition'),
-      mimeType: str('mimeType'),
+      mimeType: str('mimeType') ?? str('mime'),
       contentLength: size != null && size > 0 ? size : null,
+      downloadId: e['downloadId'] == null ? null : '${e['downloadId']}',
+      tabId: e['tabId'] == null ? null : '${e['tabId']}',
+      filename: str('filename'),
     );
   }
 

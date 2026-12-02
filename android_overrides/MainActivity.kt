@@ -32,7 +32,6 @@ class MainActivity : FlutterActivity() {
     private val prefs by lazy { getSharedPreferences("queue",MODE_PRIVATE) }
     override fun onCreate(savedInstanceState:android.os.Bundle?) {
         super.onCreate(savedInstanceState)
-        WebHooks.start(this)
         preferSmoothDisplay()
         UpdateWatch.schedule(this)
     }
@@ -47,8 +46,9 @@ class MainActivity : FlutterActivity() {
             window.attributes=window.attributes.apply { preferredDisplayModeId=best.modeId }
         }
     }
-    override fun onPause() { WebHooks.flush(); super.onPause() }
-    override fun onStop() { WebHooks.flush(); super.onStop() }
+    override fun onResume() { super.onResume(); Updater.foreground = true }
+    override fun onPause() { Updater.foreground = false; super.onPause() }
+    override fun onStop() { super.onStop() }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
         if(MediaTools.onActivityResult(this,requestCode,resultCode,data)) return
@@ -92,7 +92,6 @@ class MainActivity : FlutterActivity() {
     }
     override fun cleanUpFlutterEngine(flutterEngine:FlutterEngine) {
         runtime.sink=null
-        WebHooks.sink=null
         share?.setMethodCallHandler(null)
         super.cleanUpFlutterEngine(flutterEngine)
     }
@@ -103,8 +102,9 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         SecurityTools.register(this,messenger)
-        WebHooks.register(messenger)
         PasswordStore.register(this,messenger)
+        // K: GeckoView (Firefox engine) bridge
+        GeckoPlugin.register(flutterEngine, this)
         SecurityTools.applySavedSecure(this)
 
         share=MethodChannel(messenger,"ibetoo/share").also { channel -> channel.setMethodCallHandler { _,res ->
@@ -242,6 +242,9 @@ class MainActivity : FlutterActivity() {
                 "updateStatus" -> result.success(Updater.status(this))
                 "updateInstall" -> runtime.background(result) { Updater.install(this) }
                 "updateCancel" -> { Updater.cancel(this); result.success(true) }
+                "updateConfirm" -> result.success(Updater.openConfirm(this))
+                "updateFallback" -> runtime.background(result) { Updater.installFallback(this) }
+                "updateReset" -> { Updater.reset(this); result.success(true) }
                 "options" -> result.success(mapOf("connections" to prefs.getInt("connections",8),"autoRetry" to prefs.getBoolean("autoRetry",true),"abi" to (Build.SUPPORTED_ABIS.firstOrNull() ?: ""),"rate" to prefs.getInt("rate",0),"subs" to prefs.getBoolean("subs",false),"tree" to prefs.getString("tree",null),"cookies" to File(filesDir,"cookies.txt").isFile))
                 "rate" -> { prefs.edit().putInt("rate",(call.arguments as Int).coerceIn(0,100000)).apply(); result.success(true) }
                 "subs" -> { prefs.edit().putBoolean("subs",call.arguments as Boolean).apply(); result.success(true) }
@@ -265,7 +268,7 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     } catch (e: Exception) { result.success(false) }
                 }
-                "ytSaveCookies" -> result.success(YoutubeFeed.saveCookies(this))
+                "ytSaveCookieHeader" -> result.success(YoutubeFeed.saveCookieHeader(this, call.argument<String>("cookie") ?: ""))
                 "ytSignedIn" -> result.success(YoutubeFeed.signedIn(this))
                 "ytSignOut" -> { YoutubeFeed.signOut(this); result.success(null) }
                 "fastSearch" -> runtime.background(result) { runtime.fastSearch(call.argument<String>("query")!!) }

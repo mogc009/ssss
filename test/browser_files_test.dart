@@ -1,12 +1,8 @@
 import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
-import 'package:vidora/features/browser/adblock/ad_block.dart';
-import 'package:vidora/features/browser/adblock/ad_script.dart';
-import 'package:vidora/features/browser/blob_script.dart';
 import 'package:vidora/features/browser/browser_library_screen.dart';
 import 'package:vidora/features/browser/browser_store.dart';
 import 'package:vidora/features/browser/file_detect.dart';
-import 'package:vidora/features/browser/password_js.dart';
 
 void main() {
   group('file names', () {
@@ -149,88 +145,15 @@ void main() {
     });
   });
 
-  group('blob script and messages', () {
-    test('the script carries the url, id and name as safe JSON strings', () {
-      final js = blobFetchScript(url: 'blob:https://x.com/a"b', id: '7', name: 'a"b\n.pdf', mime: 'application/pdf');
-      expect(js.contains(jsonEncode('blob:https://x.com/a"b')), isTrue);
-      expect(js.contains(jsonEncode('a"b\n.pdf')), isTrue);
-      expect(js.contains('__URL__'), isFalse);
-      expect(js.contains('IbetooBlob.postMessage'), isTrue);
-    });
-
-    test('BlobMessage parses a chunk, an error, and refuses junk and huge messages', () {
-      final c = BlobMessage.tryParse(jsonEncode({'t': 'chunk', 'id': '1', 'name': 'a.pdf', 'mime': 'application/pdf', 'i': 2, 'n': 3, 'b64': 'QUJD', 'last': true}))!;
-      expect(c.type, 'chunk');
-      expect(c.index, 2);
-      expect(c.count, 3);
-      expect(c.last, isTrue);
-      expect(c.b64, 'QUJD');
-      final e = BlobMessage.tryParse(jsonEncode({'t': 'err', 'id': '1', 'msg': 'boom'}))!;
-      expect(e.type, 'err');
-      expect(e.msg, 'boom');
-      expect(BlobMessage.tryParse('nope'), isNull);
-      expect(BlobMessage.tryParse(jsonEncode({'t': 'chunk', 'b64': 1, 'i': 0})), isNull);
-      expect(BlobMessage.tryParse(jsonEncode({'t': 'x'})), isNull);
-      expect(BlobMessage.tryParse('x' * (kMaxBlobMessage + 1)), isNull);
-    });
-  });
-
-  group('password messages', () {
-    test('a pwsave message uses the address-bar host, never the page claim', () {
-      final c = parsePasswordMessage({'type': 'pwsave', 'host': 'evil.com', 'user': ' me@x.com ', 'pass': 's3cret'}, 'WWW.Shop.example.com')!;
-      expect(c.host, 'shop.example.com');
-      expect(c.user, 'me@x.com');
-      expect(c.pass, 's3cret');
-    });
-
-    test('empty password, wrong type, no host and huge values are refused', () {
-      expect(parsePasswordMessage({'type': 'pwsave', 'user': 'a', 'pass': ''}, 'x.com'), isNull);
-      expect(parsePasswordMessage({'type': 'tap', 'pass': 'a'}, 'x.com'), isNull);
-      expect(parsePasswordMessage({'type': 'pwsave', 'pass': 'a'}, ''), isNull);
-      expect(parsePasswordMessage({'type': 'pwsave', 'pass': 'a' * 300}, 'x.com'), isNull);
-      expect(parsePasswordMessage({'type': 'pwsave', 'pass': 'a', 'user': 'u' * 300}, 'x.com'), isNull);
-      expect(parsePasswordMessage({'type': 'pwsave', 'pass': 5}, 'x.com'), isNull);
-    });
-
-    test('a missing user name is allowed (multi-step logins)', () {
-      final c = parsePasswordMessage({'type': 'pwsave', 'pass': 'abc'}, 'x.com')!;
-      expect(c.user, '');
-    });
-
-    test('passwordHostOf and the fill script', () {
-      expect(passwordHostOf('https://www.Site.com/login?x=1'), 'site.com');
-      expect(passwordHostOf(null), '');
-      final js = passwordFillScript('a"b', "p'\\w");
-      expect(js.contains(jsonEncode('a"b')), isTrue);
-      expect(js.contains(jsonEncode("p'\\w")), isTrue);
-      expect(js.startsWith('window.__ibFill'), isTrue);
-    });
-
-    test('the injected script posts both message types and defines the filler', () {
-      expect(kPasswordScript.contains("type: 'pwsave'"), isTrue);
-      expect(kPasswordScript.contains("type: 'pwfield'"), isTrue);
-      expect(kPasswordScript.contains('window.__ibFill'), isTrue);
-    });
-  });
-
-  group('sign-in providers', () {
-    test('the page script treats identity providers as sign-in, not pop-up ads', () {
-      final js = buildAdBlockScript(soft: false);
-      expect(js.contains('function isIdp'), isTrue);
-      expect(js.contains('accounts.google.com'), isTrue);
-      expect(buildAdBlockScript(soft: true).contains('isIdp(u)'), isTrue);
-    });
-
-    test('redirects to a sign-in provider and back are not ad redirects', () {
-      AdBlock.master = true;
-      final g = AdGuard();
-      const site = 'https://some-movie-site.example.org/login';
-      expect(g.check('https://accounts.google.com/o/oauth2/v2/auth?client_id=1', site), isNull);
-      expect(g.check('https://login.microsoftonline.com/common/oauth2/authorize', site), isNull);
-      expect(g.check('https://appleid.apple.com/auth/authorize', site), isNull);
-      // coming back from the provider to the site, with no touch at all
-      expect(g.check('https://some-movie-site.example.org/callback?code=1', 'https://login.microsoftonline.com/common/login'), isNull);
-      expect(g.check('https://some-movie-site.example.org/callback?code=1', 'https://accounts.google.com/signin/oauth'), isNull);
+  group('web download hold ids', () {
+    test('the event carries the download id and tab id', () {
+      final d = WebDownload.fromEvent({'url': 'https://a.com/f.zip', 'downloadId': 7, 'tabId': 't3', 'filename': 'f.zip', 'size': 99, 'mime': 'application/zip'})!;
+      expect(d.downloadId, '7');
+      expect(d.tabId, 't3');
+      expect(d.suggestedName, 'f.zip');
+      expect(d.contentLength, 99);
+      expect(d.mimeType, 'application/zip');
+      expect(WebDownload.fromEvent({'url': 'https://a.com/f.zip'})!.downloadId, isNull);
     });
   });
 

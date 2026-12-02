@@ -121,6 +121,24 @@ object PasswordStore {
         }
     }
 
+    // ---- Kotlin API (used by the Gecko autocomplete storage delegate); call from a worker thread ----------------
+    class Login(val host: String, val user: String, val pass: String)
+
+    fun savePassword(ctx: Context, host: String, user: String, pass: String): Boolean =
+        handle(ctx.applicationContext, MethodCall("save", mapOf("host" to host, "user" to user, "pass" to pass))) == true
+
+    @Suppress("UNCHECKED_CAST")
+    fun findPasswords(ctx: Context, host: String): List<Login> =
+        (handle(ctx.applicationContext, MethodCall("find", mapOf("host" to host))) as List<Map<String, String>>).map { Login(it["host"]!!, it["user"]!!, it["pass"]!!) }
+
+    fun allPasswords(ctx: Context): List<Login> = synchronized(lock) {
+        val all = load(ctx.applicationContext)
+        (0 until all.length()).map { all.getJSONObject(it) }.map { Login(it.getString("host"), it.getString("user"), it.getString("pass")) }
+    }
+
+    fun deletePassword(ctx: Context, host: String, user: String): Boolean =
+        handle(ctx.applicationContext, MethodCall("delete", mapOf("host" to host, "user" to user))) == true
+
     private fun key(): SecretKey {
         val ks = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         (ks.getKey(ALIAS, null) as? SecretKey)?.let { return it }

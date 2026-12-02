@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
@@ -47,6 +49,7 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
   bool _paused = false;
   bool _muted = false;
   bool _hint = true;
+  Timer? _hintTimer;
 
   @override
   void initState() {
@@ -56,6 +59,9 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
     }
     _index = widget.start.clamp(0, _items.isEmpty ? 0 : _items.length - 1);
     _pc = PageController(initialPage: _index);
+    _hintTimer = Timer(const Duration(milliseconds: 3200), () {
+      if (mounted) setState(() => _hint = false);
+    });
     if (_items.isEmpty) {
       _loadFirst();
     } else {
@@ -70,6 +76,7 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
 
   @override
   void dispose() {
+    _hintTimer?.cancel();
     for (final s in _slots.values) {
       s.token++;
       s.c?.dispose();
@@ -320,7 +327,7 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
             VkButton(label: 'إعادة المحاولة', mode: VkButtonMode.secondary, expand: false, onPressed: _loadFirst),
           ]),
         ),
-        PositionedDirectional(top: top + 10, start: 12, child: _roundButton(VI.arrow_back_rounded, () => Navigator.maybePop(context))),
+        PositionedDirectional(top: top + 6, start: 4, child: _plain(VI.arrow_back_rounded, 'رجوع', () => Navigator.maybePop(context))),
       ]);
     }
     return Stack(children: [
@@ -331,52 +338,59 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
         itemCount: _items.length,
         itemBuilder: (context, i) => _page(context, vk, i),
       ),
-      PositionedDirectional(top: top + 10, start: 12, child: _roundButton(VI.arrow_back_rounded, () => Navigator.maybePop(context))),
+      // soft dark fade at the very top so the white icons stay readable (no bar, no pill)
+      Positioned(
+        left: 0,
+        right: 0,
+        top: 0,
+        height: top + 96,
+        child: const IgnorePointer(
+          child: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x8C000000), Colors.transparent]))),
+        ),
+      ),
+      PositionedDirectional(top: top + 6, start: 4, child: _plain(VI.arrow_back_rounded, 'رجوع', () => Navigator.maybePop(context))),
       PositionedDirectional(
-        top: top + 10,
+        top: top + 6,
         start: 0,
         end: 0,
-        child: IgnorePointer(
-          child: Center(
-            child: Container(
-              height: 30,
-              alignment: Alignment.center,
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.35), borderRadius: BorderRadius.circular(15)),
-              child: const Text('Shorts', style: TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)),
-            ),
-          ),
+        height: 44,
+        child: const IgnorePointer(
+          child: Center(child: Text('Shorts', style: TextStyle(color: Colors.white, fontSize: 15, fontWeight: FontWeight.w800, shadows: [Shadow(color: Color(0x99000000), blurRadius: 6)]))),
         ),
       ),
       PositionedDirectional(
-        top: top + 10,
-        end: 12,
-        child: GestureDetector(
-          onTap: _toggleMute,
-          behavior: HitTestBehavior.opaque,
-          child: Container(
-            height: 30,
-            alignment: Alignment.center,
-            padding: const EdgeInsets.symmetric(horizontal: 11),
-            decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.35), borderRadius: BorderRadius.circular(15)),
-            child: Text(_muted ? 'صامت' : 'الصوت', style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600)),
+        top: top + 6,
+        end: 4,
+        child: Tooltip(
+          message: _muted ? 'تشغيل الصوت' : 'كتم الصوت',
+          child: GestureDetector(
+            onTap: _toggleMute,
+            behavior: HitTestBehavior.opaque,
+            child: SizedBox(width: 44, height: 44, child: Center(child: _shadowed(Icon(_muted ? Icons.volume_off_rounded : Icons.volume_up_rounded, size: 20, color: Colors.white), Icon(_muted ? Icons.volume_off_rounded : Icons.volume_up_rounded, size: 20, color: Colors.black)))),
           ),
         ),
       ),
     ]);
   }
 
-  Widget _roundButton(VIcon icon, VoidCallback onTap) {
+  /// A white glyph with a soft blurred shadow under it (no circle, no card behind it).
+  Widget _shadowed(Widget glyph, Widget dark) {
+    return Stack(alignment: Alignment.center, children: [
+      Opacity(opacity: 0.5, child: ImageFiltered(imageFilter: ImageFilter.blur(sigmaX: 1.6, sigmaY: 1.6), child: dark)),
+      glyph,
+    ]);
+  }
+
+  Widget _plain(VIcon icon, String label, VoidCallback onTap, {double size = 20}) {
     return Tooltip(
-      message: 'رجوع',
+      message: label,
       child: GestureDetector(
         onTap: onTap,
         behavior: HitTestBehavior.opaque,
-        child: Container(
-          width: 30,
-          height: 30,
-          decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.35), shape: BoxShape.circle),
-          child: Ico(icon, size: 15, color: Colors.white),
+        child: SizedBox(
+          width: 44,
+          height: 44,
+          child: Center(child: _shadowed(Ico(icon, size: size, color: Colors.white), Ico(icon, size: size, color: Colors.black))),
         ),
       ),
     );
@@ -392,7 +406,13 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
     return Stack(fit: StackFit.expand, children: [
       const ColoredBox(color: Colors.black),
       // the cover shows at once; the video fades in over it as soon as its first frame is ready
-      Image.network(v.thumbnail, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+      if (c == null || !c.value.isInitialized)
+        ImageFiltered(
+          imageFilter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
+          child: Image.network(v.thumbnail, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+        )
+      else
+        Image.network(v.thumbnail, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
       if (c != null && c.value.isInitialized)
         TweenAnimationBuilder<double>(
           tween: Tween(begin: 0, end: 1),
@@ -405,7 +425,7 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
         ),
       // tap = play / pause
       Positioned.fill(child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: current ? _toggle : null)),
-      if (slot != null && slot.loading) const Center(child: SizedBox(width: 30, height: 30, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))),
+      if (slot != null && slot.loading) const Center(child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))),
       if (slot != null && slot.failed)
         Center(
           child: GestureDetector(
@@ -445,45 +465,50 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
           child: DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Colors.transparent, Color(0xCC000000)]))),
         ),
       ),
-      // side actions: three small, equal, white icons
+      // side actions: icons only (22dp white, soft shadow), bottom-left in RTL, above the progress line
       PositionedDirectional(
-        end: 12,
-        bottom: bottom + 64,
+        end: 10,
+        bottom: bottom + 70,
         child: Column(mainAxisSize: MainAxisSize.min, children: [
           _action(VI.download_rounded, 'تحميل', _download),
-          const SizedBox(height: 12),
+          const SizedBox(height: 18),
           _action(VI.headphones_rounded, 'استماع', _listen),
-          const SizedBox(height: 12),
+          const SizedBox(height: 18),
           _action(VI.share_rounded, 'مشاركة', _share),
         ]),
       ),
       // title + channel
       PositionedDirectional(
         start: 14,
-        end: 66,
+        end: 64,
         bottom: bottom + 24,
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
           if (v.channel.isNotEmpty)
-            Text(v.channel, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700)),
+            Text(v.channel, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 14, fontWeight: FontWeight.w700, shadows: [Shadow(color: Color(0x99000000), blurRadius: 5)])),
           const SizedBox(height: 4),
-          Text(v.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 13.5, height: 1.35)),
+          Text(v.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 13.5, height: 1.35, shadows: [Shadow(color: Color(0x99000000), blurRadius: 5)])),
           if (v.views.isNotEmpty) ...[
             const SizedBox(height: 4),
             Text(v.views, style: const TextStyle(color: Colors.white70, fontSize: 11.5)),
           ],
         ]),
       ),
-      if (current && _hint && i == 0)
+      // first open only: a short centered hint that fades out by itself (never over the title)
+      if (i == 0)
         Positioned(
           left: 0,
           right: 0,
-          bottom: bottom + 14,
+          top: size.height * 0.5 - 18,
           child: IgnorePointer(
-            child: Center(
-              child: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
-                decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.4), borderRadius: BorderRadius.circular(14)),
-                child: const Text('اسحب لأعلى للتالي', style: TextStyle(color: Colors.white, fontSize: 11.5)),
+            child: AnimatedOpacity(
+              opacity: current && _hint ? 1 : 0,
+              duration: const Duration(milliseconds: 400),
+              child: Center(
+                child: Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                  decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.45), borderRadius: BorderRadius.circular(16)),
+                  child: const Text('اسحب لأعلى للتالي', style: TextStyle(color: Colors.white, fontSize: 12)),
+                ),
               ),
             ),
           ),
@@ -495,19 +520,18 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
   }
 
   Widget _action(VIcon icon, String label, VoidCallback onTap) {
+    const shadow = [Shadow(color: Color(0xB3000000), blurRadius: 5)];
     return GestureDetector(
       onTap: onTap,
       behavior: HitTestBehavior.opaque,
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Container(
-          width: 34,
-          height: 34,
-          decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.4), shape: BoxShape.circle),
-          child: Ico(icon, size: 16, color: Colors.white),
-        ),
-        const SizedBox(height: 3),
-        Text(label, style: const TextStyle(color: Colors.white, fontSize: 9.5)),
-      ]),
+      child: SizedBox(
+        width: 48,
+        child: Column(mainAxisSize: MainAxisSize.min, children: [
+          _shadowed(Ico(icon, size: 22, color: Colors.white), Ico(icon, size: 22, color: Colors.black)),
+          const SizedBox(height: 4),
+          Text(label, style: const TextStyle(color: Colors.white, fontSize: 10, shadows: shadow)),
+        ]),
+      ),
     );
   }
 }

@@ -10,7 +10,7 @@ import 'listen.dart';
 
 const _engine = MethodChannel('vidora/engine');
 
-/// "سجل الاستماع": everything listened to as audio, newest first.
+/// "الاستماع": everything listened to as audio, newest first.
 /// Each entry plays again as audio (the stream is looked up again, so an expired link never matters),
 /// plays as video, downloads as a file, opens on YouTube, or is removed.
 class ListenHistoryList extends StatefulWidget {

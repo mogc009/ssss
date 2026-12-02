@@ -387,10 +387,42 @@ class SearchItem {
   }
 }
 
+class StreamQuality {
+  final int height;
+  final bool muxed;
+  const StreamQuality(this.height, this.muxed);
+}
+
+class AudioTrackInfo {
+  final String id, name;
+  final bool isDefault;
+  const AudioTrackInfo(this.id, this.name, this.isDefault);
+}
+
 class PreviewStream {
   final String url;
   final Map<String, String> headers;
-  const PreviewStream(this.url, this.headers);
+  final int height;
+  final List<StreamQuality> qualities;
+  final List<AudioTrackInfo> audioTracks;
+  const PreviewStream(this.url, this.headers, {this.height = 0, this.qualities = const [], this.audioTracks = const []});
+
+  static PreviewStream fromInfo(Map<String, dynamic> r) {
+    final stream = r['stream']?.toString() ?? '';
+    if (stream.isEmpty) throw Exception('مفيش مسار للمعاينة');
+    final ua = r['ua']?.toString() ?? '';
+    final ref = r['referer']?.toString() ?? '';
+    final qs = <StreamQuality>[
+      for (final q in (r['qualities'] as List? ?? const []))
+        if (q is Map) StreamQuality((q['height'] as num?)?.toInt() ?? 0, q['muxed'] == true),
+    ];
+    final ts = <AudioTrackInfo>[
+      for (final t in (r['audioTracks'] as List? ?? const []))
+        if (t is Map) AudioTrackInfo('${t['id'] ?? ''}', '${t['name'] ?? ''}', t['isDefault'] == true),
+    ];
+    return PreviewStream(stream, {if (ua.isNotEmpty) 'User-Agent': ua, if (ref.isNotEmpty) 'Referer': ref},
+        height: (r['height'] as num?)?.toInt() ?? 0, qualities: qs, audioTracks: ts);
+  }
 }
 
 class PlaylistInfo {
@@ -594,11 +626,23 @@ class Engine {
   static Future<PreviewStream> previewStream(String url) async {
     _blockAdultUrl(url);
     final r = (await _m.invokeMapMethod<String, dynamic>('streamInfo', {'url': 'vpreview:$url', 'saver': false})) ?? <String, dynamic>{};
-    final stream = r['stream']?.toString() ?? '';
-    if (stream.isEmpty) throw Exception('مفيش مسار للمعاينة');
-    final ua = r['ua']?.toString() ?? '';
-    final ref = r['referer']?.toString() ?? '';
-    return PreviewStream(stream, {if (ua.isNotEmpty) 'User-Agent': ua, if (ref.isNotEmpty) 'Referer': ref});
+    return PreviewStream.fromInfo(r);
+  }
+
+  /// Fast muxed stream for the watch page at most [maxHeight] tall (0 = automatic), with the quality and
+  /// dubbing options the video offers.
+  static Future<PreviewStream> watchStream(String url, {int maxHeight = 0}) async {
+    _blockAdultUrl(url);
+    final r = (await _m.invokeMapMethod<String, dynamic>('streamInfo', {'url': 'vwatch:$maxHeight:$url', 'saver': false})) ?? <String, dynamic>{};
+    return PreviewStream.fromInfo(r);
+  }
+
+  /// Warms the stream cache for [urls] so they start at once when opened.
+  static Future<void> prefetch(List<String> urls) async {
+    if (urls.isEmpty) return;
+    try {
+      await _m.invokeMethod('player', {'op': 'prefetch', 'urls': urls});
+    } catch (_) {}
   }
 
   static Future<void> download({
@@ -640,12 +684,6 @@ class Engine {
   static Future<bool> openFile(String uri) async => (await _m.invokeMethod<bool>('open', {'uri': uri})) ?? true;
 
   // ---- direct file downloads (anything the browser or a link points to: pdf, zip, apk, docx, images...)
-  static const _web = EventChannel('ibetoo/webdl');
-
-  /// Files the in-app browser pages try to download: {url, userAgent, contentDisposition, mimeType, contentLength, referer}.
-  static Stream<Map<dynamic, dynamic>> get webDownloadEvents =>
-      _web.receiveBroadcastStream().where((e) => e is Map).map((e) => Map<dynamic, dynamic>.from(e as Map));
-
   /// Queues a direct download with resume, retries and progress in the normal downloads list. Returns the row id.
   /// The file name comes from the server (Content-Disposition), then [filename], then the address; a name in the
   /// list is replaced by the real one as soon as the server answers.

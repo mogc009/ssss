@@ -484,7 +484,21 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
 
     /** Picks an audio-only stream for listening without downloading (screen off and background friendly). */
     fun streamInfo(url:String,saver:Boolean):Map<String,Any?> {
-        if(url.startsWith("vpreview:")) return videoPreview(url.removePrefix("vpreview:"))
+        // "vwatch:<maxHeight>:<page>" is the watch page / player: a muxed stream up to that height (0 = best up to 720p)
+        if(url.startsWith("vwatch:")) {
+            val rest=url.removePrefix("vwatch:")
+            val height=rest.substringBefore(':').toIntOrNull() ?: 0
+            val page=rest.substringAfter(':')
+            StreamResolver.videoId(page)?.let { id -> runCatching { return StreamResolver.videoMap(page,id,height) } }
+            return videoPreview(page)
+        }
+        val preview=url.startsWith("vpreview:")
+        val pageUrl=url.removePrefix("vpreview:")
+        // YouTube: answer from the fast player API first (cached, no Python); yt-dlp stays the fallback.
+        StreamResolver.videoId(pageUrl)?.let { id ->
+            runCatching { return if(preview) StreamResolver.videoMap(pageUrl,id,480) else StreamResolver.audioMap(pageUrl,id,saver,null) }
+        }
+        if(preview) return videoPreview(pageUrl)
         ensureInit()
         val raw=freshInfo(url)?.readText() ?: dumpJson(url,false,true)
         var j=JSONObject(raw)
@@ -582,7 +596,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
             // Media captured in the built-in browser: present the same identity and session the page used.
             req.addOption("--referer",referer)
             req.addOption("--user-agent",row.optString("ua").ifEmpty { BROWSER_UA })
-            val cookie=runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }.getOrNull()
+            val cookie=runCatching { GeckoExtensions.cookieHeaderBlocking(url) }.getOrNull()
             if(!cookie.isNullOrBlank()) req.addOption("--add-header","Cookie:$cookie")
         }
         if(itemIndex>0) { req.addOption("--yes-playlist"); req.addOption("--playlist-items",itemIndex.toString()) }
@@ -812,10 +826,10 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
      * A file the page built itself (blob: / data: addresses) arrives in base64 chunks: append=false starts a new one,
      * done=true saves it to Downloads and adds a finished row. Returns that row's id on the last chunk, null before.
      */
-    fun saveBytes(name:String,mime:String,base64:String,append:Boolean,done:Boolean):String? {
+    fun saveBytes(name:String,mime:String,base64:String,append:Boolean,done:Boolean,key:String=""):String? {
         val safe=FileNames.clean(name).ifEmpty { "download" }
         val dir=File(cacheDir,"blobs").apply { mkdirs() }
-        val tmp=File(dir,Integer.toHexString(safe.hashCode())+".part")
+        val tmp=File(dir,Integer.toHexString(safe.hashCode())+(if(key.isEmpty()) "" else "-"+key)+".part")
         if(!append) tmp.delete()
         if(base64.isNotEmpty()) {
             val bytes=android.util.Base64.decode(base64,android.util.Base64.DEFAULT)
@@ -854,7 +868,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
                 connectTimeout=15000; readTimeout=30000; instanceFollowRedirects=false
                 setRequestProperty("User-Agent",BROWSER_UA)
                 if(referer.startsWith("http")) setRequestProperty("Referer",referer)
-                runCatching { android.webkit.CookieManager.getInstance().getCookie(url.toString()) }.getOrNull()?.let { setRequestProperty("Cookie",it) }
+                runCatching { GeckoExtensions.cookieHeaderBlocking(url.toString()) }.getOrNull()?.takeIf { it.isNotBlank() }?.let { setRequestProperty("Cookie",it) }
             }
             if(conn.responseCode !in 300..399) break
             val next=requireNotNull(conn.getHeaderField("Location"))

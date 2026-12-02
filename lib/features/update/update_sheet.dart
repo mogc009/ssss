@@ -18,7 +18,7 @@ Future<void> showUpdateSheet(BuildContext context, UpdateInfo info) {
   );
 }
 
-enum _Phase { idle, downloading, installing, needPermission, failed }
+enum _Phase { idle, downloading, installing, confirm, needPermission, failed }
 
 class _UpdateSheet extends StatefulWidget {
   final UpdateInfo info;
@@ -34,6 +34,7 @@ class _UpdateSheetState extends State<_UpdateSheet> with WidgetsBindingObserver 
   String? _error;
   Timer? _timer;
   bool _installAsked = false;
+  bool _fallbackTried = false;
 
   @override
   void initState() {
@@ -66,8 +67,9 @@ class _UpdateSheetState extends State<_UpdateSheet> with WidgetsBindingObserver 
       } else if (st.state == 'ready') {
         setState(() => _phase = _Phase.installing);
         _install();
-      } else if (st.state == 'installing') {
-        setState(() => _phase = _Phase.installing);
+      } else if (st.state == 'installing' || st.state == 'stalled' || st.state == 'confirm') {
+        _installAsked = true;
+        setState(() => _phase = st.state == 'confirm' ? _Phase.confirm : _Phase.installing);
         _poll();
       }
     } catch (_) {}
@@ -79,6 +81,7 @@ class _UpdateSheetState extends State<_UpdateSheet> with WidgetsBindingObserver 
       _error = null;
       _progress = null;
       _installAsked = false;
+      _fallbackTried = false;
     });
     try {
       await UpdateService.start(widget.info);
@@ -123,6 +126,25 @@ class _UpdateSheetState extends State<_UpdateSheet> with WidgetsBindingObserver 
           });
         }
         break;
+      case 'confirm':
+        if (_phase != _Phase.confirm) setState(() => _phase = _Phase.confirm);
+        break;
+      case 'installing':
+        if (_phase != _Phase.installing) setState(() => _phase = _Phase.installing);
+        break;
+      case 'stalled':
+        // PackageInstaller stayed silent: try the classic installer screen once, then say so plainly.
+        if (!_fallbackTried) {
+          _fallbackTried = true;
+          try {
+            await UpdateService.fallbackInstall();
+          } catch (e) {
+            _fail(rawError(e));
+          }
+        } else {
+          _fail('التثبيت اتأخر ومردّش. اضغط «حاول تاني» أو ثبّت الملف من إشعار التحميل.');
+        }
+        break;
       case 'failed':
         _fail(st.error ?? 'فشل التحديث');
         break;
@@ -148,6 +170,12 @@ class _UpdateSheetState extends State<_UpdateSheet> with WidgetsBindingObserver 
     } catch (e) {
       _fail(rawError(e));
     }
+  }
+
+  Future<void> _openConfirm() async {
+    try {
+      await UpdateService.confirm();
+    } catch (_) {}
   }
 
   void _fail(String message) {
@@ -181,7 +209,7 @@ class _UpdateSheetState extends State<_UpdateSheet> with WidgetsBindingObserver 
     final vk = context.vk;
     final info = widget.info;
     final size = fmtBytes(info.size);
-    final busy = _phase == _Phase.downloading || _phase == _Phase.installing;
+    final busy = _phase == _Phase.downloading || _phase == _Phase.installing || _phase == _Phase.confirm;
     return Container(
       width: double.infinity,
       constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.85),
@@ -244,7 +272,13 @@ class _UpdateSheetState extends State<_UpdateSheet> with WidgetsBindingObserver 
         return Row(children: [
           const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
           const SizedBox(width: Sp.md),
-          Expanded(child: Text('جارٍ التثبيت… لو ظهرت شاشة تأكيد من أندرويد اضغط «تحديث». التطبيق هيتقفل ويفتح لوحده بعد التثبيت.', style: context.tt.bodySmall?.copyWith(color: vk.textSecondary, height: 1.6))),
+          Expanded(child: Text('جارٍ التثبيت… ثواني وهيتقفل التطبيق ويفتح لوحده بعد ما يخلص.', style: context.tt.bodySmall?.copyWith(color: vk.textSecondary, height: 1.6))),
+        ]);
+      case _Phase.confirm:
+        return Row(children: [
+          Ico(VI.system_update_rounded, color: vk.accent, size: 20),
+          const SizedBox(width: Sp.md),
+          Expanded(child: Text('أندرويد محتاج تأكيدك مرة واحدة. اضغط «فتح شاشة التأكيد» وبعدها «تحديث»، والتطبيق هيفتح لوحده.', style: context.tt.bodySmall?.copyWith(color: vk.textSecondary, height: 1.6))),
         ]);
       case _Phase.needPermission:
         return Text('اسمح لـ ibetoo بتثبيت التطبيقات من صفحة الإعدادات اللي اتفتحت، وبعدين ارجع هنا وهيكمّل لوحده.', style: context.tt.bodySmall?.copyWith(color: vk.textSecondary, height: 1.6));
@@ -269,6 +303,8 @@ class _UpdateSheetState extends State<_UpdateSheet> with WidgetsBindingObserver 
         return VkButton(label: 'إلغاء التنزيل', mode: VkButtonMode.secondary, onPressed: _cancel);
       case _Phase.installing:
         return VkButton(label: 'إغلاق (التثبيت مكمّل)', mode: VkButtonMode.secondary, onPressed: () => Navigator.pop(context));
+      case _Phase.confirm:
+        return VkButton(label: 'فتح شاشة التأكيد', icon: VI.system_update_rounded, onPressed: _openConfirm);
       case _Phase.needPermission:
         return VkButton(label: 'فتح الإعدادات مرة تانية', onPressed: _install);
       case _Phase.failed:

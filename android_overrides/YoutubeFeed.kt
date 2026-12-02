@@ -1,7 +1,6 @@
 package com.vidora.vidora
 
 import android.content.Context
-import android.webkit.CookieManager
 import org.json.JSONArray
 import org.json.JSONObject
 import java.net.HttpURLConnection
@@ -23,17 +22,13 @@ object YoutubeFeed {
     private fun cookieValue(cookies: String, name: String): String? =
         cookies.split(";").map { it.trim() }.firstOrNull { it.startsWith("$name=") }?.substringAfter("=")
 
-    /** Copies the cookies of the sign-in page (WebView store) into private prefs. True when signed in. */
-    fun saveCookies(ctx: Context): Boolean {
-        val cm = CookieManager.getInstance()
+    /** Stores the Cookie header read from the browser (Gecko) sign-in page into private prefs. True when signed in. */
+    fun saveCookieHeader(ctx: Context, header: String): Boolean {
         val merged = LinkedHashMap<String, String>()
-        for (site in listOf("https://www.youtube.com", "https://accounts.google.com", "https://www.google.com", "https://m.youtube.com")) {
-            val raw = cm.getCookie(site) ?: continue
-            for (part in raw.split(";")) {
-                val p = part.trim()
-                val i = p.indexOf('=')
-                if (i > 0) merged[p.substring(0, i)] = p.substring(i + 1)
-            }
+        for (part in header.split(";")) {
+            val p = part.trim()
+            val i = p.indexOf('=')
+            if (i > 0) merged[p.substring(0, i)] = p.substring(i + 1)
         }
         val signed = merged.containsKey("SAPISID") || merged.containsKey("__Secure-3PAPISID")
         if (signed) prefs(ctx).edit().putString("cookies", merged.entries.joinToString("; ") { it.key + "=" + it.value }).apply()
@@ -44,10 +39,7 @@ object YoutubeFeed {
 
     fun signOut(ctx: Context) {
         prefs(ctx).edit().clear().apply()
-        runCatching {
-            CookieManager.getInstance().removeAllCookies(null)
-            CookieManager.getInstance().flush()
-        }
+        runCatching { GeckoExtensions.removeCookies(listOf("google.com", "youtube.com", "accounts.google.com")) }
     }
 
     private fun sapisidHash(cookies: String): String? {

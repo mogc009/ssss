@@ -134,6 +134,11 @@ class UpdateService {
 
   static Future<void> start(UpdateInfo i) => channel.invokeMethod('updateStart', {'url': i.url, 'size': i.size, 'sha': i.sha256});
   static Future<void> cancel() => channel.invokeMethod('updateCancel');
+  /// Opens Android's own confirm screen when the install is waiting for a tap.
+  static Future<bool> confirm() async => (await channel.invokeMethod<bool>('updateConfirm')) ?? false;
+  /// The classic installer screen, used when the silent PackageInstaller path stays quiet.
+  static Future<void> fallbackInstall() => channel.invokeMethod('updateFallback');
+  static Future<void> reset() => channel.invokeMethod('updateReset');
   static Future<String> install() async => (await channel.invokeMethod<String>('updateInstall')) ?? 'ok';
 
   static Future<NativeUpdateStatus> status() async {
@@ -143,6 +148,7 @@ class UpdateService {
       done: (m['done'] as num?)?.toInt() ?? 0,
       total: (m['total'] as num?)?.toInt() ?? 0,
       error: m['error']?.toString(),
+      confirm: m['confirm'] == true,
     );
   }
 }
@@ -152,6 +158,7 @@ class NativeUpdateStatus {
   final int done;
   final int total;
   final String? error;
-  const NativeUpdateStatus({required this.state, required this.done, required this.total, this.error});
+  final bool confirm;
+  const NativeUpdateStatus({required this.state, required this.done, required this.total, this.error, this.confirm = false});
   double? get fraction => total > 0 ? (done / total).clamp(0.0, 1.0).toDouble() : null;
 }

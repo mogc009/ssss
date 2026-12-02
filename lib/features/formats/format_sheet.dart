@@ -307,7 +307,8 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
       }
 
       final DownloadOption opt;
-      if (info == null) {
+      if (info == null || info.options.isEmpty) {
+        // No quality list (some TikTok / short-video pages): download with the saved quality.
         opt = DownloadOption.forQuality(s.quality);
       } else {
         opt = info.options[_selected.clamp(0, info.options.length - 1)];
@@ -326,7 +327,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
         subs: _subs,
       );
       if (widget.replaceId != null) await n.forget(widget.replaceId!);
-      if (id != null && info == null) {
+      if (id != null && (info == null || info.options.isEmpty)) {
         // Download started before analysis finished: fix title/thumbnail once known.
         Engine.info(widget.url).then((i) => n.retitle(id, i.title, i.thumbnail), onError: (Object _) {});
       }
@@ -577,6 +578,24 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
   List<Widget> _optionsView(MediaInfo info) {
     final vk = context.vk;
     final o = info.options;
+    if (o.isEmpty) {
+      // The analysis found no separate qualities: say so and let the person download with the saved one.
+      return [
+        Padding(
+          padding: const EdgeInsets.symmetric(vertical: Sp.lg),
+          child: Row(children: [
+            Ico(VI.info_outline_rounded, color: vk.warning, size: 20),
+            const SizedBox(width: Sp.sm),
+            Expanded(child: Text('مفيش جودات ظاهرة للفيديو ده. هيتحمّل بالجودة المفضلة عندك.', style: context.tt.bodyMedium)),
+            TextButton(onPressed: () => setState(() {
+              _loaded = null;
+              _error = null;
+              _startLoad(refresh: true);
+            }), child: const Text('إعادة التحليل')),
+          ]),
+        ),
+      ];
+    }
     final hasSizes = o.any((x) => !x.audio && x.bytes != null);
     final audioIdx = [for (var i = 0; i < o.length; i++) if (o[i].audio) i];
     final videoIdx = [for (var i = 0; i < o.length; i++) if (!o[i].audio) i];
@@ -795,7 +814,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
     } else if (info != null && _selected >= 0 && _selected < info.options.length) {
       final o = info.options[_selected];
       label = o.bytes == null ? 'تحميل · ${o.label}' : 'تحميل · ${o.label} · ${fmtBytes(o.bytes)}';
-    } else if (info == null) {
+    } else if (info == null || info.options.isEmpty) {
       label = 'تحميل بالجودة المفضلة';
     }
     if (_at != null) label = 'جدولة · ${fmtClock(_at!)}';

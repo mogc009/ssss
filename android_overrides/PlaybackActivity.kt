@@ -85,7 +85,20 @@ private class GlyphDrawable(private val kind: Int) : Drawable() {
         val w = b.width().toFloat()
         val h = b.height().toFloat()
         paint.color = glyphColor
-        if (kind == 0) {
+        if (kind == 2) {
+            // gear: eight teeth around a ring
+            paint.style = Paint.Style.STROKE
+            paint.strokeWidth = w / 11f
+            val cx = b.left + w / 2f
+            val cy = b.top + h / 2f
+            c.drawCircle(cx, cy, w * 0.2f, paint)
+            for (i in 0 until 8) {
+                val a = Math.toRadians(i * 45.0)
+                val cs = Math.cos(a).toFloat()
+                val sn = Math.sin(a).toFloat()
+                c.drawLine(cx + cs * w * 0.31f, cy + sn * w * 0.31f, cx + cs * w * 0.43f, cy + sn * w * 0.43f, paint)
+            }
+        } else if (kind == 0) {
             paint.style = Paint.Style.FILL
             for (f in floatArrayOf(0.2f, 0.5f, 0.8f)) c.drawCircle(b.left + w * 0.5f, b.top + h * f, w * 0.085f, paint)
         } else {
@@ -134,6 +147,7 @@ class PlaybackActivity : Activity() {
     private lateinit var spinner: ProgressBar
     private lateinit var unlockButton: ImageView
     private lateinit var ccButton: ImageView
+    private lateinit var gearButton: ImageView
     private lateinit var stage: FrameLayout
     private lateinit var listPanel: LinearLayout
     private lateinit var queueList: ListView
@@ -267,31 +281,33 @@ class PlaybackActivity : Activity() {
 
         // top: back, title, subtitles, background audio, more
         val top = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; setPadding(dp(12), dp(10), dp(12), 0) }
-        top.addView(icon(R.drawable.ib_back, "رجوع") { finish() })
+        top.addView(icon(R.drawable.ib_back, "رجوع", 30, 8) { finish() })
         titleView = label(14f, true).apply {
             maxLines = 1
             ellipsize = TextUtils.TruncateAt.END
             textDirection = View.TEXT_DIRECTION_FIRST_STRONG
         }
         top.addView(titleView, LinearLayout.LayoutParams(0, -2, 1f).apply { marginStart = dp(10); marginEnd = dp(10) })
-        ccButton = icon(R.drawable.ib_cc, "الترجمة") { showSubtitlePanel() }
+        ccButton = icon(R.drawable.ib_cc, "الترجمة", 30, 7) { showSubtitlePanel() }
         top.addView(ccButton)
-        top.addView(gap(icon(R.drawable.ib_headphones, "تشغيل كصوت في الخلفية") {
+        gearButton = icon(0, "الجودة واللغة الصوتية", 30, 7) { showQualityPanel() }.apply { setImageDrawable(GlyphDrawable(2)) }
+        top.addView(gap(gearButton, 8))
+        top.addView(gap(icon(R.drawable.ib_headphones, "تشغيل كصوت في الخلفية", 30, 7) {
             setVideoEnabled(false)
             Toast.makeText(this, "الصوت مستمر في الخلفية. تحكم من الإشعار أو شاشة القفل", Toast.LENGTH_SHORT).show()
             moveTaskToBack(true)
         }, 8))
-        moreButton = icon(0, "المزيد") { showMore(moreButton) }.apply { setImageDrawable(GlyphDrawable(0)) }
+        moreButton = icon(0, "المزيد", 30, 7) { showMore(moreButton) }.apply { setImageDrawable(GlyphDrawable(0)) }
         top.addView(gap(moreButton, 8))
         layer.addView(top, FrameLayout.LayoutParams(-1, -2, Gravity.TOP))
 
-        // centre: back 10 s, previous, one 58dp white play button, next, forward 10 s
+        // centre: back 10 s, previous, one 46dp white play button, next, forward 10 s
         val center = LinearLayout(this).apply { gravity = Gravity.CENTER }
-        replayButton = icon(R.drawable.ib_replay, "رجوع 10 ثواني", 40, 11) { seekBy(-10000); showHud("« 10 ثواني") }
-        prevButton = icon(R.drawable.ib_prev, "السابق", 40, 11) { controller?.seekToPrevious() }
-        nextButton = icon(R.drawable.ib_next, "التالي", 40, 11) { controller?.seekToNextMediaItem() }
-        forwardButton = icon(R.drawable.ib_forward, "تقدم 10 ثواني", 40, 11) { seekBy(10000); showHud("10 ثواني »") }
-        playButton = icon(R.drawable.ib_play, "تشغيل", 58, 17) { togglePlay() }.apply {
+        replayButton = icon(R.drawable.ib_replay, "رجوع 10 ثواني", 32, 8) { seekBy(-10000); showHud("« 10 ثواني") }
+        prevButton = icon(R.drawable.ib_prev, "السابق", 32, 9) { controller?.seekToPrevious() }
+        nextButton = icon(R.drawable.ib_next, "التالي", 32, 9) { controller?.seekToNextMediaItem() }
+        forwardButton = icon(R.drawable.ib_forward, "تقدم 10 ثواني", 32, 8) { seekBy(10000); showHud("10 ثواني »") }
+        playButton = icon(R.drawable.ib_play, "تشغيل", 46, 13) { togglePlay() }.apply {
             imageTintList = ColorStateList.valueOf(INK)
             background = RippleDrawable(ColorStateList.valueOf(0x33000000), circle(Color.WHITE), null)
         }
@@ -331,13 +347,13 @@ class PlaybackActivity : Activity() {
         bottom.addView(seekRow, LinearLayout.LayoutParams(-1, -2))
 
         val actions = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_LTR }
-        actions.addView(icon(R.drawable.ib_lock, "قفل الشاشة") { setLocked(true) })
-        actions.addView(gap(icon(R.drawable.ib_rotate, "تدوير الشاشة") {
+        actions.addView(icon(R.drawable.ib_lock, "قفل الشاشة", 30, 7) { setLocked(true) })
+        actions.addView(gap(icon(R.drawable.ib_rotate, "تدوير الشاشة", 30, 7) {
             requestedOrientation = if (resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE)
                 ActivityInfo.SCREEN_ORIENTATION_SENSOR_PORTRAIT else ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
         }, 10))
         if (packageManager.hasSystemFeature("android.software.picture_in_picture")) {
-            actions.addView(gap(icon(R.drawable.ib_pip, "نافذة عائمة") { enterPip() }, 10))
+            actions.addView(gap(icon(R.drawable.ib_pip, "نافذة عائمة", 30, 7) { enterPip() }, 10))
         }
         actions.addView(View(this), LinearLayout.LayoutParams(0, 1, 1f))
         speedView = label(12f, true).apply {
@@ -350,9 +366,9 @@ class PlaybackActivity : Activity() {
             setOnClickListener { cycleSpeed(); scheduleHide() }
         }
         actions.addView(speedView, LinearLayout.LayoutParams(-2, dp(34)))
-        actions.addView(gap(icon(R.drawable.ib_aspect, "مقاس الصورة") { cycleResize() }, 10))
+        actions.addView(gap(icon(R.drawable.ib_aspect, "مقاس الصورة", 30, 7) { cycleResize() }, 10))
         queueGlyph = GlyphDrawable(1)
-        queueButton = icon(0, "قائمة التشغيل") { toggleQueuePanel() }.apply { setImageDrawable(queueGlyph) }
+        queueButton = icon(0, "قائمة التشغيل", 30, 7) { toggleQueuePanel() }.apply { setImageDrawable(queueGlyph) }
         actions.addView(gap(queueButton, 10))
         bottom.addView(actions, LinearLayout.LayoutParams(-1, -2))
         layer.addView(bottom, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM))
@@ -766,7 +782,7 @@ class PlaybackActivity : Activity() {
         p.pause()
         val page = item.mediaId
         Thread {
-            val result = runCatching { DownloadRuntime.get(applicationContext).streamInfo("vpreview:$page", false) }
+            val result = runCatching { DownloadRuntime.get(applicationContext).streamInfo("vwatch:${QualityControl.savedHeight(this@PlaybackActivity)}:$page", false) }
             runOnUiThread {
                 resolving.remove(page)
                 val c = controller
@@ -781,10 +797,10 @@ class PlaybackActivity : Activity() {
                     return@runOnUiThread
                 }
                 val old = c.getMediaItemAt(index)
-                val meta = old.mediaMetadata.buildUpon().apply {
+                val baseMeta = old.mediaMetadata.buildUpon().apply {
                     if (old.mediaMetadata.title.isNullOrBlank()) setTitle(info?.get("title")?.toString())
                 }.setExtras(Bundle()).build()
-                val fresh = MediaItem.Builder().setMediaId(page).setUri(stream).setMediaMetadata(meta).build()
+                val fresh = StreamResolver.item(page, info, baseMeta, "video")
                 val wasCurrent = index == c.currentMediaItemIndex
                 c.replaceMediaItem(index, fresh)
                 if (wasCurrent) { c.prepare(); c.play() }
@@ -1214,7 +1230,76 @@ class PlaybackActivity : Activity() {
         subPanel.visibility = View.VISIBLE
     }
 
+    private var qualityToken = 0
+
+    /** Quality + dubbing language sheet for YouTube videos; other items just say it is not available. */
+    private fun showQualityPanel() {
+        val p = controller ?: return
+        val page = p.currentMediaItem?.mediaId ?: return
+        hideSubtitlePanel(false)
+        handler.removeCallbacks(autoHide)
+        val token = ++qualityToken
+        val box = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(8), dp(20), dp(20))
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+        }
+        val head = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
+        head.addView(TextView(this).apply {
+            text = "الجودة والصوت"
+            setTextColor(Color.WHITE); textSize = 17f; typeface = Typeface.DEFAULT_BOLD
+        }, LinearLayout.LayoutParams(0, -2, 1f))
+        head.addView(icon(R.drawable.ib_close, "إغلاق", 36, 9) { hideSubtitlePanel() })
+        box.addView(head)
+        val body = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
+        body.addView(TextView(this).apply {
+            text = "بجهز الخيارات…"; setTextColor(0x99FFFFFF.toInt()); textSize = 12f; setPadding(0, dp(12), 0, 0)
+        })
+        box.addView(body)
+        subPanel.removeAllViews(); subPanel.addView(box)
+        subScrim.visibility = View.VISIBLE; subPanel.visibility = View.VISIBLE
+        Thread {
+            val opts = runCatching { QualityControl.load(page) }.getOrNull()
+            runOnUiThread {
+                if (isDestroyed || token != qualityToken || subPanel.visibility != View.VISIBLE) return@runOnUiThread
+                body.removeAllViews()
+                if (opts == null) {
+                    body.addView(TextView(this).apply {
+                        text = "الجودة واللغة متاحة لفيديوهات يوتيوب فقط."
+                        setTextColor(0x99FFFFFF.toInt()); textSize = 12f; setPadding(0, dp(12), 0, 0)
+                    })
+                    return@runOnUiThread
+                }
+                val curTrack = p.currentMediaItem?.mediaMetadata?.extras?.getString("track").orEmpty()
+                val saved = QualityControl.savedHeight(this)
+                fun choose(h: Int, t: String?) {
+                    QualityControl.saveHeight(this, h)
+                    controller?.let { QualityControl.apply(it, page, opts, h, t ?: curTrack) }
+                    hideSubtitlePanel()
+                    showHud(if (h == 0) "جودة تلقائية" else h.toString() + "p")
+                }
+                val pills = ArrayList<View>()
+                pills.add(pill("تلقائي", saved == 0) { choose(0, null) })
+                opts.heights.sortedByDescending { it.first }.forEach { (h, _) ->
+                    pills.add(pill(h.toString() + "p" + if (h >= 1080) " HD" else "", saved == h) { choose(h, null) })
+                }
+                body.addView(heading("الجودة"))
+                body.addView(pillRow(*pills.toTypedArray()))
+                if (opts.tracks.isNotEmpty()) {
+                    val defaultId = opts.tracks.firstOrNull { it.trackDefault }?.trackId ?: opts.tracks.first().trackId
+                    val tp = opts.tracks.map { t ->
+                        val on = (curTrack.ifEmpty { defaultId }) == t.trackId
+                        pill(t.trackName.ifBlank { t.trackId }, on) { choose(saved, t.trackId) }
+                    }
+                    body.addView(heading("الدبلجة / لغة الصوت"))
+                    body.addView(pillRow(*tp.toTypedArray()))
+                }
+            }
+        }.start()
+    }
+
     private fun hideSubtitlePanel(reschedule: Boolean = true) {
+        qualityToken++
         subScrim.visibility = View.GONE
         subPanel.visibility = View.GONE
         if (reschedule) scheduleHide()

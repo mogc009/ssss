@@ -22,7 +22,7 @@ Future<Map<String, dynamic>?> startListening(String url, {bool saver = false, bo
   final info = await Engine.streamInfo(clean, saver: saver).timeout(const Duration(seconds: 90),
       onTimeout: () => throw Exception('التجهيز أخذ وقت طويل. اتأكد من النت وجرب تاني'));
   if (stillWanted != null && !stillWanted()) return null;
-  await _engine.invokeMethod('player', {'op': 'playStream', ...info, 'page': clean});
+  await _engine.invokeMethod('player', {'op': 'playStream', ...info, 'page': clean, 'saver': saver});
   ListenHistory.record(
     url: clean,
     title: info['title']?.toString() ?? '',

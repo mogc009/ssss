@@ -53,6 +53,12 @@ class PlayerSnapshot {
         error: (m['error'] ?? '').toString(),
       );
 
+  PlayerSnapshot withPlaying(bool v) => PlayerSnapshot(
+        active: active, playing: v, buffering: buffering, hasNext: hasNext, hasPrev: hasPrev, shuffle: shuffle,
+        uri: uri, title: title, pos: pos, dur: dur, index: index, count: count, repeat: repeat, sleepLeft: sleepLeft,
+        speed: speed, stream: stream, art: art, artist: artist, error: error,
+      );
+
   double get progress => dur <= 0 ? 0 : (pos / dur).clamp(0.0, 1.0).toDouble();
 
   @override
@@ -101,8 +107,8 @@ class PlayerNotifier extends StateNotifier<PlayerSnapshot> with WidgetsBindingOb
 
   void _start() {
     _timer?.cancel();
-    _timer = Timer.periodic(const Duration(milliseconds: 500), (t) {
-      // Nothing loaded: look only every second and a half.
+    _timer = Timer.periodic(const Duration(milliseconds: 400), (t) {
+      // Nothing loaded: look only every 1.2 seconds.
       if (state.active || t.tick % 3 == 0) refresh();
     });
     refresh();
@@ -132,6 +138,13 @@ class PlayerNotifier extends StateNotifier<PlayerSnapshot> with WidgetsBindingOb
     }
   }
 
+  Future<void> _opQuick(String op) async {
+    try {
+      await _ch.invokeMethod('player', {'op': op});
+    } catch (_) {}
+    unawaited(refresh());
+  }
+
   Future<void> _op(String op, [Map<String, Object?> args = const {}]) async {
     try {
       await _ch.invokeMethod('player', {'op': op, ...args});
@@ -139,7 +152,11 @@ class PlayerNotifier extends StateNotifier<PlayerSnapshot> with WidgetsBindingOb
     await refresh();
   }
 
-  Future<void> toggle() => _op('toggle');
+  /// Flips the play/pause icon at once; the native side confirms on the next poll.
+  Future<void> toggle() {
+    if (state.active) state = state.withPlaying(!state.playing);
+    return _opQuick('toggle');
+  }
   Future<void> next() => _op('next');
   Future<void> prev() => _op('prev');
   Future<void> seek(int ms) => _op('seek', {'ms': ms});

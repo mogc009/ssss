@@ -74,54 +74,11 @@ object YoutubeChannelNative {
         }
     }
 
-    private data class Client(val name: String, val id: String, val version: String, val ua: String, val extra: JSONObject)
-
-    private val PLAYER_CLIENTS = listOf(
-        Client("ANDROID", "3", "19.44.38", ANDROID_UA,
-            JSONObject().put("androidSdkVersion", 34).put("osName", "Android").put("osVersion", "14")),
-        Client("IOS", "5", "19.45.4", IOS_UA,
-            JSONObject().put("deviceMake", "Apple").put("deviceModel", "iPhone16,2").put("osName", "iPhone").put("osVersion", "18.1.0.22B83"))
-    )
-
     /**
      * A playable muxed (audio + video) https stream for [videoId], at most 720p, taken from YouTube's own
-     * player API: no Python start-up, so it answers in a fraction of a second. Throws when no client gives one
-     * (the Dart side then falls back to the yt-dlp based preview).
+     * player API through [StreamResolver] (cached, several clients, no Python start-up). Throws when no client
+     * gives one (the Dart side then falls back to the yt-dlp based preview).
      */
-    fun playerStream(ctx: Context, videoId: String): Map<String, Any?> {
-        var last: Throwable? = null
-        for (c in PLAYER_CLIENTS) {
-            try {
-                val client = JSONObject().put("clientName", c.name).put("clientVersion", c.version).put("hl", "en").put("gl", "US")
-                val keys = c.extra.keys()
-                while (keys.hasNext()) { val k = keys.next(); client.put(k, c.extra.get(k)) }
-                val body = JSONObject().put("videoId", videoId).put("contentCheckOk", true).put("racyCheckOk", true)
-                    .put("context", JSONObject().put("client", client))
-                val root = JSONObject(send(ctx, "player", body, false, c.ua, c.id, c.version, 10000))
-                val status = root.optJSONObject("playabilityStatus")?.optString("status")
-                check(status == "OK") { "playability $status" }
-                val formats = root.optJSONObject("streamingData")?.optJSONArray("formats") ?: JSONArray()
-                var best: JSONObject? = null
-                for (i in 0 until formats.length()) {
-                    val f = formats.optJSONObject(i) ?: continue
-                    val url = f.optString("url")
-                    if (!url.startsWith("https://")) continue // ciphered formats carry no direct url
-                    if (!f.optString("mimeType").startsWith("video/mp4")) continue
-                    if (f.optString("audioQuality").isEmpty()) continue
-                    val h = f.optInt("height", 0)
-                    if (h > 720) continue
-                    if (best == null || h > best.optInt("height", 0)) best = f
-                }
-                val chosen = checkNotNull(best) { "no direct stream" }
-                return mapOf(
-                    "stream" to chosen.getString("url"), "ua" to c.ua, "referer" to "",
-                    "width" to chosen.optInt("width", 0), "height" to chosen.optInt("height", 0),
-                    "duration" to (root.optJSONObject("videoDetails")?.optString("lengthSeconds")?.toIntOrNull() ?: 0)
-                )
-            } catch (e: Throwable) {
-                last = e
-            }
-        }
-        throw IllegalStateException(last?.message ?: "no stream")
-    }
+    fun playerStream(ctx: Context, videoId: String): Map<String, Any?> =
+        StreamResolver.videoMap("https://www.youtube.com/watch?v=$videoId", videoId, 720)
 }

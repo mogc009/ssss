@@ -243,7 +243,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               )
             : const SizedBox(width: double.infinity),
       ),
-      VkTabs(labels: const ['الكل', 'فيديو', 'موسيقى', 'سجل الاستماع'], index: _tab, onChanged: (i) => setState(() => _tab = i)),
+      VkTabs(labels: const ['الكل', 'فيديو', 'موسيقى', 'الاستماع'], index: _tab, onChanged: (i) => setState(() => _tab = i)),
       SizedBox(
         height: 52,
         child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: Sp.lg, vertical: Sp.sm), children: [

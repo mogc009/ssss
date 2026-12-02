@@ -1,35 +1,34 @@
-import '../../core/safety/adult_shield_script.dart';
-import '../../core/safety/adult_guard.dart';
-import '../../core/icons/vk_icons.dart';
 import 'dart:async';
-import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:webview_flutter/webview_flutter.dart';
 import '../../core/engine/engine.dart';
 import '../../core/engine/links.dart';
-import '../../core/engine/passwords.dart';
+import '../../core/icons/vk_icons.dart';
+import '../../core/theme/icon_sizes.dart';
+import '../../core/safety/adult_guard.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../../core/widgets/effects.dart';
-import 'adblock/ad_block.dart';
+import '../formats/format_sheet.dart';
 import '../settings/passwords_screen.dart';
-import 'blob_script.dart';
+import '../settings/settings_screen.dart';
 import 'browser_home.dart';
 import 'browser_library_screen.dart';
-import 'browser_ua.dart';
+import 'browser_logic.dart';
+import 'browser_parts.dart';
 import 'browser_store.dart';
 import 'detected_sheet.dart';
 import 'file_detect.dart';
 import 'file_download_flow.dart';
-import 'password_flow.dart';
-import 'password_js.dart';
+import 'gecko/gecko_engine.dart';
+import 'gecko/gecko_prefs.dart';
+import 'gecko/gecko_scripts.dart' show kChannelTiktok;
+import 'gecko/gecko_view.dart';
 import 'sniffer.dart';
 import 'site_profiles.dart';
 import 'yt_route.dart';
 
-/// Hides every scroll bar inside web pages; scrolling by touch is unchanged.
-const String kHideScrollbarsScript = '''(function(){try{if(document.getElementById('ib-noscroll'))return;var s=document.createElement('style');s.id='ib-noscroll';s.textContent='html,body,*{scrollbar-width:none!important;-ms-overflow-style:none!important}*::-webkit-scrollbar{display:none!important;width:0!important;height:0!important}';(document.head||document.documentElement).appendChild(s);}catch(e){}})();''';
+export 'browser_logic.dart' show kGoogleAccountUrl;
 
 class SiteShortcut {
   final String id, name, url;
@@ -95,192 +94,92 @@ class BrowserScreen extends StatefulWidget {
   final VoidCallback? onClose;
   final bool active; // only the visible tab reacts to scrolling and shows the floating arrow
   final String? initialUrl;
+  final bool isPrivate; // a private tab keeps no history and no cookies after it closes
   final int tabCount;
   final VoidCallback? onTabs;
-  final VoidCallback? onNewTab;
+  final void Function(String? url, {bool isPrivate})? onNewTab;
   final void Function(String title, String? url)? onInfo;
-  const BrowserScreen({super.key, this.onClose, this.active = true, this.initialUrl, this.tabCount = 1, this.onTabs, this.onNewTab, this.onInfo});
+  const BrowserScreen({
+    super.key,
+    this.onClose,
+    this.active = true,
+    this.initialUrl,
+    this.isPrivate = false,
+    this.tabCount = 1,
+    this.onTabs,
+    this.onNewTab,
+    this.onInfo,
+  });
   @override
   State<BrowserScreen> createState() => BrowserScreenState();
 }
 
 class BrowserScreenState extends State<BrowserScreen> {
-  static const _mobileUa = kChromeMobileUa; // same Chrome identity as the Google sign-in page
-  static const _desktopUa = kChromeDesktopUa;
-  late final WebViewController _wc;
   final _store = BrowserStore();
-  final _guard = AdGuard(); // ad blocker: touch tracking and the blocked counter for this tab
   final _addr = TextEditingController();
   final _focus = FocusNode();
-  // Progress changes many times per page: it repaints only the bar, not the whole browser.
-  final _progress = ValueNotifier<int>(0);
   final _media = <String, SniffedMedia>{};
+  GeckoTab? _tab;
+  StreamSubscription<GeckoEvent>? _sub;
   String? _url; // null = browser home
   String _title = '';
-  String? _failed;
-  bool _loading = false;
+  String? _wanted; // address waiting for the engine and the tab
+  bool _creating = false;
   bool _hasVideo = false;
+  bool _find = false;
+  bool _full = false;
   String? _siteVideo; // real page address of the video on a known site (TikTok, Facebook, X ...)
   Timer? _probeTimer;
   bool _probing = false;
-  bool _canForward = false;
-  bool _sslBad = false; // certificate rejected for the current page: never show the secure lock
   Offset _fab = const Offset(16, 20); // distance from the end and bottom edges
-  DateTime _lastMainNav = DateTime.fromMillisecondsSinceEpoch(0);
-  DateTime _lastBlockToast = DateTime.fromMillisecondsSinceEpoch(0);
-  StreamSubscription<dynamic>? _dlSub; // downloads the page asks for (pdf, zip, apk ...)
+  String? _lastRouteUrl;
+  DateTime _lastRouteAt = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastLongPress = DateTime.fromMillisecondsSinceEpoch(0);
   static String? _lastDlUrl; // shared by all tabs so one download never opens two sheets
   static DateTime _lastDlAt = DateTime.fromMillisecondsSinceEpoch(0);
-  late final BlobReceiver _blob = BlobReceiver(
-    onDone: (n) => _toast('اتحفظ الملف: $n ✅'),
-    onError: (m) => _toast('تعذر حفظ الملف: $m'),
-  );
-  List<LoginChoice>? _logins; // saved logins for the page on screen (the "تعبئة" chip)
-  bool _pwPrompting = false;
 
-  String get _ua => _store.desktop ? _desktopUa : _mobileUa;
+  GeckoEngine get _gecko => GeckoEngine.I;
+  String get _ua => _gecko.userAgent(desktop: _tab?.desktop.value ?? _store.desktop);
 
   @override
   void initState() {
     super.initState();
-    _wc = WebViewController()
-      ..setJavaScriptMode(JavaScriptMode.unrestricted)
-      ..setBackgroundColor(Colors.white)
-      ..setUserAgent(_mobileUa)
-      ..addJavaScriptChannel('IbetooBridge', onMessageReceived: (m) => _onPageMessage(m.message))
-      ..addJavaScriptChannel(kBlobChannel, onMessageReceived: (m) => _blob.handle(m.message))
-      ..setNavigationDelegate(NavigationDelegate(
-        onProgress: (p) {
-          if (!mounted) return;
-          _progress.value = p;
-          if (p >= 10 && p < 30) {
-            _cleanYoutube();
-            _blockAds();
-            if (isTiktokUrl(_url)) _wc.runJavaScript(kTiktokScript).catchError((Object _) {});
-          }
-          if (p >= 40 && p < 55) _inject();
-        },
-        onSslAuthError: (SslAuthError e) {
-          // Invalid certificate: refuse the connection and say so honestly.
-          e.cancel();
-          if (!mounted) return;
-          setState(() {
-            _sslBad = true;
-            _loading = false;
-            _failed = 'شهادة الأمان للموقع غير صالحة، تم إيقاف الاتصال لحمايتك.';
-          });
-        },
-        onPageStarted: (u) {
-          if (!mounted) return;
-          if (AdultGuard.isAdultUrl(u)) {
-            AdultGuard.warn();
-            _wc.loadRequest(Uri.parse('about:blank'));
-            return;
-          }
-          setState(() {
-            _loading = true;
-            _failed = null;
-            if (u != _url) {
-              _sslBad = false;
-              _guard.newPage();
-            }
-          });
-          chromeHidden.value = false;
-          _onUrl(u);
-          _cleanYoutube();
-          _blockAds(u);
-        },
-        onPageFinished: (u) async {
-          if (!mounted) return;
-          setState(() => _loading = false);
-          _onUrl(u);
-          _cleanYoutube();
-          _blockAds(u);
-          _inject();
-          _probeSiteVideo();
-          final title = await _wc.getTitle() ?? '';
-          final forward = await _wc.canGoForward();
-          if (!mounted) return;
-          setState(() {
-            _title = title;
-            _canForward = forward;
-          });
-          _report();
-          if (u.startsWith('http')) _store.visit(u, title);
-        },
-        onUrlChange: (c) {
-          final u = c.url;
-          if (u != null) _onUrl(u);
-        },
-        onWebResourceError: (e) {
-          if (mounted && e.isForMainFrame == true) {
-            if (_recoverFromRedirect(e)) return;
-            setState(() {
-              if (e.errorType == WebResourceErrorType.failedSslHandshake) _sslBad = true;
-              _failed = e.description;
-              _loading = false;
-            });
-          }
-        },
-        onNavigationRequest: (r) {
-          final uri = Uri.tryParse(r.url);
-          if (uri == null) return NavigationDecision.prevent;
-          if (AdultGuard.isAdultUrl(r.url)) {
-            if (r.isMainFrame) AdultGuard.warn();
-            return NavigationDecision.prevent;
-          }
-          if (_guard.shouldBlock(r.url, _url, mainFrame: r.isMainFrame)) {
-            if (r.isMainFrame) _announceBlocked();
-            return NavigationDecision.prevent;
-          }
-          if (r.isMainFrame && r.url != _url) {
-            // Playlists, videos and channels of YouTube open in the app's own pages.
-            final route = classifyYoutubeUrl(r.url);
-            if (route.kind != YtRouteKind.none) {
-              WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted) openYoutubeRoute(context, route);
-              });
-              return NavigationDecision.prevent;
-            }
-          }
-          if (r.isMainFrame && isFileNavigation(r.url)) {
-            // A link to a file (zip, pdf, apk, Drive/Dropbox direct link ...): offer to save it instead of opening it.
-            WidgetsBinding.instance.addPostFrameCallback((_) {
-              if (mounted) _offerDownload(WebDownload(url: r.url, userAgent: _ua, referer: _url));
-            });
-            return NavigationDecision.prevent;
-          }
-          if (r.isMainFrame) _lastMainNav = DateTime.now();
-          if (uri.scheme == 'http' || uri.scheme == 'https' || uri.scheme == 'about') return NavigationDecision.navigate;
-          return NavigationDecision.prevent; // intent:, vnd.youtube:, market: ...
-        },
-      ));
     _focus.addListener(_onFocus);
-    _dlSub = Engine.webDownloadEvents.listen((dynamic e) {
-      if (e is! Map) return;
-      final d = WebDownload.fromEvent(e);
-      if (d != null && mounted && widget.active) _offerDownload(d);
-    });
-    AdBlock.init();
+    _gecko.status.addListener(_onStatus);
     _probeTimer = Timer.periodic(const Duration(milliseconds: 2500), (_) => _probeSiteVideo());
     _store.load().then((_) {
-      if (!mounted) return;
-      if (_store.desktop) _wc.setUserAgent(_desktopUa);
-      setState(() {});
+      if (mounted) setState(() {});
     });
-    final first = widget.initialUrl;
-    if (first != null) WidgetsBinding.instance.addPostFrameCallback((_) => mounted ? _open(first) : null);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      GeckoPrefs.boot(); // warm the engine up while the start page is shown
+      final first = widget.initialUrl;
+      if (first != null) _open(first);
+    });
   }
 
   @override
   void dispose() {
     _probeTimer?.cancel();
-    _dlSub?.cancel();
+    _sub?.cancel();
+    _gecko.status.removeListener(_onStatus);
     _focus.removeListener(_onFocus);
+    if (_full) _setImmersive(false);
+    final t = _tab;
+    if (t != null) _gecko.closeTab(t);
     _addr.dispose();
     _focus.dispose();
-    _progress.dispose();
     super.dispose();
+  }
+
+  @override
+  void didUpdateWidget(BrowserScreen old) {
+    super.didUpdateWidget(old);
+    if (widget.active && !old.active) _tab?.setActive();
+  }
+
+  void _onStatus() {
+    if (mounted) setState(() {});
   }
 
   void _onFocus() {
@@ -302,19 +201,427 @@ class BrowserScreenState extends State<BrowserScreen> {
 
   void _report() => widget.onInfo?.call(_title, _url);
 
-  DateTime _lastYtClean = DateTime.fromMillisecondsSinceEpoch(0);
-
-  Future<void> _cleanYoutube() async {
-    final u = _url;
-    if (u == null || !u.contains('youtube.com') || u.contains('music.youtube.com')) return;
-    // The script is idempotent but runs on every progress tick: once per second is plenty and keeps scrolling smooth.
-    final now = DateTime.now();
-    if (now.difference(_lastYtClean) < const Duration(seconds: 1)) return;
-    _lastYtClean = now;
-    try {
-      await _wc.runJavaScript(kYoutubeCleanScript);
-    } catch (_) {}
+  void _toast(String message) {
+    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
   }
+
+  // ---- tab and engine ------------------------------------------------------------------------------
+
+  /// Loads [url] in this tab; the Gecko tab is created the first time it is needed.
+  void _navigate(String url) {
+    final t = _tab;
+    if (t != null) {
+      t.load(url);
+      return;
+    }
+    _wanted = url;
+    _ensureTab();
+  }
+
+  Future<void> _ensureTab() async {
+    if (_creating) return;
+    _creating = true;
+    try {
+      final ok = await GeckoPrefs.boot();
+      if (!mounted) return;
+      if (!ok) {
+        setState(() {});
+        return;
+      }
+      final first = _wanted;
+      final t = await _gecko.createTab(url: first, desktop: _store.desktop, isPrivate: widget.isPrivate);
+      if (t == null) {
+        if (mounted) setState(() {});
+        return;
+      }
+      if (!mounted) {
+        _gecko.closeTab(t);
+        return;
+      }
+      _sub = _gecko.eventsOf(t.id).listen(_onEvent);
+      if (widget.active) t.setActive();
+      setState(() => _tab = t);
+      final now = _wanted;
+      if (now != null && now != first) t.load(now);
+      _wanted = null;
+    } finally {
+      _creating = false;
+    }
+  }
+
+  Future<void> _retryEngine() async {
+    await GeckoPrefs.boot(retry: true);
+    if (!mounted) return;
+    if (_tab == null && (_wanted != null || _url != null)) {
+      _wanted ??= _url;
+      _ensureTab();
+    }
+    setState(() {});
+  }
+
+  // ---- events from the engine ----------------------------------------------------------------------
+
+  void _onEvent(GeckoEvent e) {
+    if (!mounted) return;
+    switch (e.type) {
+      case 'loading':
+        if (e.flag('loading')) {
+          final u = e.str('url');
+          if (u.isEmpty || u == 'about:blank') return;
+          if (_guardNavigation(u)) return;
+          chromeHidden.value = false;
+          if (_url == null || _url!.split('#').first != u.split('#').first) _clearPage();
+          _onUrl(u);
+        } else {
+          final u = _tab?.url.value ?? '';
+          if (u.isNotEmpty && u != 'about:blank') _onUrl(u);
+          final url = _url;
+          if (url != null && url.startsWith('http') && !widget.isPrivate) _store.visit(url, _title);
+          _probeSiteVideo();
+        }
+        break;
+      case 'url':
+        final nowUrl = e.str('url');
+        if (nowUrl.isEmpty || nowUrl == 'about:blank') return;
+        if (_guardNavigation(nowUrl)) return;
+        _onUrl(nowUrl);
+        break;
+      case 'title':
+        setState(() => _title = e.str('title'));
+        _report();
+        break;
+      case 'error':
+        setState(() {});
+        break;
+      case 'webdl':
+        final d = WebDownload.fromEvent(e.data);
+        if (d != null) _offerDownload(d);
+        break;
+      case 'dlprogress':
+        if (e.flag('done')) {
+          final err = e.data['error'];
+          _toast(err is String && err.isNotEmpty ? 'تعذر حفظ الملف: $err' : 'اتحفظ الملف: ${e.str('filename')} ✅');
+        }
+        break;
+      case 'media':
+        _onMedia(e.data);
+        break;
+      case 'jsmsg':
+        _onJsMessage(e.str('channel'), e.data['data']);
+        break;
+      case 'newtab':
+        final target = e.str('url');
+        if (target.isNotEmpty) widget.onNewTab?.call(target, isPrivate: widget.isPrivate);
+        break;
+      case 'popup':
+        if (widget.active) _toast('تم منع نافذة منبثقة');
+        break;
+      case 'close':
+        if (_tab?.canGoBack.value ?? false) {
+          _tab?.back();
+        } else {
+          _goHome();
+        }
+        break;
+      case 'crash':
+        _toast('الصفحة وقفت، بنعيد تحميلها');
+        break;
+      case 'fullscreen':
+        _fullscreen(e.flag('on'));
+        break;
+      case 'contextmenu':
+        final kind = e.data['kind'];
+        final isImage = kind == 1 || (kind is String && kind.toLowerCase().contains('image'));
+        _longPress(link: e.str('link'), image: isImage ? e.str('src') : '');
+        break;
+    }
+  }
+
+  void _clearPage() {
+    _media.clear();
+    _hasVideo = false;
+    _siteVideo = null;
+    _title = '';
+  }
+
+  void _onUrl(String u) {
+    if (_url == u) return;
+    final samePage = _url != null && _url!.split('#').first == u.split('#').first;
+    setState(() {
+      _url = u;
+      if (!samePage) _clearPage();
+      if (!_focus.hasFocus) _addr.text = u;
+    });
+    _report();
+  }
+
+  /// Adult sites and YouTube pages that the app shows itself are stopped as soon as the engine
+  /// reports them: the page is left (back, or the start page) and the right screen opens.
+  bool _guardNavigation(String url) {
+    if (AdultGuard.isAdultUrl(url)) {
+      AdultGuard.warn();
+      _leaveBlocked();
+      return true;
+    }
+    if (GeckoPrefs.ytInternal.value) {
+      final route = classifyYoutubeUrl(url);
+      if (route.kind != YtRouteKind.none) {
+        final now = DateTime.now();
+        if (_lastRouteUrl == url && now.difference(_lastRouteAt) < const Duration(seconds: 3)) return true;
+        _lastRouteUrl = url;
+        _lastRouteAt = now;
+        _leaveBlocked();
+        if (widget.active) openYoutubeRoute(context, route);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  Future<void> _leaveBlocked() async {
+    final t = _tab;
+    if (t == null) return;
+    await t.stop();
+    await Future<void>.delayed(const Duration(milliseconds: 250));
+    if (!mounted) return;
+    if (t.canGoBack.value) {
+      await t.back();
+    } else {
+      _goHome();
+    }
+  }
+
+  void _onMedia(Map<String, dynamic> d) {
+    final m = sniffedFromEvent(d);
+    // Pictures are not "media to download" here: long-press saves them.
+    if (m == null || m.image || _url == null || _media.length >= 300 || _media.containsKey(m.url)) return;
+    setState(() {
+      _media[m.url] = m;
+      _hasVideo = true;
+    });
+  }
+
+  void _onJsMessage(String channel, Object? data) {
+    if (_url == null) return;
+    if (channel == kChannelTiktok) {
+      final u = tiktokVideoUrl(data);
+      if (u != null && widget.active) showFormatSheet(context, u);
+      return;
+    }
+    final m = decodePageData(data);
+    if (m == null) return;
+    switch (m['type']) {
+      case 'scroll':
+        if (widget.active && !_focus.hasFocus) chromeHidden.value = m['hide'] == true;
+        break;
+      case 'media':
+        final items = m['items'];
+        var changed = false;
+        if (items is List) {
+          for (final raw in items) {
+            final s = SniffedMedia.tryParse(raw);
+            if (s != null && _media.length < 300 && !_media.containsKey(s.url)) {
+              _media[s.url] = s;
+              changed = true;
+            }
+          }
+        }
+        final video = m['video'] == true;
+        if (changed || (video && !_hasVideo)) setState(() => _hasVideo = _hasVideo || video);
+        break;
+      case 'image':
+        final u = m['u'];
+        if (u is String) _longPress(link: '', image: u);
+        break;
+    }
+  }
+
+  // ---- full screen video ---------------------------------------------------------------------------
+
+  void _setImmersive(bool on) {
+    SystemChrome.setEnabledSystemUIMode(on ? SystemUiMode.immersiveSticky : SystemUiMode.edgeToEdge);
+    SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+  }
+
+  void _fullscreen(bool on) {
+    if (_full == on) return;
+    setState(() => _full = on);
+    chromeHidden.value = on;
+    _setImmersive(on);
+  }
+
+  // ---- long press ----------------------------------------------------------------------------------
+
+  Future<void> _longPress({required String link, required String image}) async {
+    final now = DateTime.now();
+    if (!mounted || !widget.active || now.difference(_lastLongPress) < const Duration(milliseconds: 700)) return;
+    final l = link.startsWith('http') ? link : null;
+    final i = image.startsWith('http') ? image : null;
+    if (l == null && i == null) return;
+    _lastLongPress = now;
+    HapticFeedback.mediumImpact();
+    final a = await showLinkSheet(context, link: l, image: i);
+    if (a == null || !mounted) return;
+    switch (a) {
+      case LinkAction.openNewTab:
+        widget.onNewTab?.call(l, isPrivate: widget.isPrivate);
+        break;
+      case LinkAction.copyLink:
+        await Clipboard.setData(ClipboardData(text: l ?? i ?? ''));
+        _toast('تم نسخ الرابط');
+        break;
+      case LinkAction.saveImage:
+        final u = i;
+        if (u == null) return;
+        try {
+          await startFileDownload(WebDownload(url: u, userAgent: _ua, referer: _url, mimeType: 'image/jpeg'), imageFileName(u));
+          _downloadStarted();
+        } catch (e) {
+          _toast('تعذر حفظ الصورة: ${rawError(e).split('<-').first}');
+        }
+        break;
+      case LinkAction.share:
+        await _share(l ?? i ?? '');
+        break;
+    }
+  }
+
+  Future<void> _share(String text) async {
+    if (text.isEmpty) return;
+    await const MethodChannel('vidora/engine').invokeMethod('shareText', text);
+  }
+
+  // ---- file downloads ------------------------------------------------------------------------------
+
+  void _downloadStarted() {
+    if (!mounted) return;
+    final m = ScaffoldMessenger.of(context);
+    m.hideCurrentSnackBar();
+    m.showSnackBar(SnackBar(content: const Text('بدأ التحميل'), action: SnackBarAction(label: 'التحميلات', onPressed: () => goToTab(2))));
+  }
+
+  /// The engine holds a file download until the person answers: ask what to call it, then accept or reject it.
+  Future<void> _offerDownload(WebDownload event) async {
+    final id = event.downloadId;
+    Future<void> reject() async {
+      if (id != null) await _gecko.rejectDownload(id);
+    }
+
+    if (!mounted || event.isStreamManifest || (!event.isWeb && !event.isBlob && !event.isData)) {
+      await reject();
+      return;
+    }
+    final now = DateTime.now();
+    if (_lastDlUrl == event.url && now.difference(_lastDlAt) < const Duration(seconds: 4)) {
+      await reject();
+      return;
+    }
+    _lastDlUrl = event.url;
+    _lastDlAt = now;
+    if (AdultGuard.isAdultUrl(event.url)) {
+      AdultGuard.warn();
+      await reject();
+      return;
+    }
+    final d = WebDownload(
+      url: event.url,
+      userAgent: event.userAgent ?? _ua,
+      referer: event.referer ?? _url,
+      contentDisposition: event.contentDisposition,
+      mimeType: event.mimeType,
+      contentLength: event.contentLength,
+      downloadId: id,
+      tabId: event.tabId ?? _tab?.id,
+      filename: event.filename,
+    );
+    final name = await showFileDownloadSheet(context, d);
+    if (name == null || !mounted) {
+      await reject();
+      return;
+    }
+    try {
+      if (id != null) {
+        if (await _gecko.acceptDownload(id, filename: name)) {
+          _downloadStarted();
+        } else {
+          _toast('انتهت مهلة التحميل، افتح الرابط تاني');
+        }
+      } else if (d.isData) {
+        await saveDataUrl(d, name);
+        _toast('اتحفظ الملف: $name ✅');
+      } else if (d.isWeb) {
+        await startFileDownload(d, name);
+        _downloadStarted();
+      }
+    } catch (e) {
+      _toast('تعذر بدء التحميل: ${rawError(e).split('<-').first}');
+    }
+  }
+
+  // ---- navigation ----------------------------------------------------------------------------------
+
+  void _open(String input) {
+    final t = input.trim();
+    if (t.isEmpty) return;
+    final target = parseBrowserInput(t);
+    FocusScope.of(context).unfocus();
+    if (AdultGuard.isAdultQuery(t) || AdultGuard.isAdultUrl(target.toString())) {
+      AdultGuard.warn();
+      return;
+    }
+    chromeHidden.value = false;
+    setState(() {
+      _url = target.toString();
+      _addr.text = _url!;
+      _find = false;
+      _clearPage();
+    });
+    _report();
+    _navigate(target.toString());
+  }
+
+  void _goHome() {
+    _pausePage();
+    chromeHidden.value = false;
+    setState(() {
+      _url = null;
+      _addr.clear();
+      _find = false;
+      _clearPage();
+    });
+    _report();
+    _tab?.load('about:blank');
+  }
+
+  /// Back inside the page when possible; false means "nothing left to go back to" (the host closes the browser).
+  Future<bool> goBackIfPossible() async {
+    chromeHidden.value = false;
+    if (_full) {
+      _tab?.exitFullscreen();
+      return true;
+    }
+    if (_find) {
+      setState(() => _find = false);
+      return true;
+    }
+    if (_url == null) return false;
+    final t = _tab;
+    if (t != null && t.canGoBack.value) {
+      await t.back();
+      return true;
+    }
+    return false;
+  }
+
+  Future<void> _back() async {
+    if (!await goBackIfPossible()) widget.onClose?.call();
+  }
+
+  void _pausePage() {
+    _tab?.eval("document.querySelectorAll('video,audio').forEach(function(m){m.pause()})");
+  }
+
+  // ---- video on the page ---------------------------------------------------------------------------
 
   /// On a known site, finds the video the person is looking at and keeps its real page address,
   /// so the download button is ready at once and one tap shows the engine's full information.
@@ -322,7 +629,6 @@ class BrowserScreenState extends State<BrowserScreen> {
     if (!mounted || !widget.active || _probing) return;
     final u = _url;
     if (u == null || profileFor(u) == null) return;
-    // YouTube lists have nothing to find (the native page replaces them): skip the page scan there.
     if (u.contains('youtube.com') && youtubeVideoId(u) == null) return;
     _probing = true;
     try {
@@ -335,418 +641,14 @@ class BrowserScreenState extends State<BrowserScreen> {
     }
   }
 
-  /// Injects the ad-blocking rules (light rules on supported sites, full rules elsewhere).
-  Future<void> _blockAds([String? u]) async {
-    // adult shield: always on, whatever the ad-blocker setting is
-    try {
-      await _wc.runJavaScript(adultShieldScript());
-    } catch (_) {}
-    final script = AdBlock.scriptFor(u ?? _url);
-    if (script == null) return;
-    try {
-      await _wc.runJavaScript(script);
-    } catch (_) {}
-  }
-
-  Future<void> _inject() async {
-    try {
-      if (isTiktokUrl(_url)) await _wc.runJavaScript(kTiktokScript);
-      await _wc.runJavaScript(kSnifferScript);
-      await _wc.runJavaScript(kHideScrollbarsScript);
-      await _wc.runJavaScript(kPasswordScript);
-    } catch (_) {
-      // The page may be navigating away; the next load injects again.
-    }
-  }
-
-  void _pausePage() {
-    _wc.runJavaScript("document.querySelectorAll('video,audio').forEach(function(m){m.pause()})").catchError((Object _) {});
-  }
-
-  void _onPageMessage(String message) {
-    if (!mounted || _url == null) return;
-    final data = decodeBridgeMessage(message);
-    if (data == null) return;
-    switch (data['type']) {
-      case 'tap':
-        _guard.pageTap(
-          linkHost: data['link'] is String ? data['link'] as String : '',
-          player: data['player'] == true,
-        );
-        break;
-      case 'ttdl':
-        _openDetected();
-        break;
-      case 'adblock':
-        final n = data['n'];
-        if (n is int) _guard.pageBlocked = n;
-        break;
-      case 'scroll':
-        if (widget.active && !_focus.hasFocus) chromeHidden.value = data['hide'] == true;
-        break;
-      case 'media':
-        final items = data['items'];
-        var changed = false;
-        if (items is List) {
-          for (final raw in items) {
-            final m = SniffedMedia.tryParse(raw);
-            if (m != null && _media.length < 300 && !_media.containsKey(m.url)) {
-              _media[m.url] = m;
-              changed = true;
-            }
-          }
-        }
-        final video = data['video'] == true;
-        if (changed || video != _hasVideo) setState(() => _hasVideo = video);
-        break;
-      case 'image':
-        final m = SniffedMedia.tryParse({'u': data['u'], 'k': 'i'});
-        if (m != null) _imageSheet(m);
-        break;
-      case 'pwsave':
-        _onPasswordSubmit(data);
-        break;
-      case 'pwfield':
-        _onPasswordField();
-        break;
-    }
-  }
-
-  // ---- saved passwords ----------------------------------------------------------------------------
-
-  Future<List<LoginChoice>> _loginsFor(String host) async {
-    if (host.isEmpty) return const [];
-    // the engine also matches saved logins of the parent domain
-    return [for (final e in await Passwords.find(host)) LoginChoice(e.user, e.pass)];
-  }
-
-  /// The person submitted a login: offer to save it (or update it), unless they said never for this site.
-  Future<void> _onPasswordSubmit(Map<String, dynamic> data) async {
-    final cap = parsePasswordMessage(data, passwordHostOf(_url));
-    if (cap == null || _pwPrompting) return;
-    _pwPrompting = true;
-    try {
-      if (await PasswordNever.contains(cap.host)) return;
-      var update = false;
-      for (final e in await Passwords.find(cap.host)) {
-        if (e.user == cap.user) {
-          if (e.pass == cap.pass) return; // already saved exactly like this
-          update = true;
-        }
-      }
-      if (!mounted) return;
-      final choice = await showSavePasswordSheet(context, host: cap.host, user: cap.user, update: update);
-      if (choice == SaveChoice.save) {
-        await Passwords.save(host: cap.host, user: cap.user, pass: cap.pass);
-        _toast(update ? 'اتحدّثت كلمة السر' : 'اتحفظت كلمة السر');
-      } else if (choice == SaveChoice.never) {
-        await PasswordNever.add(cap.host);
-      }
-    } catch (_) {
-      // storage unavailable: the page keeps working, nothing is saved
-    } finally {
-      _pwPrompting = false;
-    }
-  }
-
-  /// A login form is on screen: show the "تعبئة" chip when logins are saved for this site.
-  Future<void> _onPasswordField() async {
-    final host = passwordHostOf(_url);
-    if (host.isEmpty) return;
-    try {
-      final list = await _loginsFor(host);
-      if (!mounted || list.isEmpty || passwordHostOf(_url) != host) return;
-      setState(() => _logins = list);
-    } catch (_) {}
-  }
-
-  Future<void> _fillLogin(LoginChoice c) async {
-    try {
-      await _wc.runJavaScript(passwordFillScript(c.user, c.pass));
-    } catch (_) {}
-    if (mounted) setState(() => _logins = null);
-  }
-
-  // ---- file downloads -----------------------------------------------------------------------------
-
-  void _downloadStarted() {
-    if (!mounted) return;
-    final m = ScaffoldMessenger.of(context);
-    m.hideCurrentSnackBar();
-    m.showSnackBar(SnackBar(content: const Text('بدأ التحميل'), action: SnackBarAction(label: 'التحميلات', onPressed: () => goToTab(2))));
-  }
-
-  /// A page asked for a file (or a link points to one): ask what to call it, then save it.
-  Future<void> _offerDownload(WebDownload event) async {
-    if (!mounted || !widget.active || event.isStreamManifest) return;
-    if (!event.isWeb && !event.isBlob && !event.isData) return;
-    final now = DateTime.now();
-    if (_lastDlUrl == event.url && now.difference(_lastDlAt) < const Duration(seconds: 4)) return;
-    _lastDlUrl = event.url;
-    _lastDlAt = now;
-    if (AdultGuard.isAdultUrl(event.url)) {
-      AdultGuard.warn();
-      return;
-    }
-    final d = WebDownload(
-      url: event.url,
-      userAgent: event.userAgent ?? _ua,
-      referer: event.referer ?? _url,
-      contentDisposition: event.contentDisposition,
-      mimeType: event.mimeType,
-      contentLength: event.contentLength,
-    );
-    final name = await showFileDownloadSheet(context, d);
-    if (name == null || !mounted) return;
-    try {
-      if (d.isBlob) {
-        _blob.reset();
-        _toast('بنجهّز الملف…');
-        await _wc.runJavaScript(blobFetchScript(url: d.url, id: '${DateTime.now().microsecondsSinceEpoch}', name: name, mime: d.mimeType));
-      } else if (d.isData) {
-        await saveDataUrl(d, name);
-        _toast('اتحفظ الملف: $name ✅');
-      } else {
-        await startFileDownload(d, name);
-        _downloadStarted();
-      }
-    } catch (e) {
-      _toast('تعذر بدء التحميل: ${rawError(e).split('<-').first}');
-    }
-  }
-
-  void _onUrl(String u) {
-    if (!mounted || u == 'about:blank' || u.isEmpty) return;
-    if (_url != u) {
-      final samePage = _url != null && _url!.split('#').first == u.split('#').first;
-      setState(() {
-        _url = u;
-        if (!samePage) {
-          _logins = null;
-          _media.clear();
-          _hasVideo = false;
-          _siteVideo = null;
-          _title = '';
-        }
-        if (!_focus.hasFocus) _addr.text = u;
-      });
-      _report();
-    }
-  }
-
-  void _open(String input) {
-    final t = input.trim();
-    if (t.isEmpty) return;
-    Uri? uri;
-    if (RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*://').hasMatch(t)) {
-      uri = Uri.tryParse(t);
-      if (uri != null && uri.scheme != 'http' && uri.scheme != 'https') uri = null;
-    } else if (!t.contains(' ') && t.contains('.')) {
-      uri = Uri.tryParse('https://$t');
-    }
-    final target = uri ?? Uri.https('www.google.com', '/search', {'q': t});
-    if (AdultGuard.isAdultQuery(t) || AdultGuard.isAdultUrl(target.toString())) {
-      FocusScope.of(context).unfocus();
-      AdultGuard.warn();
-      return;
-    }
-    FocusScope.of(context).unfocus();
-    _guard.userAction();
-    chromeHidden.value = false;
-    _progress.value = 0;
-    setState(() {
-      _url = target.toString();
-      _addr.text = _url!;
-      _failed = null;
-      _media.clear();
-      _hasVideo = false;
-      _title = '';
-    });
-    _report();
-    _wc.loadRequest(target);
-  }
-
-  void _goHome() {
-    _pausePage();
-    chromeHidden.value = false;
-    setState(() {
-      _url = null;
-      _addr.clear();
-      _failed = null;
-      _loading = false;
-      _media.clear();
-      _hasVideo = false;
-      _title = '';
-    });
-    _report();
-    _wc.loadRequest(Uri.parse('about:blank'));
-  }
-
-  /// Back inside the page when possible; false means "nothing left to go back to" (the host closes the browser).
-  Future<bool> goBackIfPossible() async {
-    chromeHidden.value = false;
-    if (_url == null) return false;
-    if (await _wc.canGoBack()) {
-      await _wc.goBack();
-      return true;
-    }
-    return false;
-  }
-
-  Future<void> _back() async {
-    if (!await goBackIfPossible()) widget.onClose?.call();
-  }
-
-  /// A redirect to an ad page was refused: say so quietly, at most once every few seconds.
-  void _announceBlocked() {
-    final now = DateTime.now();
-    if (!mounted || now.difference(_lastBlockToast) < const Duration(seconds: 4)) return;
-    _lastBlockToast = now;
-    final m = ScaffoldMessenger.of(context);
-    m.hideCurrentSnackBar();
-    m.showSnackBar(const SnackBar(duration: Duration(seconds: 2), content: Text('تم منع تحويل إعلاني والبقاء في الصفحة')));
-  }
-
-  /// A page that just loaded through a redirect nobody asked for and failed (ERR_CONNECTION_REFUSED,
-  /// name not resolved, timeout...): go back to the page the person was on instead of showing the error.
-  bool _recoverFromRedirect(WebResourceError e) {
-    const recoverable = {
-      WebResourceErrorType.connect,
-      WebResourceErrorType.hostLookup,
-      WebResourceErrorType.timeout,
-      WebResourceErrorType.badUrl,
-      WebResourceErrorType.redirectLoop,
-      WebResourceErrorType.unknown,
-    };
-    if (!recoverable.contains(e.errorType) || !_guard.failureLooksLikeRedirect) return false;
-    if (DateTime.now().difference(_lastMainNav) > const Duration(seconds: 15)) return false;
-    if (!AdBlock.siteEnabled(_url)) return false;
-    _wc.canGoBack().then((can) {
-      if (!mounted) return;
-      if (can) {
-        _wc.goBack();
-        _announceBlocked();
-        setState(() => _loading = false);
-      } else {
-        setState(() {
-          _failed = e.description;
-          _loading = false;
-        });
-      }
-    });
-    return true;
-  }
-
-  void _toast(String message) {
-    if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
-  }
-
-  Future<void> _menu(String action) async {
-    final url = _url;
-    switch (action) {
-      case 'home':
-        _goHome();
-        break;
-      case 'newtab':
-        widget.onNewTab?.call();
-        break;
-      case 'forward':
-        await _wc.goForward();
-        break;
-      case 'bookmark':
-        if (url == null) return;
-        await _store.toggleBookmark(url, _title);
-        if (mounted) setState(() {});
-        _toast(_store.bookmarked(url) ? 'اتحفظت الصفحة' : 'اتشالت من المحفوظات');
-        break;
-      case 'desktop':
-        await _store.setFlag('web_desktop', !_store.desktop);
-        await _wc.setUserAgent(_ua);
-        if (url != null) await _wc.reload();
-        if (mounted) setState(() {});
-        break;
-      case 'ads':
-        await AdBlock.setMaster(!AdBlock.master);
-        await _store.setFlag('web_block_ads', AdBlock.master);
-        if (url != null) await _wc.reload();
-        if (mounted) setState(() {});
-        break;
-      case 'adsite':
-        await AdBlock.setSite(url, !AdBlock.siteEnabled(url));
-        if (url != null) await _wc.reload();
-        if (mounted) setState(() {});
-        break;
-      case 'google':
-        _open(kGoogleAccountUrl);
-        break;
-      case 'passwords':
-        await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const PasswordsScreen()));
-        break;
-      case 'library':
-        await Navigator.push(
-          context,
-          MaterialPageRoute<void>(
-            builder: (ctx) => BrowserLibraryScreen(
-              store: _store,
-              onOpen: (u) {
-                Navigator.pop(ctx);
-                _open(u);
-              },
-            ),
-          ),
-        );
-        if (mounted) setState(() {});
-        break;
-      case 'copy':
-        if (url == null) return;
-        await Clipboard.setData(ClipboardData(text: url));
-        _toast('تم نسخ الرابط');
-        break;
-      case 'share':
-        if (url == null) return;
-        await const MethodChannel('vidora/engine').invokeMethod('shareText', url);
-        break;
-      case 'close':
-        widget.onClose?.call();
-        break;
-    }
-  }
-
-  Future<void> _imageSheet(SniffedMedia m) async {
-    HapticFeedback.mediumImpact();
-    final page = _url ?? '';
-    final save = await showModalBottomSheet<bool>(
-      context: context,
-      builder: (ctx) => SafeArea(
-        child: Padding(
-          padding: const EdgeInsets.all(Sp.lg),
-          child: Column(mainAxisSize: MainAxisSize.min, children: [
-            MediaThumb(url: m.url, width: 220, height: 160),
-            const SizedBox(height: Sp.lg),
-            VkButton(label: 'تحميل الصورة', icon: VI.download_rounded, onPressed: () => Navigator.pop(ctx, true)),
-          ]),
-        ),
-      ),
-    );
-    if (save != true) return;
-    try {
-      await Engine.saveImage(m.url, page);
-      _toast('تم حفظ الصورة في المعرض ✅');
-    } catch (e) {
-      _toast('تعذر حفظ الصورة: ${rawError(e).split('<-').first}');
-    }
-  }
-
   /// The address of the video the person is looking at right now. On YouTube result lists the
   /// address bar still shows the list, so the playing preview is traced back to its own link.
   Future<String> _currentVideoUrl() async {
-    try {
-      final r = await _wc.runJavaScriptReturningResult(kFindVideoScript);
-      var s = r.toString();
-      if (s.startsWith('"')) s = jsonDecode(s) as String;
-      final uri = Uri.tryParse(s);
-      if (uri != null && (uri.scheme == 'https' || uri.scheme == 'http')) return s;
-    } catch (_) {}
+    final t = _tab;
+    if (t == null) return '';
+    final s = decodeEvalString(await t.eval(kFindVideoScript));
+    final uri = Uri.tryParse(s);
+    if (uri != null && (uri.scheme == 'https' || uri.scheme == 'http')) return s;
     return '';
   }
 
@@ -770,69 +672,187 @@ class BrowserScreenState extends State<BrowserScreen> {
     );
   }
 
+  // ---- menu ----------------------------------------------------------------------------------------
+
+  Future<void> _menu(String action) async {
+    final url = _url;
+    final t = _tab;
+    switch (action) {
+      case 'home':
+        _goHome();
+        break;
+      case 'newtab':
+        widget.onNewTab?.call(null, isPrivate: false);
+        break;
+      case 'private':
+        widget.onNewTab?.call(null, isPrivate: true);
+        break;
+      case 'forward':
+        await t?.forward();
+        break;
+      case 'bookmark':
+        if (url == null) return;
+        await _store.toggleBookmark(url, _title);
+        if (mounted) setState(() {});
+        _toast(_store.bookmarked(url) ? 'اتحفظت الصفحة' : 'اتشالت من المحفوظات');
+        break;
+      case 'desktop':
+        final on = !(t?.desktop.value ?? _store.desktop);
+        await _store.setFlag('web_desktop', on);
+        if (t != null) {
+          await t.setDesktop(on);
+          if (url != null) await t.reload();
+        }
+        if (mounted) setState(() {});
+        break;
+      case 'find':
+        if (url != null) setState(() => _find = true);
+        break;
+      case 'ads':
+        await GeckoPrefs.setTracking(!GeckoPrefs.trackingProtection.value);
+        if (url != null) await t?.reload();
+        if (mounted) setState(() {});
+        break;
+      case 'ytinternal':
+        await GeckoPrefs.setYtInternal(!GeckoPrefs.ytInternal.value);
+        break;
+      case 'ytclean':
+        await GeckoPrefs.setYtClean(!GeckoPrefs.ytClean.value);
+        if (url != null && url.contains('youtube.com')) await t?.reload();
+        break;
+      case 'google':
+        _open(kGoogleAccountUrl);
+        break;
+      case 'passwords':
+        await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const PasswordsScreen()));
+        break;
+      case 'settings':
+        await Navigator.push(context, MaterialPageRoute<void>(builder: (_) => const SettingsScreen()));
+        break;
+      case 'downloads':
+        goToTab(2);
+        break;
+      case 'clear':
+        await _clearData();
+        break;
+      case 'library':
+        await Navigator.push(
+          context,
+          MaterialPageRoute<void>(
+            builder: (ctx) => BrowserLibraryScreen(
+              store: _store,
+              onOpen: (u) {
+                Navigator.pop(ctx);
+                _open(u);
+              },
+            ),
+          ),
+        );
+        if (mounted) setState(() {});
+        break;
+      case 'copy':
+        if (url == null) return;
+        await Clipboard.setData(ClipboardData(text: url));
+        _toast('تم نسخ الرابط');
+        break;
+      case 'share':
+        if (url == null) return;
+        await _share(url);
+        break;
+      case 'close':
+        widget.onClose?.call();
+        break;
+    }
+  }
+
+  Future<void> _clearData() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('مسح بيانات التصفح؟'),
+        content: const Text('هيتمسح السجل والكوكيز والملفات المؤقتة. كلمات المرور المحفوظة مش هتتأثر.'),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
+          TextButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('مسح')),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await _gecko.clearData(cookies: true, cache: true, history: true, passwords: false);
+    await _store.clearHistory();
+    if (mounted) setState(() {});
+    _toast('تم مسح بيانات التصفح');
+  }
+
+  // ---- screen --------------------------------------------------------------------------------------
+
   Widget _header() {
     final vk = context.vk;
-    final secure = (_url?.startsWith('https://') ?? false) && !_sslBad;
-    final warn = _sslBad;
-    return Padding(
+    final t = _tab;
+    return Container(
+      color: widget.isPrivate ? vk.primaryTint : vk.surface,
       padding: const EdgeInsets.fromLTRB(Sp.xs, Sp.xs, Sp.xs, Sp.sm),
       child: Row(children: [
-        IconButton(tooltip: 'رجوع', icon: const Ico(VI.arrow_back_rounded, size: 20), onPressed: _back),
+        IconButton(tooltip: 'رجوع', icon: const Ico(VI.arrow_back_rounded, size: IconSz.browser), onPressed: _back),
         Expanded(
-          child: TextField(
-            controller: _addr,
-            focusNode: _focus,
-            keyboardType: TextInputType.url,
-            textInputAction: TextInputAction.go,
-            onSubmitted: _open,
-            textDirection: TextDirection.ltr,
-            style: context.tt.bodyMedium,
-            onTap: () => _addr.selection = TextSelection(baseOffset: 0, extentOffset: _addr.text.length),
-            decoration: InputDecoration(
-              isDense: true,
-              hintText: 'ابحث أو اكتب عنوان موقع',
-              hintTextDirection: TextDirection.rtl,
-              hintStyle: context.tt.bodyMedium?.copyWith(color: vk.textSecondary),
-              prefixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 36),
-              prefixIcon: Center(
-                widthFactor: 1,
-                child: Ico(
-                  warn ? VI.error_outline_rounded : (secure ? VI.lock_rounded : VI.public_rounded),
-                  size: 16,
-                  color: warn ? vk.danger : (secure ? vk.success : vk.textSecondary),
+          child: ValueListenableBuilder<bool>(
+            valueListenable: t?.secure ?? ValueNotifier<bool>(false),
+            builder: (_, secure0, __) {
+              final err = t?.error.value;
+              final warn = err != null && err.isCertificate;
+              final secure = (_url?.startsWith('https://') ?? false) && secure0 && !warn;
+              return ValueListenableBuilder<bool>(
+                valueListenable: t?.loading ?? ValueNotifier<bool>(false),
+                builder: (_, loading, __) => TextField(
+                  controller: _addr,
+                  focusNode: _focus,
+                  keyboardType: TextInputType.url,
+                  textInputAction: TextInputAction.go,
+                  onSubmitted: _open,
+                  textDirection: TextDirection.ltr,
+                  style: context.tt.bodyMedium,
+                  onTap: () => _addr.selection = TextSelection(baseOffset: 0, extentOffset: _addr.text.length),
+                  decoration: InputDecoration(
+                    isDense: true,
+                    hintText: widget.isPrivate ? 'تصفح خفي · ابحث أو اكتب عنوان' : 'ابحث أو اكتب عنوان موقع',
+                    hintTextDirection: TextDirection.rtl,
+                    hintStyle: context.tt.bodyMedium?.copyWith(color: vk.textSecondary),
+                    prefixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 36),
+                    prefixIcon: Center(
+                      widthFactor: 1,
+                      child: Ico(
+                        warn ? VI.error_outline_rounded : (secure ? VI.lock_rounded : (widget.isPrivate ? VI.lock_outline_rounded : VI.public_rounded)),
+                        size: 16,
+                        color: warn ? vk.danger : (secure ? vk.success : vk.textSecondary),
+                      ),
+                    ),
+                    suffixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 36),
+                    suffixIcon: _url == null
+                        ? null
+                        : Row(mainAxisSize: MainAxisSize.min, children: [
+                            IconButton(
+                              tooltip: _store.bookmarked(_url!) ? 'إزالة من المحفوظات' : 'حفظ الصفحة',
+                              visualDensity: VisualDensity.compact,
+                              icon: Ico(VI.star_rounded, size: 19, color: _store.bookmarked(_url!) ? vk.primary : vk.textSecondary),
+                              onPressed: () => _menu('bookmark'),
+                            ),
+                            IconButton(
+                              tooltip: loading ? 'إيقاف' : 'تحديث',
+                              visualDensity: VisualDensity.compact,
+                              icon: Ico(loading ? VI.close_rounded : VI.refresh_rounded, size: IconSz.browser),
+                              onPressed: () => loading ? t?.stop() : t?.reload(),
+                            ),
+                          ]),
+                    filled: true,
+                    fillColor: vk.surfaceAlt,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 10),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(Rd.pill), borderSide: BorderSide.none),
+                    enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Rd.pill), borderSide: BorderSide.none),
+                    focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Rd.pill), borderSide: BorderSide(color: vk.primary, width: 1.5)),
+                  ),
                 ),
-              ),
-              suffixIconConstraints: const BoxConstraints(minWidth: 40, minHeight: 36),
-              suffixIcon: _url == null
-                  ? null
-                  : Row(mainAxisSize: MainAxisSize.min, children: [
-                      IconButton(
-                        tooltip: _store.bookmarked(_url!) ? 'إزالة من المحفوظات' : 'حفظ الصفحة',
-                        visualDensity: VisualDensity.compact,
-                        icon: Ico(VI.star_rounded, size: 19, color: _store.bookmarked(_url!) ? vk.primary : vk.textSecondary),
-                        onPressed: () => _menu('bookmark'),
-                      ),
-                      IconButton(
-                        tooltip: _loading ? 'إيقاف' : 'تحديث',
-                        visualDensity: VisualDensity.compact,
-                        icon: Ico(_loading ? VI.close_rounded : VI.refresh_rounded, size: 20),
-                        onPressed: () {
-                          if (_loading) {
-                            _wc.runJavaScript('window.stop()').catchError((Object _) {});
-                            setState(() => _loading = false);
-                          } else {
-                            _wc.reload();
-                          }
-                        },
-                      ),
-                    ]),
-              filled: true,
-              fillColor: vk.surfaceAlt,
-              contentPadding: const EdgeInsets.symmetric(vertical: 10),
-              border: OutlineInputBorder(borderRadius: BorderRadius.circular(Rd.pill), borderSide: BorderSide.none),
-              enabledBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Rd.pill), borderSide: BorderSide.none),
-              focusedBorder: OutlineInputBorder(borderRadius: BorderRadius.circular(Rd.pill), borderSide: BorderSide(color: vk.primary, width: 1.5)),
-            ),
+              );
+            },
           ),
         ),
         if (widget.onTabs != null) ...[
@@ -861,25 +881,27 @@ class BrowserScreenState extends State<BrowserScreen> {
         ],
         PopupMenuButton<String>(
           tooltip: 'القائمة',
-          icon: const Ico(VI.more_vert_rounded, size: 20),
+          icon: const Ico(VI.more_vert_rounded, size: IconSz.browser),
           onSelected: _menu,
           itemBuilder: (_) => [
+            const PopupMenuItem(value: 'newtab', child: Text('تبويب جديد')),
+            const PopupMenuItem(value: 'private', child: Text('تبويب خفي')),
             const PopupMenuItem(value: 'home', child: Text('صفحة البداية')),
-            if (_canForward && _url != null) const PopupMenuItem(value: 'forward', child: Text('للأمام')),
-            if (_url != null)
-              PopupMenuItem(value: 'bookmark', child: Text(_store.bookmarked(_url!) ? 'إزالة من المحفوظات' : 'حفظ الصفحة')),
+            if ((t?.canGoForward.value ?? false) && _url != null) const PopupMenuItem(value: 'forward', child: Text('للأمام')),
+            if (_url != null) PopupMenuItem(value: 'bookmark', child: Text(_store.bookmarked(_url!) ? 'إزالة من المحفوظات' : 'حفظ الصفحة')),
+            if (_url != null) const PopupMenuItem(value: 'find', child: Text('بحث في الصفحة')),
             if (_url != null) const PopupMenuItem(value: 'copy', child: Text('نسخ الرابط')),
             if (_url != null) const PopupMenuItem(value: 'share', child: Text('مشاركة')),
-            CheckedPopupMenuItem(value: 'desktop', checked: _store.desktop, child: const Text('نسخة الكمبيوتر')),
-            CheckedPopupMenuItem(value: 'ads', checked: AdBlock.master, child: const Text('حظر الإعلانات والتتبع')),
-            if (_url != null && AdBlock.master)
-              CheckedPopupMenuItem(value: 'adsite', checked: AdBlock.siteEnabled(_url), child: const Text('الحظر في هذا الموقع')),
-            if (_url != null && AdBlock.siteEnabled(_url) && _guard.total > 0)
-              PopupMenuItem(enabled: false, height: 32, child: Text('تم حظر ${_guard.total} إعلان', style: const TextStyle(fontSize: 12))),
+            CheckedPopupMenuItem(value: 'desktop', checked: t?.desktop.value ?? _store.desktop, child: const Text('نسخة الكمبيوتر')),
+            CheckedPopupMenuItem(value: 'ads', checked: GeckoPrefs.trackingProtection.value, child: const Text('حظر الإعلانات والتتبع')),
+            CheckedPopupMenuItem(value: 'ytinternal', checked: GeckoPrefs.ytInternal.value, child: const Text('فتح روابط يوتيوب بالصفحات الداخلية')),
+            CheckedPopupMenuItem(value: 'ytclean', checked: GeckoPrefs.ytClean.value, child: const Text('تنظيف واجهة يوتيوب')),
             const PopupMenuItem(value: 'library', child: Text('الإشارات والسجل')),
+            const PopupMenuItem(value: 'downloads', child: Text('التحميلات')),
             const PopupMenuItem(value: 'google', child: Text('حسابي Google')),
             const PopupMenuItem(value: 'passwords', child: Text('كلمات المرور المحفوظة')),
-            const PopupMenuItem(value: 'newtab', child: Text('تبويب جديد')),
+            const PopupMenuItem(value: 'clear', child: Text('مسح بيانات التصفح')),
+            const PopupMenuItem(value: 'settings', child: Text('الإعدادات')),
             const PopupMenuItem(value: 'close', child: Text('إغلاق المتصفح')),
           ],
         ),
@@ -887,35 +909,50 @@ class BrowserScreenState extends State<BrowserScreen> {
     );
   }
 
+  Widget _progressBar() {
+    final t = _tab;
+    if (t == null) return const SizedBox(height: 2.5);
+    return SizedBox(
+      height: 2.5,
+      child: ValueListenableBuilder<bool>(
+        valueListenable: t.loading,
+        builder: (_, loading, __) => !loading
+            ? const SizedBox.shrink()
+            : ValueListenableBuilder<double>(
+                valueListenable: t.progress,
+                builder: (_, p, __) => LinearProgressIndicator(value: p <= 0.02 ? null : p, minHeight: 2.5),
+              ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final vk = context.vk;
     final top = MediaQuery.of(context).padding.top;
+    final t = _tab;
     final canDownload = _url != null && !isTiktokUrl(_url) && (looksLikeMedia(_url!) || _siteVideo != null || _hasVideo || _media.isNotEmpty);
     final videos = _media.values.where((m) => !m.image).length;
+    final status = _gecko.status.value;
+    final failed = _url != null && status == GeckoStatus.failed;
+    final starting = _url != null && t == null && !failed;
     return Material(
       color: vk.bg,
       child: Column(children: [
-        // The status bar strip always stays; the toolbar below it slides away while reading.
-        Container(height: top, color: vk.surface),
-        ValueListenableBuilder<bool>(
-          valueListenable: chromeHidden,
-          builder: (_, hidden, child) => Collapsible(hidden: hidden && _url != null, alignment: Alignment.bottomCenter, child: child!),
-          child: Container(color: vk.surface, child: _header()),
-        ),
-        SizedBox(
-          height: 2.5,
-          child: _loading
-              ? ValueListenableBuilder<int>(
-                  valueListenable: _progress,
-                  builder: (_, p, __) => LinearProgressIndicator(value: p <= 0 ? null : p / 100, minHeight: 2.5),
-                )
-              : null,
-        ),
+        if (!_full) ...[
+          // The status bar strip always stays; the toolbar below it slides away while reading.
+          Container(height: top, color: vk.surface),
+          ValueListenableBuilder<bool>(
+            valueListenable: chromeHidden,
+            builder: (_, hidden, child) => Collapsible(hidden: hidden && _url != null, alignment: Alignment.bottomCenter, child: child!),
+            child: _header(),
+          ),
+          _progressBar(),
+        ],
         Expanded(
           child: Stack(children: [
             // Kept in the tree on the start page too, so reopening a site is instant.
-            Positioned.fill(child: Offstage(offstage: _url == null, child: WebViewWidget(controller: _wc))),
+            if (t != null) Positioned.fill(child: Offstage(offstage: _url == null, child: GeckoView(key: ValueKey('gv-${t.id}'), tabId: t.id))),
             if (_url == null)
               Positioned.fill(
                 child: BrowserHome(
@@ -931,51 +968,51 @@ class BrowserScreenState extends State<BrowserScreen> {
                   },
                 ),
               ),
-            if (_url != null && _failed != null)
+            if (failed || starting) Positioned.fill(child: GeckoSplash(status: status, error: _gecko.error, onRetry: _retryEngine)),
+            if (_url != null && t != null)
               Positioned.fill(
-                child: ColoredBox(
-                  color: vk.bg,
-                  child: EmptyState(
-                    icon: VI.wifi_off_rounded,
-                    title: 'الصفحة مش راضية تفتح',
-                    subtitle: 'اتأكد من الرابط والإنترنت\n$_failed',
-                    action: VkButton(
-                      label: 'حاول تاني',
-                      icon: VI.refresh_rounded,
-                      expand: false,
-                      onPressed: () {
-                        setState(() => _failed = null);
-                        _wc.reload();
-                      },
-                    ),
-                  ),
+                child: ValueListenableBuilder<GeckoError?>(
+                  valueListenable: t.error,
+                  builder: (_, err, __) => err == null
+                      ? const SizedBox.shrink()
+                      : ColoredBox(
+                          color: vk.bg,
+                          child: EmptyState(
+                            icon: VI.wifi_off_rounded,
+                            title: 'الصفحة مش راضية تفتح',
+                            subtitle: 'اتأكد من الرابط والإنترنت\n${err.reason}',
+                            action: VkButton(
+                              label: 'حاول تاني',
+                              icon: VI.refresh_rounded,
+                              expand: false,
+                              onPressed: () {
+                                t.error.value = null;
+                                t.reload();
+                              },
+                            ),
+                          ),
+                        ),
                 ),
               ),
-            if (_url != null && _logins != null && _logins!.isNotEmpty)
-              Positioned(
-                left: Sp.md,
-                right: Sp.md,
-                bottom: 12 + MediaQuery.of(context).viewInsets.bottom,
-                child: Align(
-                  alignment: Alignment.bottomCenter,
-                  child: FillChip(logins: _logins!, onFill: _fillLogin, onClose: () => setState(() => _logins = null)),
-                ),
-              ),
+            if (_url != null && t != null && !_full) PositionedDirectional(top: 6, start: 8, child: AdblockChip(tab: t)),
             // Floating download arrow: appears when the page has something to save, and can be dragged anywhere.
-            LayoutPositionedFab(
-              visible: canDownload,
-              offset: _fab,
-              count: videos == 0 && _siteVideo != null ? 1 : videos,
-              onTap: _openDetected,
-              onDrag: (delta) => setState(() {
-                final size = MediaQuery.of(context).size;
-                final rtl = Directionality.of(context) == TextDirection.rtl;
-                _fab = Offset(
-                  (_fab.dx + (rtl ? delta.dx : -delta.dx)).clamp(8.0, size.width - 42).toDouble(),
-                  (_fab.dy - delta.dy).clamp(8.0, size.height * 0.65).toDouble(),
-                );
-              }),
-            ),
+            if (!_full)
+              LayoutPositionedFab(
+                visible: canDownload,
+                offset: _fab,
+                count: videos == 0 && _siteVideo != null ? 1 : videos,
+                onTap: _openDetected,
+                onDrag: (delta) => setState(() {
+                  final size = MediaQuery.of(context).size;
+                  final rtl = Directionality.of(context) == TextDirection.rtl;
+                  _fab = Offset(
+                    (_fab.dx + (rtl ? delta.dx : -delta.dx)).clamp(8.0, size.width - 42).toDouble(),
+                    (_fab.dy - delta.dy).clamp(8.0, size.height * 0.65).toDouble(),
+                  );
+                }),
+              ),
+            if (_find && t != null)
+              Positioned(left: 0, right: 0, bottom: MediaQuery.of(context).viewInsets.bottom, child: FindBar(tab: t, onClose: () => setState(() => _find = false))),
           ]),
         ),
       ]),

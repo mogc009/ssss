@@ -9,6 +9,7 @@ import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../browser/browser_screen.dart';
 import '../formats/format_sheet.dart';
+import '../../core/player/play.dart';
 import '../player/listen.dart';
 import '../search/search_screen.dart' show openSearch;
 import 'yt_api.dart';
@@ -52,6 +53,8 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
   bool _fs = false;
   bool _autoNext = true;
   bool _ended = false;
+  PreviewStream? _ps;
+  int _maxH = 0;
   Offset _doubleTapAt = Offset.zero;
 
   @override
@@ -111,12 +114,14 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
     _start(v);
   }
 
-  Future<void> _loadStream(YtVideo v, int tok) async {
+  Future<void> _loadStream(YtVideo v, int tok, {Duration? resume}) async {
     try {
-      final s = await Engine.previewStream(v.url).timeout(const Duration(seconds: 60), onTimeout: () => throw Exception('التجهيز أخذ وقت أطول من المعتاد'));
+      final s = await Engine.watchStream(v.url, maxHeight: _maxH).timeout(const Duration(seconds: 60), onTimeout: () => throw Exception('التجهيز أخذ وقت أطول من المعتاد'));
       if (!mounted || tok != _token) return;
+      _ps = s;
       final c = VideoPlayerController.networkUrl(Uri.parse(s.url), httpHeaders: s.headers);
       await c.initialize();
+      if (resume != null) await c.seekTo(resume);
       if (!mounted || tok != _token) {
         await c.dispose();
         return;
@@ -155,6 +160,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
         _related
           ..clear()
           ..addAll([for (final r in d.related.videos) if (r.id != v.id) r]);
+        unawaited(Engine.prefetch([for (final r in _related.take(3)) r.url]));
         _relNext = d.related.next;
       });
     } catch (e) {
@@ -547,12 +553,75 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
         ),
       );
 
-  Widget _circle(VIcon icon, VoidCallback tap, {double size = 36, double glyph = 18}) => GestureDetector(
+  void _showQuality() {
+    final ps = _ps;
+    if (ps == null) return;
+    final heights = [for (final q in ps.qualities) q];
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: Theme.of(context).colorScheme.surface,
+      builder: (ctx) => SafeArea(
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(Sp.lg),
+          child: Column(crossAxisAlignment: CrossAxisAlignment.start, mainAxisSize: MainAxisSize.min, children: [
+            const Text('الجودة', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
+            const SizedBox(height: Sp.sm),
+            Wrap(spacing: 8, runSpacing: 8, children: [
+              ChoiceChip(label: const Text('تلقائي'), selected: _maxH == 0, onSelected: (_) { Navigator.pop(ctx); _setHeight(0); }),
+              for (final q in heights)
+                ChoiceChip(
+                  label: Text('${q.height}p${q.muxed ? '' : ' •'}'),
+                  selected: _maxH == q.height,
+                  onSelected: (_) {
+                    Navigator.pop(ctx);
+                    if (q.muxed) {
+                      _setHeight(q.height);
+                    } else {
+                      _openNative();
+                    }
+                  },
+                ),
+            ]),
+            if (ps.audioTracks.length > 1) ...[
+              const SizedBox(height: Sp.md),
+              const Text('الدبلجة / لغة الصوت', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 14)),
+              const SizedBox(height: Sp.sm),
+              Wrap(spacing: 8, runSpacing: 8, children: [
+                for (final t in ps.audioTracks) ActionChip(label: Text(t.name.isEmpty ? t.id : t.name), onPressed: () { Navigator.pop(ctx); _openNative(); }),
+              ]),
+            ],
+            const SizedBox(height: Sp.sm),
+            const Text('• الجودات الأعلى واللغات الأخرى بتفتح في المشغل الكامل.', style: TextStyle(fontSize: 11.5)),
+          ]),
+        ),
+      ),
+    );
+  }
+
+  void _setHeight(int h) {
+    if (h == _maxH) return;
+    final pos = _vc?.value.position;
+    _maxH = h;
+    final tok = ++_token;
+    _releasePlayer();
+    setState(() {
+      _streamLoading = true;
+      _streamErr = null;
+    });
+    unawaited(_loadStream(_cur, tok, resume: pos));
+  }
+
+  void _openNative() {
+    _vc?.pause();
+    unawaited(playVideoQueue([QueueVideo(uri: _cur.url, title: _title, thumb: _cur.thumbnail, lazy: true)]));
+  }
+
+  Widget _circle(VIcon icon, VoidCallback tap, {double size = 30, double glyph = 15}) => GestureDetector(
         onTap: tap,
         child: Container(
           width: size,
           height: size,
-          decoration: const BoxDecoration(color: Color(0x73000000), shape: BoxShape.circle),
+          decoration: const BoxDecoration(color: Color(0x40000000), shape: BoxShape.circle),
           child: Ico(icon, size: glyph, color: Colors.white),
         ),
       );
@@ -579,23 +648,24 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
           }),
           const SizedBox(width: Sp.sm),
           if (full) Expanded(child: Text(_title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13.5))) else const Spacer(),
+          if (ready) _circle(VI.settings_rounded, _showQuality, size: 30, glyph: 15),
         ]),
       ),
       Center(
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          _circle(VI.skip_previous_rounded, _previous, size: 38, glyph: 19),
-          const SizedBox(width: 28),
+          _circle(VI.skip_previous_rounded, _previous, size: 32, glyph: 14),
+          const SizedBox(width: 22),
           GestureDetector(
             onTap: ready || _ended ? _playPause : null,
             child: Container(
-              width: 52,
-              height: 52,
+              width: 46,
+              height: 46,
               decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
-              child: Ico(_ended ? VI.refresh_rounded : (playing ? VI.pause_rounded : VI.play_arrow_rounded), size: 24, color: const Color(0xFF17142E)),
+              child: Ico(_ended ? VI.refresh_rounded : (playing ? VI.pause_rounded : VI.play_arrow_rounded), size: 20, color: const Color(0xFF17142E)),
             ),
           ),
-          const SizedBox(width: 28),
-          _circle(VI.skip_next_rounded, _next, size: 38, glyph: 19),
+          const SizedBox(width: 22),
+          _circle(VI.skip_next_rounded, _next, size: 32, glyph: 14),
         ]),
       ),
       PositionedDirectional(
@@ -623,7 +693,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
             GestureDetector(
               onTap: _toggleFullscreen,
               behavior: HitTestBehavior.opaque,
-              child: SizedBox(width: 34, height: 34, child: Center(child: Ico(VI.aspect_rounded, size: 18, color: Colors.white))),
+              child: SizedBox(width: 30, height: 30, child: Center(child: Ico(VI.aspect_rounded, size: 16, color: Colors.white))),
             ),
           ]),
         ),

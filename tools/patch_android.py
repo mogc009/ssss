@@ -5,6 +5,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 ANDROID = ROOT / "android"
 PKG = "com.vidora.vidora"
 YTDL = "0.18.1"
+GECKO = "161.0.20261118180411"
 # The release ships one APK for both ARM families (IBETOO_ABIS env var).
 
 # 1) Kotlin sources
@@ -80,6 +81,8 @@ t=t.replace("<application",'<uses-permission android:name="android.permission.WR
 t=t.replace("<application",'<uses-permission android:name="android.permission.USE_EXACT_ALARM"/><uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32"/><uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/><application',1)
 t=t.replace("<application",'<uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/><uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/><uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/><application',1)
 t=t.replace("</application>",'<receiver android:name=".UpdateReceiver" android:exported="false"/></application>',1)
+t=t.replace("</application>",'<receiver android:name=".PackageReplacedReceiver" android:exported="true"><intent-filter><action android:name="android.intent.action.MY_PACKAGE_REPLACED"/></intent-filter></receiver></application>',1)
+t=t.replace("<application",'<uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/><application',1)
 t=t.replace("</application>",'<receiver android:name=".UpdateWatchReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter></receiver></application>',1)
 t=t.replace("</application>",'<receiver android:name=".AutoDownloadReceiver" android:exported="false"/><receiver android:name=".ScheduleReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter></receiver></application>',1)
 t=t.replace("</application>",'<provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths"/></provider></application>')
@@ -248,9 +251,43 @@ android {
     }
 }
 '''
+    # K: GeckoView (Firefox engine, arm64 only) from Mozilla's maven + helper extension assets
+    if "geckoview-arm64-v8a" not in s:
+        extra += """
+dependencies {
+    implementation("org.mozilla.geckoview:geckoview-arm64-v8a:%s")
+}
+""" % GECKO
     g.write_text(s + extra, encoding="utf-8")
     print("patched", g)
     break
 else:
     raise SystemExit("app/build.gradle(.kts) not found")
+
+# K) Mozilla maven repository in the root Gradle file(s)
+MOZ = 'maven { url = uri("https://maven.mozilla.org/maven2/") }'
+for rn in ("build.gradle.kts",):
+    rg = ANDROID / rn
+    if rg.exists():
+        rs = rg.read_text(encoding="utf-8")
+        if "maven.mozilla.org" not in rs:
+            if re.search(r"allprojects\s*\{\s*repositories\s*\{", rs):
+                rs = re.sub(r"(allprojects\s*\{\s*repositories\s*\{)", lambda m: m.group(1) + "\n        " + MOZ, rs, count=1)
+            else:
+                rs += "\nallprojects {\n    repositories {\n        " + MOZ + "\n    }\n}\n"
+            rg.write_text(rs, encoding="utf-8")
+        print("mozilla maven added", rg)
+# K) helper extension assets (WebExtension folder, loaded via resource://android/assets/ibetoo_helper/)
+_ha = ROOT / "android_overrides/assets"
+if _ha.exists():
+    _dst = ANDROID / "app/src/main/assets"
+    if _dst.exists():
+        for _old in _dst.glob("ibetoo_helper"):
+            shutil.rmtree(_old)
+    shutil.copytree(_ha, _dst, dirs_exist_ok=True)
+# K) keep rules for GeckoView JNI/reflection
+_pg = ANDROID / "app/proguard-rules.pro"
+_pgold = _pg.read_text(encoding="utf-8") if _pg.exists() else ""
+if "org.mozilla.geckoview" not in _pgold:
+    _pg.write_text(_pgold + "\n-keep class org.mozilla.geckoview.** { *; }\n-keep class org.mozilla.gecko.** { *; }\n-dontwarn org.mozilla.**\n", encoding="utf-8")
 print("OK")

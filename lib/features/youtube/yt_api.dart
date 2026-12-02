@@ -263,9 +263,9 @@ class YtApi {
   }
 
   /// Called after the Google sign-in page: stores the session cookies natively.
-  static Future<bool> saveLogin() async {
+  static Future<bool> saveLogin(String cookieHeader) async {
     try {
-      final ok = await _m.invokeMethod<bool>('ytSaveCookies') ?? false;
+      final ok = await _m.invokeMethod<bool>('ytSaveCookieHeader', {'cookie': cookieHeader}) ?? false;
       signedIn.value = ok;
       return ok;
     } catch (_) {

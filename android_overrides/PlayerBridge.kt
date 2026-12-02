@@ -2,6 +2,7 @@ package com.vidora.vidora
 
 import android.content.ComponentName
 import android.content.Context
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
@@ -199,6 +200,12 @@ object PlayerBridge {
             .setArtist(call.argument<String>("artist"))
         val art = call.argument<String>("thumbnail")
         if (art != null && art.startsWith("https://")) meta.setArtworkUri(Uri.parse(art))
+        // the kind / client / saver flags let the service re-resolve a dead link the right way (see StreamRecovery)
+        meta.setExtras(Bundle().apply {
+            putString("kind", "audio")
+            putString("client", call.argument<String>("client") ?: "")
+            putBoolean("saver", call.argument<Boolean>("saver") == true)
+        })
         val item = MediaItem.Builder().setMediaId(page).setUri(stream).setMediaMetadata(meta.build()).build()
         val saved = appContext?.getSharedPreferences("playback", Context.MODE_PRIVATE)?.getLong(page, 0) ?: 0L
         c.setMediaItem(item, saved)
@@ -273,6 +280,13 @@ object PlayerBridge {
             "videoQueue" -> {
                 val items = call.argument<List<Map<String, Any?>>>("items") ?: return null
                 pendingVideoQueue = items.map { m -> m.entries.associate { it.key to (it.value?.toString() ?: "") } }
+                // the first entries' stream links are looked up now, so each one starts the moment it comes up
+                StreamResolver.prefetch(pendingVideoQueue!!.mapNotNull { StreamResolver.videoId(it["uri"].orEmpty()) })
+                return null
+            }
+            "prefetch" -> {
+                val urls = call.argument<List<String>>("urls") ?: return null
+                StreamResolver.prefetch(urls.mapNotNull { StreamResolver.videoId(it) })
                 return null
             }
             "autoNext" -> {
@@ -286,7 +300,8 @@ object PlayerBridge {
         if (c == null) return null
         when (op) {
             "playStream" -> playStream(c, call)
-            "retry" -> { c.prepare(); c.play() }
+            // Retry never replays the dead link: the page is looked up again from scratch (a local file just restarts)
+            "retry" -> { val app = appContext; if (app == null || !StreamRecovery.recover(app, c, true)) { c.prepare(); c.play() } }
             "toggle" -> {
                 if (c.isPlaying) c.pause() else {
                     if (c.playbackState == Player.STATE_ENDED) c.seekTo(0)
