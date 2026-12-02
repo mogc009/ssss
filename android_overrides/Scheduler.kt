@@ -100,7 +100,7 @@ class ScheduleReceiver : BroadcastReceiver() {
         val pendingResult = goAsync()
         Thread {
             try {
-                if (intent.action == Intent.ACTION_BOOT_COMPLETED) Scheduler.rearm(app)
+                if (intent.action == Intent.ACTION_BOOT_COMPLETED) { Scheduler.rearm(app); AutoDownload.rearm(app) }
                 else intent.getStringExtra("sid")?.let { Scheduler.fire(app, it) }
             } catch (_: Throwable) {
             } finally {

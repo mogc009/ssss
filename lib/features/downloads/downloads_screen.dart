@@ -12,10 +12,12 @@ import '../vault/vault_provider.dart';
 import '../vault/vault_screen.dart';
 import 'downloads_provider.dart';
 import 'schedule_sheet.dart';
+import '../settings/power_settings.dart';
 import '../media_tools/rename_dialog.dart';
 import '../media_tools/ringtone_sheet.dart';
 import '../media_tools/share_sheet.dart';
 import '../media_tools/trim_sheet.dart';
+import '../media_tools/convert_sheet.dart';
 
 
 class DownloadsScreen extends ConsumerStatefulWidget {
@@ -71,6 +73,7 @@ class _DownloadsScreenState extends ConsumerState<DownloadsScreen> with WidgetsB
           },
         ),
       ),
+      if (_tab == 0) const PowerHoldChip(),
       if (_tab == 0 && active.isNotEmpty) _summary(active),
       if (_tab == 1 && (finished.isNotEmpty || selected.isNotEmpty))
         Padding(
@@ -559,6 +562,9 @@ class _DoneTile extends ConsumerWidget {
                   case 'ringtone':
                     if (item.path != null) showRingtoneSheet(context, path: item.path!, title: item.title);
                     break;
+                  case 'convert':
+                    if (item.path != null) showConvertSheet(context, path: item.path!, isVideo: !item.audio, title: item.title);
+                    break;
                   case 'external':
                     n.openExternally(item);
                     break;
@@ -580,6 +586,7 @@ class _DoneTile extends ConsumerWidget {
                 PopupMenuItem(value: 'share', child: Text('مشاركة')),
                 PopupMenuItem(value: 'rename', child: Text('إعادة تسمية')),
                 PopupMenuItem(value: 'trim', child: Text('قص')),
+                PopupMenuItem(value: 'convert', child: Text('تحويل / ضغط')),
                 PopupMenuItem(value: 'ringtone', child: Text('تعيين كنغمة رنين')),
                 PopupMenuItem(value: 'external', child: Text('فتح في تطبيق آخر')),
                 PopupMenuItem(value: 'vault', child: Text('نقل إلى الخزنة')),

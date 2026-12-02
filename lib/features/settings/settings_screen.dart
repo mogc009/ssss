@@ -10,6 +10,8 @@ import 'appearance_screen.dart';
 import '../../core/widgets/components.dart';
 import '../vault/vault_screen.dart';
 import 'download_options.dart';
+import '../update/update_service.dart';
+import 'power_settings.dart';
 import 'storage_screen.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
@@ -241,6 +243,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
               onTap: () => n.setWifiOnly(!s.wifiOnly),
             ),
             VkCell(
+              leading: _icon(VI.battery_charging_full_rounded),
+              title: 'السرعة والبطارية',
+              subtitle: 'الشحن، توفير البطارية، ساعات الهدوء، جدول السرعة',
+              trailing: _chev(),
+              onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const PowerSettingsScreen())),
+            ),
+            VkCell(
               leading: _icon(VI.speed_rounded),
               title: 'حد السرعة لكل تحميل',
               subtitle: rate == 0 ? 'بلا حد' : '$rate KB/s',
@@ -356,12 +365,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
             ),
           ]),
           VkGroup(header: 'عن التطبيق', children: [
-            VkCell(
-              leading: _icon(VI.system_update_rounded),
-              title: 'تحديث ibetoo',
-              subtitle: 'من GitHub Releases',
-              trailing: _appUpdating ? _spin() : null,
-              onTap: _appUpdating ? null : _updateApp,
+            ValueListenableBuilder<UpdateInfo?>(
+              valueListenable: UpdateService.available,
+              builder: (context, up, _) => VkCell(
+                leading: _icon(VI.system_update_rounded),
+                title: 'تحديث ibetoo',
+                subtitle: up == null ? 'التحقق من أحدث إصدار' : 'إصدار جديد ${up.tag} جاهز للتنزيل',
+                trailing: _appUpdating
+                    ? _spin()
+                    : (up == null
+                        ? null
+                        : Container(width: 10, height: 10, decoration: BoxDecoration(color: context.vk.primary, shape: BoxShape.circle))),
+                onTap: _appUpdating ? null : _updateApp,
+              ),
             ),
             VkCell(
               leading: _icon(VI.info_outline_rounded),

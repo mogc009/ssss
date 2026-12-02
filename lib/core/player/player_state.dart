@@ -83,8 +83,8 @@ class PlayerSnapshot {
 }
 
 class QueueEntry {
-  final String uri, title;
-  const QueueEntry(this.uri, this.title);
+  final String uri, title, artist, art;
+  const QueueEntry(this.uri, this.title, {this.artist = '', this.art = ''});
 }
 
 /// Mirrors the native playback service (the one behind the notification and lock screen).
@@ -151,10 +151,20 @@ class PlayerNotifier extends StateNotifier<PlayerSnapshot> with WidgetsBindingOb
   Future<void> retry() => _op('retry');
   Future<void> sleepIn(int minutes) => _op('sleep', {'minutes': minutes});
 
+  // ---- queue editing
+  Future<void> moveInQueue(int from, int to) => _op('move', {'from': from, 'to': to});
+  Future<void> removeFromQueue(int index) => _op('remove', {'index': index});
+
+  /// Removes everything except the item that is playing.
+  Future<void> clearQueue() => _op('clearQueue');
+
   Future<List<QueueEntry>> queue() async {
     try {
       final raw = await _ch.invokeListMethod<dynamic>('player', {'op': 'queue'}) ?? const <dynamic>[];
-      return raw.whereType<Map>().map((e) => QueueEntry(e['uri'].toString(), e['title'].toString())).toList();
+      return raw
+          .whereType<Map>()
+          .map((e) => QueueEntry(e['uri'].toString(), e['title'].toString(), artist: (e['artist'] ?? '').toString(), art: (e['art'] ?? '').toString()))
+          .toList();
     } catch (_) {
       return const [];
     }

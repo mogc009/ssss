@@ -3,6 +3,8 @@
 /// attached through [AdultGuard.onBlock] at start-up.
 library;
 
+import 'gambling_data.dart';
+
 /// Thrown by the engine layer when a request is refused because the content is adult.
 class AdultBlockedException implements Exception {
   const AdultBlockedException();
@@ -10,8 +12,14 @@ class AdultBlockedException implements Exception {
   String toString() => 'ممنوع: المحتوى ده محظور في التطبيق';
 }
 
+/// Why the last block happened, so the warning sheet can speak about the right thing.
+enum BlockKind { adult, gambling }
+
 class AdultGuard {
   AdultGuard._();
+
+  /// Set whenever a check returns true; read by the warning sheet.
+  static BlockKind lastKind = BlockKind.adult;
 
   /// Set at start-up to show the warning sheet.
   static void Function()? onBlock;
@@ -27,23 +35,32 @@ class AdultGuard {
 
   // ------------------------------------------------------------------ data for the in-page shield
 
-  static List<String> get domainList => _domains.toList(growable: false);
+  static List<String> get domainList => [..._domains, ...GamblingData.domains];
   static List<String> get hostStemList => _hostStems;
   static List<String> get tldList => _tlds.toList(growable: false);
 
   // ------------------------------------------------------------------ URLs
 
   static final Map<String, bool> _urlCache = <String, bool>{};
+  static final Map<String, BlockKind> _kindCache = <String, BlockKind>{};
 
   /// True when the address belongs to an adult site, or its path/query is clearly adult.
   static bool isAdultUrl(String url) {
     final u = url.trim();
     if (u.isEmpty) return false;
     final hit = _urlCache[u];
-    if (hit != null) return hit;
+    if (hit != null) {
+      if (hit) lastKind = _kindCache[u] ?? BlockKind.adult;
+      return hit;
+    }
     final r = _isAdultUrl(u);
-    if (_urlCache.length > 400) _urlCache.remove(_urlCache.keys.first);
+    if (_urlCache.length > 400) {
+      final k = _urlCache.keys.first;
+      _urlCache.remove(k);
+      _kindCache.remove(k);
+    }
     _urlCache[u] = r;
+    if (r) _kindCache[u] = lastKind;
     return r;
   }
 
@@ -52,11 +69,18 @@ class AdultGuard {
     if (uri == null || uri.host.isEmpty) uri = Uri.tryParse('https://$raw');
     if (uri == null || uri.host.isEmpty) return false;
     final host = uri.host.toLowerCase().replaceFirst(RegExp(r'^www\d*\.'), '');
-    if (isAdultHost(host)) return true;
+    if (GamblingData.isGamblingHost(host)) {
+      lastKind = BlockKind.gambling;
+      return true;
+    }
+    if (isAdultHost(host)) {
+      lastKind = BlockKind.adult;
+      return true;
+    }
     // A search or aggregator page for adult words (google.com/search?q=porn ...).
     for (final k in _queryKeys) {
       final v = uri.queryParameters[k];
-      if (v != null && v.isNotEmpty && isAdultQuery(v)) return true;
+      if (v != null && v.isNotEmpty && isAdultQuery(v)) return true; // sets lastKind
     }
     // Strong words in the path (never the loose ones, so Wikipedia pages about health still work).
     final path = Uri.decodeComponent(uri.path.toLowerCase());
@@ -109,7 +133,13 @@ class AdultGuard {
     final s = q.trim();
     if (s.isEmpty) return false;
     if (extractUrlIsAdult(s)) return true;
-    return _matchWords(s, strict: false);
+    if (GamblingData.isGamblingQuery(s)) {
+      lastKind = BlockKind.gambling;
+      return true;
+    }
+    final adult = _matchWords(s, strict: false);
+    if (adult) lastKind = BlockKind.adult;
+    return adult;
   }
 
   /// True when a title/uploader/description of a result is clearly adult (used to drop results).

@@ -9,9 +9,12 @@ import '../../core/widgets/components.dart';
 import '../collections/collections_screen.dart';
 import '../downloads/downloads_provider.dart';
 import '../settings/settings_screen.dart';
+import '../subscriptions/auto_download_screen.dart';
 import '../vault/vault_screen.dart';
 import '../whatsapp/status_screen.dart';
 import '../youtube/yt_api.dart';
+import '../update/update_service.dart';
+import '../update/update_sheet.dart';
 import '../youtube/yt_login_screen.dart';
 
 /// Local profile: no account is required to download or play anything.
@@ -158,6 +161,30 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
     );
   }
 
+  Widget _updateBanner(UpdateInfo up) {
+    final vk = context.vk;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Sp.lg, 0, Sp.lg, Sp.md),
+      child: Material(
+        color: vk.primaryTint,
+        borderRadius: BorderRadius.circular(Rd.xl),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(Rd.xl),
+          onTap: () => showUpdateSheet(context, up),
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: Sp.md, vertical: Sp.sm + 2),
+            child: Row(children: [
+              Ico(VI.system_update_rounded, color: vk.accent, size: 22),
+              const SizedBox(width: Sp.md),
+              Expanded(child: Text('إصدار جديد ${up.tag} متاح', style: context.tt.labelLarge)),
+              Text('تحديث', style: context.tt.labelLarge?.copyWith(color: vk.accent)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
   Widget _youtubeAccount() {
     final vk = context.vk;
     return ValueListenableBuilder<bool>(
@@ -211,6 +238,10 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
       const PanelHeader(title: 'حسابي'),
       Expanded(
         child: ListView(padding: const EdgeInsets.only(top: Sp.md, bottom: Sp.xl), children: [
+          ValueListenableBuilder<UpdateInfo?>(
+            valueListenable: UpdateService.available,
+            builder: (context, up, _) => up == null ? const SizedBox.shrink() : _updateBanner(up),
+          ),
           _youtubeAccount(),
           const SizedBox(height: Sp.lg),
           Padding(
@@ -255,6 +286,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
           const SizedBox(height: Sp.lg),
           VkGroup(children: [
             VkCell(leading: _icon(VI.settings_rounded), title: 'الإعدادات', subtitle: 'التحميل والتشغيل والمظهر والأمان', trailing: _chev(), onTap: () => _push(const SettingsHost())),
+            VkCell(leading: _icon(VI.schedule_rounded), title: 'التحميل التلقائي', subtitle: 'قنوات وقوائم بتتحمّل جديدها لوحدها', trailing: _chev(), onTap: () => _push(const AutoDownloadScreen())),
             VkCell(leading: _icon(VI.video_library_rounded), title: 'مجموعاتي', trailing: _chev(), onTap: () => _push(const CollectionsScreen())),
             VkCell(leading: _icon(VI.chat_rounded), title: 'حالات واتساب', trailing: _chev(), onTap: () => _push(const StatusScreen())),
             VkCell(leading: _icon(VI.shield_outlined), title: 'الخزنة الخاصة', subtitle: 'ملفات محمية برقم سري', trailing: _chev(), onTap: () => _push(const VaultScreen())),

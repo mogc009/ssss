@@ -16,6 +16,8 @@ import '../collections/collections_provider.dart';
 import '../collections/collections_screen.dart';
 import '../downloads/downloads_provider.dart';
 import '../downloads/schedule_sheet.dart';
+import '../subscriptions/auto_download.dart';
+import '../subscriptions/auto_download_sheet.dart';
 
 /// Opens the download sheet. [seed] lets the sheet show the title/thumbnail instantly
 /// (from a search result) while the formats are still being analysed. [replaceId] swaps an
@@ -44,16 +46,10 @@ bool _isPlaylistUrl(String u) {
 
 bool _hasList(String u) => u.toLowerCase().contains('list=');
 
-const _playlistOptions = <DownloadOption>[
-  DownloadOption('أعلى جودة', false, 'bv*+ba/b'),
-  DownloadOption('1080p', false, 'bv*[height<=1080]+ba/b[height<=1080]/b', null, 1080),
-  DownloadOption('720p', false, 'bv*[height<=720]+ba/b[height<=720]/b', null, 720),
-  DownloadOption('480p', false, 'bv*[height<=480]+ba/b[height<=480]/b', null, 480),
-  DownloadOption('360p', false, 'bv*[height<=360]+ba/b[height<=360]/b', null, 360),
-  DownloadOption('M4A · سريع', true, 'ba[ext=m4a]/ba/b', null, null, 'm4a', 0),
-  DownloadOption('MP3 · 128K', true, 'ba/b', null, null, 'mp3', 128),
-  DownloadOption('MP3 · 320K', true, 'ba/b', null, null, 'mp3', 320),
-];
+const _playlistOptions = kBatchOptions;
+
+/// A batch is queued in pieces of this size so a huge channel never floods the queue at once.
+const _batchMax = 200;
 
 String _noteFor(DownloadOption o) {
   if (o.audio) {
@@ -919,7 +915,12 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
                     ]),
                     const SizedBox(height: Sp.sm),
                     Row(children: [
-                      Expanded(child: Text('محدد $chosen من ${pl.entries.length}', style: context.tt.labelMedium)),
+                      Expanded(
+                        child: Text(
+                          'محدد $chosen من ${pl.entries.length}${_estimate(pl, _playlistOptions[_plQuality])}',
+                          style: context.tt.labelMedium,
+                        ),
+                      ),
                       TextButton(onPressed: () => _pickRange(pl.entries.length), child: const Text('من - إلى')),
                       TextButton(
                         onPressed: () => setState(() {
@@ -979,10 +980,16 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
                   messenger.showSnackBar(SnackBar(content: Text('تم حفظ $n عنصر في مجموعة «${pl.title}»')));
                 },
               ),
+              const SizedBox(width: Sp.xs),
+              IconButton.filledTonal(
+                tooltip: 'تحميل تلقائي للجديد',
+                icon: const Ico(VI.schedule_rounded),
+                onPressed: () => showAutoDownloadSheet(context, url: widget.url, title: pl.title, initialQuality: _plQuality),
+              ),
               const SizedBox(width: Sp.md),
               Expanded(
                 child: VkButton(
-                  label: _busy ? 'جارٍ الإضافة…' : 'تحميل المحدد ($chosen)',
+                  label: _busy ? 'جارٍ الإضافة…' : (chosen > _batchMax ? 'تحميل أول $_batchMax من المحدد' : 'تحميل المحدد ($chosen)'),
                   icon: VI.download_rounded,
                   onPressed: chosen == 0 || _busy
                       ? null
@@ -991,12 +998,20 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
                           setState(() => _busy = true);
                           try {
                             final n = ref.read(downloadsProvider.notifier);
+                            final picked = [for (var i = 0; i < pl.entries.length; i++) if (!_excluded.contains(i)) i];
+                            final batch = picked.take(_batchMax).toList();
                             final count = await n.enqueueMany(
-                              [for (var i = 0; i < pl.entries.length; i++) if (!_excluded.contains(i)) pl.entries[i]],
+                              [for (final i in batch) pl.entries[i]],
                               _playlistOptions[_plQuality],
                               group: pl.title,
                             );
-                            _done(count == 0 ? 'العناصر دي موجودة بالفعل في التحميلات' : 'تمت إضافة $count عنصر · تابعهم من التحميلات');
+                            if (picked.length > _batchMax) {
+                              // keep the sheet open: the pieces already queued are unticked, so the next tap continues
+                              setState(() => _excluded.addAll(batch));
+                              _snack('تمت إضافة $count عنصر. باقي ${picked.length - batch.length}، اضغط تاني لإضافتهم');
+                            } else {
+                              _done(count == 0 ? 'العناصر دي موجودة بالفعل في التحميلات' : 'تمت إضافة $count عنصر · تابعهم من التحميلات');
+                            }
                           } catch (e) {
                             _snack(friendlyError(e));
                           } finally {
@@ -1010,6 +1025,18 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
         ]);
       },
     );
+  }
+
+  /// "≈ 1.2 GB" for the chosen items, from their durations (empty when none has a known length).
+  String _estimate(PlaylistInfo pl, DownloadOption o) {
+    var bytes = 0, known = 0;
+    for (var i = 0; i < pl.entries.length; i++) {
+      final d = pl.entries[i].duration;
+      if (_excluded.contains(i) || d == null) continue;
+      bytes += estimateBytes(d, o);
+      known++;
+    }
+    return known == 0 ? '' : ' · ≈ ${fmtBytes(bytes)}';
   }
 
   /// Selects a continuous range, handy for long courses and series.

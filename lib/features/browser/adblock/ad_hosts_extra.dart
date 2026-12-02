@@ -1,0 +1,48 @@
+/// Extra always-on ad lists: adult advertising networks and cam-affiliate redirectors, and betting/casino
+/// advertising and affiliate networks. Matched by suffix like [kAdHosts]; checked in [isBlockedAdHost].
+
+const Set<String> kAdultAdHosts = {
+  'trafficfactory.biz', 'trafficfactory.com', 'tubecorporate.com', 'tubecorp.com', 'juicyads.com', 'juicyads.net',
+  'exoclick.com', 'exosrv.com', 'exdynsrv.com', 'exoticads.com', 'plugrush.com', 'clickadilla.com', 'adxxx.com',
+  'adxxx.me', 'ero-advertising.com', 'eroadvertising.com', 'trafficstars.com', 'trfstars.com', 'tsyndicate.com',
+  'adsco.re', 'realsrv.com', 'realtimebidding.online', 'trafficjunky.net', 'trafficjunky.com', 'tjmedia.com',
+  'adtng.com', 'adtng.net', 'fapcdn.com', 'crakrevenue.com', 'crakmedia.com', 'cpmstar.com', 'cpaway.com',
+  'clickadu.com', 'clickaine.com', 'adspyglass.com', 'ad-center.com', 'adcenter.xxx', 'camsoda.com',
+  'dating-affiliate.com', 'datingvip.com', 'traffichaus.com', 'trafficforce.com', 'trafficfactory.xxx',
+  'clickdealer.com', 'clickdealer.co.uk', 'adultadworld.com', 'adult-adnetwork.com', 'adultmoda.com',
+  'adultforce.com', 'pornads.com', 'xxxads.com', 'sexad.net', 'sexads.com', 'sexads.biz', 'sexadnetwork.com',
+  'nakedads.com', 'sexyads.com', 'hotadsx.com', 'pussycash.com', 'nastydollars.com', 'cashthat.com',
+  'naughtyadserve.com', 'wmcash.com', 'wmcash.net', 'teasercash.com', '321cash.com', 'crakcash.com', 'cash-duck.com',
+  'ads.cam', 'stripcash.com', 'camsoda-partners.com', 'chaturbate-affiliate.com', 'chaturbate.com', 'cam4.com',
+  'cam4ads.com', 'stripchat.com', 'bongacams.com', 'bongacash.com', 'livejasmin.com', 'awempire.com', 'awejmp.com',
+  'imlive.com', 'flirt4free.com', 'myfreecams.com', 'mfcimg.com', 'fansly-ads.com', 'onlyfans.com', 'fansly.com',
+  'mate1.com', 'adultfriendfinder.com', 'ffconnecting.com', 'friendfinder.com', 'ashleymadison.com',
+  'hookupfinder.com', 'meetsexyplease.com', 'datinglocal.net', 'flirtwith.me', 'flirtlocal.com', 'sexdatemeet.com',
+  'tinyadult.com', 'popcash.net', 'popads.net', 'propellerads.com', 'propellerclick.com', 'onclickads.net',
+  'onclasrv.com', 'onclkds.com', 'adsterra.com', 'adsterratools.com', 'hilltopads.net', 'hilltopads.com',
+  'popunder.net', 'pop-under.ru', 'richpush.co', 'evadav.com', 'monetag.com', 'a-ads.com', 'ad-maven.com',
+  'admaven.com', 'mondiad.com', 'bidvertiser.com', 'clicksor.com', 'clicksor.net', 'infolinks.com', 'xlviirdr.com',
+  'xlirdr.com', 'xlivrdr.com', 'xlviiirdr.com', 'rdtcdn.com', 'tubeadvertising.eu', 'adxpansion.com',
+  'adtraction.com',
+};
+
+const Set<String> kGamblingAdHosts = {
+  '1xbet-affiliate.com', '1xpartners.com', '1xaffiliates.com', '1xbetpartners.com', 'melbet-partners.com',
+  'melbetpartners.com', 'betwinner-partners.com', 'betwinnerpartners.com', '22bet-partners.com',
+  'linebet-partners.com', 'megapari-partners.com', 'mostbet-partners.com', 'mostbetpartners.com',
+  'paripesa-partners.com', 'parimatch-partners.com', 'pin-up-partners.com', 'pinup-partners.com',
+  '1win-partners.com', '1winpartners.com', 'betandyou-partners.com', 'helabet-partners.com', 'cellxpert.com',
+  'cellxpert.net', 'income-access.com', 'incomeaccess.com', 'myaffiliates.com', 'affiliatewiz.com', 'netrefer.com',
+  'netrefer.co', 'referon.com', 'raventrack.com', 'wynta.com', 'tracker.1xbet.com', 'tracker.melbet.com',
+  'trackerbet.com', 'lotteryaffiliate.com', 'casino-affiliate.com', 'casinoaffiliateprograms.com',
+  'gamblingaffiliation.com', 'affiliatesplanet.com', 'bet365affiliates.com', 'betfairaffiliates.com',
+  'betwayaffiliates.com', 'unibetaffiliates.com', 'bwinaffiliates.com', 'partners.bet', 'partnersbet.com',
+  'betaffiliate.com', 'betaffiliates.com', 'bets-affiliate.com', 'sportsaffiliates.com', 'softswiss-affiliates.com',
+  'affilka.com', 'affilka.net', 'alanbase.com', 'alanbase.net', 'scaleo.io', 'trackmybets.com',
+  'betmaster-partners.com', '888affiliates.com', '888partners.com', 'pokeraffiliate.com', 'pokerstarsaffiliates.com',
+  'partypokeraffiliates.com', 'stakeaffiliates.com', 'stakepartners.com', 'bcgame-affiliate.com',
+  'bcgameaffiliate.com', 'vulkan-partners.com', 'vulkanbet-partners.com', 'fun88-partners.com',
+  'dafabet-partners.com', 'dafaaffiliates.com', 'baji-partners.com', 'bajipartners.com', 'betbhai-partners.com',
+  'mostbet-bonus.com', '1xbet-bonus.com', 'melbet-bonus.com', 'promo-1xbet.com', 'promo-melbet.com',
+  'promo-linebet.com', 'betwinner-promo.com', 'megapari-promo.com', 'paripesa-promo.com',
+};

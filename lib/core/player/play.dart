@@ -33,3 +33,43 @@ Future<void> showMusicPlayerWhenReady(String id) async {
   final context = navigatorKey.currentContext;
   if (context != null && context.mounted) await openFullPlayer(context);
 }
+
+// ---------------------------------------------------------------------------------------------
+// Queue helpers for item menus. Items are {'uri': path, 'title': name}, the same shape as playMedia's queue.
+
+void _toast(String message) {
+  final c = navigatorKey.currentContext;
+  if (c == null) return;
+  ScaffoldMessenger.maybeOf(c)
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(message), duration: const Duration(seconds: 2)));
+}
+
+Future<void> _enqueue(List<Map<String, String>> items, bool next) async {
+  if (items.isEmpty) return;
+  try {
+    await _native.invokeMethod('player', {'op': 'enqueue', 'items': items, 'next': next});
+    _toast(next
+        ? (items.length == 1 ? 'هيتشغل بعد الحالي' : 'هيتشغلوا ${items.length} بعد الحالي')
+        : (items.length == 1 ? 'اتضاف لقائمة التشغيل' : 'اتضافوا ${items.length} لقائمة التشغيل'));
+  } catch (_) {
+    _toast('مقدرتش أضيف للقائمة');
+  }
+}
+
+/// Adds audio files to the end of the play queue (starts playing if nothing is).
+Future<void> enqueueAudio(List<Map<String, String>> items) => _enqueue(items, false);
+
+/// Puts audio files right after the current one.
+Future<void> playNext(List<Map<String, String>> items) => _enqueue(items, true);
+
+/// "تشغيل الكل": plays a whole list of audio files, optionally in random order, and opens the player.
+Future<void> playAllAudio(List<Map<String, String>> items, {bool shuffle = false}) async {
+  if (items.isEmpty) return;
+  var start = 0;
+  if (shuffle && items.length > 1) start = DateTime.now().microsecondsSinceEpoch % items.length;
+  try {
+    await _native.invokeMethod('player', {'op': 'shuffle', 'value': shuffle});
+  } catch (_) {}
+  await playMedia(uri: items[start]['uri']!, audio: true, queue: items, start: 0);
+}

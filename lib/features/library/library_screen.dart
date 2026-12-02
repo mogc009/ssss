@@ -10,6 +10,7 @@ import '../media_tools/rename_dialog.dart';
 import '../media_tools/ringtone_sheet.dart';
 import '../media_tools/share_sheet.dart';
 import '../media_tools/trim_sheet.dart';
+import '../media_tools/convert_sheet.dart';
 import '../vault/vault_screen.dart';
 import '../whatsapp/status_screen.dart';
 
@@ -136,6 +137,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           case 'ringtone':
             showRingtoneSheet(context, path: d.path!, title: d.title);
             break;
+          case 'convert':
+            showConvertSheet(context, path: d.path!, isVideo: !d.audio, title: d.title);
+            break;
           case 'open':
             ref.read(downloadsProvider.notifier).openExternally(d);
             break;
@@ -154,6 +158,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         PopupMenuItem(value: 'share', child: Text('مشاركة')),
         PopupMenuItem(value: 'rename', child: Text('إعادة تسمية')),
         PopupMenuItem(value: 'trim', child: Text('قص')),
+        PopupMenuItem(value: 'convert', child: Text('تحويل / ضغط')),
         PopupMenuItem(value: 'ringtone', child: Text('تعيين كنغمة رنين')),
         PopupMenuItem(value: 'open', child: Text('فتح بتطبيق آخر')),
         PopupMenuItem(value: 'collection', child: Text('إضافة إلى مجموعة')),

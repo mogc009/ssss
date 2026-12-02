@@ -53,7 +53,23 @@ if "android:roundIcon" not in t:
 service = f'    <service android:name="{PKG}.DownloadService" android:exported="false" android:foregroundServiceType="dataSync"/>\n'
 if "DownloadService" not in t:
     t = t.replace("</application>", service + "    </application>", 1)
-t=t.replace("</activity>", '<intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/plain"/></intent-filter></activity>',1)
+# Links reach the app by "Share" (one or several), and by "open with" on a video / music web link.
+_hosts = ["youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com", "youtu.be",
+          "tiktok.com", "www.tiktok.com", "m.tiktok.com", "vm.tiktok.com", "vt.tiktok.com",
+          "facebook.com", "www.facebook.com", "m.facebook.com", "web.facebook.com", "fb.watch",
+          "instagram.com", "www.instagram.com", "x.com", "www.x.com", "twitter.com", "www.twitter.com", "mobile.twitter.com",
+          "vimeo.com", "www.vimeo.com", "soundcloud.com", "www.soundcloud.com", "m.soundcloud.com", "on.soundcloud.com",
+          "dailymotion.com", "www.dailymotion.com", "reddit.com", "www.reddit.com", "v.redd.it",
+          "twitch.tv", "www.twitch.tv", "clips.twitch.tv"]
+_view_filter = ('<intent-filter><action android:name="android.intent.action.VIEW"/><category android:name="android.intent.category.DEFAULT"/>'
+                '<category android:name="android.intent.category.BROWSABLE"/><data android:scheme="https"/><data android:scheme="http"/>'
+                + "".join('<data android:host="%s"/>' % h for h in _hosts) + '</intent-filter>')
+# Flutter would turn an opened web link into a navigation route; we route links ourselves.
+t=t.replace("</activity>", '<meta-data android:name="flutter_deeplinking_enabled" android:value="false"/><intent-filter><action android:name="android.intent.action.SEND"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/plain"/></intent-filter>'
+            '<intent-filter><action android:name="android.intent.action.SEND_MULTIPLE"/><category android:name="android.intent.category.DEFAULT"/><data android:mimeType="text/plain"/></intent-filter>'
+            + _view_filter + '</activity>',1)
+# App lock: fingerprint / face prompt
+t=t.replace("<application",'<uses-permission android:name="android.permission.USE_BIOMETRIC"/><application',1)
 t=t.replace("</application>", '<provider android:name=".VaultProvider" android:authorities="${applicationId}.vault" android:exported="false"/></application>')
 t=t.replace("</application>", '<activity android:name=".PlaybackActivity" android:exported="false" android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" android:launchMode="singleTop" android:supportsPictureInPicture="true" android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout"/><service android:name=".PlaybackService" android:foregroundServiceType="mediaPlayback" android:exported="false"><intent-filter><action android:name="androidx.media3.session.MediaSessionService"/></intent-filter></service></application>')
 t=t.replace("<application",'<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK"/><application',1)
@@ -62,7 +78,8 @@ t=t.replace("<application",'<uses-permission android:name="android.permission.RE
 t=t.replace("<application",'<uses-permission android:name="android.permission.WRITE_SETTINGS"/><uses-permission android:name="android.permission.WRITE_CONTACTS"/><application',1)
 # Scheduled downloads: exact alarm + re-arm after a reboot
 t=t.replace("<application",'<uses-permission android:name="android.permission.USE_EXACT_ALARM"/><uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32"/><uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/><application',1)
-t=t.replace("</application>",'<receiver android:name=".ScheduleReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter></receiver></application>',1)
+t=t.replace("</application>",'<receiver android:name=".UpdateReceiver" android:exported="false"/></application>',1)
+t=t.replace("</application>",'<receiver android:name=".AutoDownloadReceiver" android:exported="false"/><receiver android:name=".ScheduleReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter></receiver></application>',1)
 t=t.replace("</application>",'<provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths"/></provider></application>')
 (res/"xml").mkdir(exist_ok=True)
 (res/"xml/update_paths.xml").write_text('<paths><cache-path name="updates" path="updates/"/></paths>')

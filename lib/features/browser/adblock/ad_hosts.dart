@@ -1,5 +1,7 @@
-/// Built-in lists for the in-app ad blocker: advertising, popunder and tracking domains
-/// (matched by suffix), and hosts that must never be blocked.
+// Built-in lists for the in-app ad blocker: advertising, popunder and tracking domains
+// (matched by suffix), and hosts that must never be blocked.
+
+import 'ad_hosts_extra.dart';
 
 const Set<String> kAdHosts = {
   // Google / big ad networks,
@@ -115,7 +117,11 @@ bool isAllowedHost(String host) => _inSet(host, kAllowHosts);
 /// adservice.google.com is blocked even though google.com is allowed, and a tie goes to the allow list.
 bool isBlockedAdHost(String host) {
   if (host.isEmpty) return false;
-  final ad = _depth(host, kAdHosts);
+  var ad = _depth(host, kAdHosts);
+  for (final extra in const [kAdultAdHosts, kGamblingAdHosts]) {
+    final d = _depth(host, extra);
+    if (d >= 0 && (ad < 0 || d < ad)) ad = d;
+  }
   if (ad < 0) return false;
   final allow = _depth(host, kAllowHosts);
   return allow < 0 || ad < allow;

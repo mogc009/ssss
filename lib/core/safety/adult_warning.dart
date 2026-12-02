@@ -12,11 +12,33 @@ void installAdultGuard() {
 
 bool _showing = false;
 
+class _Msg {
+  final String lead, body, advice, dua, button;
+  const _Msg(this.lead, this.body, this.advice, this.dua, this.button);
+}
+
+const _adultMsg = _Msg(
+  'المحتوى ده حرام، ومحظور في التطبيق بشكل نهائي ومش هتقدر تفتحه أو تدوّر عليه أو تحمّله.',
+  'اللي بيشوفه أو بيساعد في نشره بيشيل ذنوبه، وكل نظرة محرّمة بتتحاسب عليها يوم القيامة. إحنا حاجزينه عنك حماية ليك ولقلبك ولأهل بيتك.',
+  'غضّ بصرك، وسارع بالتوبة واستغفر ربك، فإن الله يحب التوابين ويحب المتطهرين. وأي وقت رجعت فيه له، فرحمته أوسع من ذنبك.',
+  'اللهم طهّر قلوبنا، واحفظ أبصارنا وفروجنا، واغفر لنا وارحمنا، وباعد بيننا وبين الفواحش ما ظهر منها وما بطن.',
+  'تمام، أستغفر الله',
+);
+
+const _gamblingMsg = _Msg(
+  'القمار والمراهنات حرام، والتطبيق بيحجبها نهائيًا ومش هتقدر تفتح مواقعها أو تدوّر عليها.',
+  'قال الله تعالى: ﴿إِنَّمَا الْخَمْرُ وَالْمَيْسِرُ وَالْأَنصَابُ وَالْأَزْلَامُ رِجْسٌ مِّنْ عَمَلِ الشَّيْطَانِ فَاجْتَنِبُوهُ لَعَلَّكُمْ تُفْلِحُونَ﴾. وهي تاخد المال وتهدم البيوت وتبدأ بربح وهمي وتنتهي بخسارة حقيقية.',
+  'ابعد عنها من أول خطوة، وتب إلى الله واستغفره، واطلب الرزق الحلال ولو كان قليلًا، فالبركة فيه أكبر من كنوز الحرام.',
+  'اللهم اكفنا بحلالك عن حرامك، وأغننا بفضلك عمّن سواك، وارزقنا رزقًا حلالًا طيبًا مباركًا.',
+  'تمام، أستغفر الله',
+);
+
 /// A firm but caring warning, shown whenever adult content is searched for, opened or downloaded.
 Future<void> showAdultWarning() async {
   final context = navigatorKey.currentContext;
   if (context == null || !context.mounted || _showing) return;
   _showing = true;
+  final m = AdultGuard.lastKind == BlockKind.gambling ? _gamblingMsg : _adultMsg;
   try {
     await showModalBottomSheet<void>(
       context: context,
@@ -47,25 +69,25 @@ Future<void> showAdultWarning() async {
               child: SingleChildScrollView(
                 child: Column(children: [
                   Text(
-                    'المحتوى ده حرام، ومحظور في التطبيق بشكل نهائي ومش هتقدر تفتحه أو تدوّر عليه أو تحمّله.',
+                    m.lead,
                     textAlign: TextAlign.center,
                     style: ctx.tt.bodyLarge?.copyWith(fontWeight: FontWeight.w700, height: 1.7),
                   ),
                   const SizedBox(height: Sp.md),
                   Text(
-                    'اللي بيشوفه أو بيساعد في نشره بيشيل ذنوبه، وكل نظرة محرّمة بتتحاسب عليها يوم القيامة. إحنا حاجزينه عنك حماية ليك ولقلبك ولأهل بيتك.',
+                    m.body,
                     textAlign: TextAlign.center,
                     style: ctx.tt.bodyMedium?.copyWith(color: vk.textSecondary, height: 1.8),
                   ),
                   const SizedBox(height: Sp.md),
                   Text(
-                    'غضّ بصرك، وسارع بالتوبة واستغفر ربك، فإن الله يحب التوابين ويحب المتطهرين. وأي وقت رجعت فيه له، فرحمته أوسع من ذنبك.',
+                    m.advice,
                     textAlign: TextAlign.center,
                     style: ctx.tt.bodyMedium?.copyWith(color: vk.textSecondary, height: 1.8),
                   ),
                   const SizedBox(height: Sp.md),
                   Text(
-                    'اللهم طهّر قلوبنا، واحفظ أبصارنا وفروجنا، واغفر لنا وارحمنا، وباعد بيننا وبين الفواحش ما ظهر منها وما بطن.',
+                    m.dua,
                     textAlign: TextAlign.center,
                     style: ctx.tt.bodyMedium?.copyWith(color: vk.accent, height: 1.8, fontWeight: FontWeight.w600),
                   ),
@@ -73,7 +95,7 @@ Future<void> showAdultWarning() async {
               ),
             ),
             const SizedBox(height: Sp.lg),
-            VkButton(label: 'تمام، أستغفر الله', onPressed: () => Navigator.pop(ctx)),
+            VkButton(label: m.button, onPressed: () => Navigator.pop(ctx)),
           ]),
         );
       },

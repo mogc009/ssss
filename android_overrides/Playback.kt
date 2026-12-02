@@ -48,6 +48,10 @@ class PlaybackService: MediaSessionService() {
             .setSeekForwardIncrementMs(10000)
             .build()
         player.setAudioAttributes(AudioAttributes.DEFAULT,true)
+        AudioFx.attach(this,player.audioSessionId)
+        player.addListener(object:Player.Listener {
+            override fun onAudioSessionIdChanged(audioSessionId:Int) { AudioFx.attach(this@PlaybackService,audioSessionId) }
+        })
         player.setHandleAudioBecomingNoisy(true)
         player.setWakeMode(C.WAKE_MODE_NETWORK)
         val open=PendingIntent.getActivity(this,0,
@@ -60,6 +64,6 @@ class PlaybackService: MediaSessionService() {
     override fun onGetSession(controllerInfo:MediaSession.ControllerInfo):MediaSession? =
         if(controllerInfo.packageName==packageName || controllerInfo.isTrusted) session else null
     override fun onDestroy() {
-        handler.removeCallbacks(checkpoint); remember(); session.player.release(); session.release(); super.onDestroy()
+        handler.removeCallbacks(checkpoint); remember(); AudioFx.release(); session.player.release(); session.release(); super.onDestroy()
     }
 }

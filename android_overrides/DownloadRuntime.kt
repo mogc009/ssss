@@ -296,10 +296,25 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         }
         pump()
     }
+    /** Why the queue is held by a power or schedule rule (null when it runs). */
+    @Volatile var heldReason:String?=null
+    private var lastRate=-1
     fun pump() {
         val host=service ?: return
         val queued=rows.values.filter { it.optString("status")=="queued" }
-        if(queued.isEmpty() && running.isEmpty()) { service=null; host.stopSelf(); return }
+        if(queued.isEmpty() && running.isEmpty()) { heldReason=null; service=null; host.stopSelf(); return }
+        val hold=PowerRules.holdReason(this)
+        heldReason=hold
+        if(hold!=null) {
+            running.toList().forEach { id -> rows[id]?.takeIf { it.optString("status")=="running" }?.let { change(it,"queued"); stopWorker(id) } }
+            return
+        }
+        // the speed schedule changed: restart running downloads so they pick up the new limit
+        val rateNow=PowerRules.rateKb(this,prefs.getInt("rate",0))
+        if(lastRate>=0 && rateNow!=lastRate && running.isNotEmpty()) {
+            lastRate=rateNow
+            running.toList().forEach { id -> rows[id]?.takeIf { it.optString("status")=="running" }?.let { change(it,"queued"); stopWorker(id) } }
+        }
         val ready=queued.filter { it.getString("id") !in holding }.sortedByDescending { it.optLong("prio") }
         val next=QueuePolicy.next(ready.map { it.getString("id") },running,prefs.getInt("max",3),prefs.getBoolean("wifi",false),isWifi())
         for(id in next) {
@@ -433,7 +448,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     }
     private fun freshInfo(url:String):File? = infoFile(url).takeIf { it.isFile && it.length()>2 && System.currentTimeMillis()-it.lastModified()<INFO_TTL }
 
-    fun dumpJson(target: String, flat: Boolean, firstOnly: Boolean = false): String {
+    fun dumpJson(target: String, flat: Boolean, firstOnly: Boolean = false, end: Int = 1000): String {
         val req = YoutubeDLRequest(target)
         cookieOption(req)
         req.addOption("-J")
@@ -442,7 +457,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         req.addOption("--socket-timeout","15")
         if (!flat) req.addOption("--extractor-args","youtube:skip=translated_subs")
         if (firstOnly) req.addOption("--playlist-items","1")
-        if (flat) { req.addOption("--flat-playlist"); req.addOption("--playlist-end","1000") } else req.addOption("--no-playlist")
+        if (flat) { req.addOption("--flat-playlist"); req.addOption("--playlist-end",end.toString()) } else req.addOption("--no-playlist")
         val out = reading { YoutubeDL.getInstance().execute(req).out }
         // The analysis is reused by the download that usually follows, so it can start immediately.
         if (!flat && !firstOnly) runCatching { infoFile(target).writeText(out) }
@@ -513,7 +528,8 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         val req = if(info!=null) YoutubeDLRequest(emptyList<String>()) else YoutubeDLRequest(url)
         if(info!=null) req.addOption("--load-info-json",info.absolutePath)
         cookieOption(req)
-        val rate=prefs.getInt("rate",0)
+        val rate=PowerRules.rateKb(this,prefs.getInt("rate",0))
+        lastRate=rate
         if(rate>0) req.addOption("--limit-rate","${rate}K")
         val subs=if(row.has("subs")) row.optBoolean("subs") else prefs.getBoolean("subs",false)
         if(!audio && subs) {

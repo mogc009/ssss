@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'ad_hosts.dart';
+import 'ad_hosts_extra.dart';
 
 /// Cosmetic rules: containers that only ever hold advertising. Specific on purpose,
 /// so real content is never hidden.
@@ -25,7 +26,7 @@ height:0!important;max-height:0!important;min-height:0!important;overflow:hidden
 /// Builds the script injected into pages. [soft] keeps only the pop-up guard (supported sites),
 /// the full version also filters requests, removes ad nodes and click-catching overlays.
 String buildAdBlockScript({required bool soft}) {
-  final hosts = jsonEncode(kAdHosts.toList());
+  final hosts = jsonEncode([...kAdHosts, ...kAdultAdHosts, ...kGamblingAdHosts]);
   final allow = jsonEncode(kAllowHosts.toList());
   final css = jsonEncode(kAdCss.replaceAll('\n', ''));
   return '''

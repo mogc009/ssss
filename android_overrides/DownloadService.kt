@@ -19,8 +19,19 @@ class DownloadService : Service() {
         override fun onLost(n:android.net.Network) = changed()
         private fun changed() { android.os.Handler(mainLooper).post { runtime.networkChanged() } }
     }
-    override fun onCreate() { super.onCreate(); runtime.service=this; cm.registerDefaultNetworkCallback(callback) }
-    override fun onDestroy() { cm.unregisterNetworkCallback(callback); if(runtime.service===this) runtime.service=null; super.onDestroy() }
+    private val rulesHandler by lazy { android.os.Handler(mainLooper) }
+    // re-checks the power rules and quiet hours while downloads wait (battery, charger and clock changes)
+    private val rulesTick = object: Runnable { override fun run() { runtime.pump(); rulesHandler.postDelayed(this,30000) } }
+    private val powerReceiver = object: android.content.BroadcastReceiver() { override fun onReceive(c:Context,i:Intent) { runtime.pump() } }
+    override fun onCreate() {
+        super.onCreate(); runtime.service=this; cm.registerDefaultNetworkCallback(callback)
+        val f=android.content.IntentFilter().apply { addAction(Intent.ACTION_POWER_CONNECTED); addAction(Intent.ACTION_POWER_DISCONNECTED); addAction(Intent.ACTION_BATTERY_LOW); addAction(Intent.ACTION_BATTERY_OKAY) }
+        registerReceiver(powerReceiver,f); rulesHandler.postDelayed(rulesTick,30000)
+    }
+    override fun onDestroy() {
+        rulesHandler.removeCallbacks(rulesTick); try { unregisterReceiver(powerReceiver) } catch(_:Throwable) {}
+        cm.unregisterNetworkCallback(callback); if(runtime.service===this) runtime.service=null; super.onDestroy()
+    }
     override fun onTimeout(startId:Int, fgsType:Int) { runtime.pauseAll(); stopSelf() }
     override fun onBind(intent: Intent?): IBinder? = null
 

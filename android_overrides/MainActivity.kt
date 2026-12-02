@@ -90,15 +90,17 @@ class MainActivity : FlutterActivity() {
         super.cleanUpFlutterEngine(flutterEngine)
     }
     private var share:MethodChannel?=null
-    override fun onNewIntent(intent:Intent) { super.onNewIntent(intent); setIntent(intent); if(intent.action==Intent.ACTION_SEND) share?.invokeMethod("available",null) }
+    override fun onNewIntent(intent:Intent) { super.onNewIntent(intent); setIntent(intent); if(ShareIntake.isShare(intent)) share?.invokeMethod("available",null) }
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         PlayerBridge.connect(this)
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
+        SecurityTools.register(this,messenger)
+        SecurityTools.applySavedSecure(this)
 
         share=MethodChannel(messenger,"ibetoo/share").also { channel -> channel.setMethodCallHandler { _,res ->
-            val text=if(intent.action==Intent.ACTION_SEND) intent.getStringExtra(Intent.EXTRA_TEXT) else null
-            intent.removeExtra(Intent.EXTRA_TEXT)
+            val text=ShareIntake.textOf(intent)
+            ShareIntake.clear(intent)
             res.success(text)
         } }
         EventChannel(messenger, "vidora/progress").setStreamHandler(object : EventChannel.StreamHandler {
@@ -164,6 +166,16 @@ class MainActivity : FlutterActivity() {
                     runtime.background(result) { Scheduler.add(this,ids,at) }
                 }
                 "scheduleCancel" -> { Scheduler.cancel(this,call.argument<String>("sid")!!,call.argument<Boolean>("resume")==true); result.success(null) }
+                "autoList" -> result.success(AutoDownload.list(this))
+                "autoAdd" -> {
+                    val a=call.arguments as Map<*,*>
+                    runtime.background(result) { AutoDownload.add(this,a["url"] as String,(a["selector"] as? String) ?: "bv*+ba/b",(a["label"] as? String) ?: "",
+                        a["audio"]==true,(a["afmt"] as? String) ?: "mp3",((a["abr"] as? Number)?.toInt()) ?: 0,a["wifiOnly"]!=false,((a["latest"] as? Number)?.toInt()) ?: 0) }
+                }
+                "autoRemove" -> { AutoDownload.remove(this,call.argument<String>("sid")!!); result.success(null) }
+                "autoPause" -> { AutoDownload.setPaused(this,call.argument<String>("sid")!!,call.argument<Boolean>("paused")==true); result.success(null) }
+                "autoWifi" -> { AutoDownload.setWifiOnly(this,call.argument<String>("sid")!!,call.argument<Boolean>("wifiOnly")==true); result.success(null) }
+                "autoCheck" -> runtime.background(result) { AutoDownload.checkAll(this).also { AutoDownload.rearm(this) } }
                 "bulk" -> { runtime.bulk(call.argument<List<String>>("ids")!!,call.argument<String>("op")!!); result.success(null) }
                 "prioritize" -> { runtime.prioritize(call.argument<String>("id")!!); result.success(null) }
                 "saveImage" -> runtime.background(result) { runtime.saveImage(call.argument<String>("url")!!,call.argument<String>("referer") ?: "") }
@@ -206,32 +218,13 @@ class MainActivity : FlutterActivity() {
                     require(uri.scheme=="https")
                     startActivity(Intent(Intent.ACTION_VIEW,uri)); result.success(null)
                 }
-                "fetchUpdate" -> runtime.background(result) {
-                    val url=java.net.URL(call.arguments as String)
-                    require(url.protocol=="https" && url.host=="github.com")
-                    val dir=File(cacheDir,"updates").apply { mkdirs() }
-                    val tmp=File(dir,"incoming.apk")
-                    try {
-                        val conn=url.openConnection().apply { connectTimeout=20000; readTimeout=60000 }
-                        conn.getInputStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
-                        val info=requireNotNull(packageManager.getPackageArchiveInfo(tmp.path,PackageManager.GET_SIGNING_CERTIFICATES))
-                        val installed=packageManager.getPackageInfo(packageName,PackageManager.GET_SIGNING_CERTIFICATES)
-                        require(info.packageName==packageName && info.longVersionCode>installed.longVersionCode &&
-                          info.signingInfo!!.apkContentsSigners.toSet()==installed.signingInfo!!.apkContentsSigners.toSet()) { "توقيع أو إصدار غير مطابق" }
-                        check(tmp.renameTo(File(dir,"ibetoo.apk")))
-                    } finally { tmp.delete() }
-                    true
+                "updateStart" -> {
+                    Updater.start(this, call.argument<String>("url")!!, (call.argument<Number>("size") ?: 0).toLong(), call.argument<String>("sha"))
+                    result.success(true)
                 }
-                "installUpdate" -> {
-                    if(!packageManager.canRequestPackageInstalls()){
-                        startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+packageName)))
-                        result.error("PERMISSION","اسمح بالتثبيت ثم اضغط تحديث من جديد",null)
-                    } else {
-                        val uri=androidx.core.content.FileProvider.getUriForFile(this,packageName+".updates",File(cacheDir,"updates/ibetoo.apk"))
-                        startActivity(Intent(Intent.ACTION_VIEW).setDataAndType(uri,"application/vnd.android.package-archive").addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
-                        result.success(true)
-                    }
-                }
+                "updateStatus" -> result.success(Updater.status(this))
+                "updateInstall" -> runtime.background(result) { Updater.install(this) }
+                "updateCancel" -> { Updater.cancel(this); result.success(true) }
                 "options" -> result.success(mapOf("connections" to prefs.getInt("connections",8),"autoRetry" to prefs.getBoolean("autoRetry",true),"abi" to (Build.SUPPORTED_ABIS.firstOrNull() ?: ""),"rate" to prefs.getInt("rate",0),"subs" to prefs.getBoolean("subs",false),"tree" to prefs.getString("tree",null),"cookies" to File(filesDir,"cookies.txt").isFile))
                 "rate" -> { prefs.edit().putInt("rate",(call.arguments as Int).coerceIn(0,100000)).apply(); result.success(true) }
                 "subs" -> { prefs.edit().putBoolean("subs",call.arguments as Boolean).apply(); result.success(true) }
@@ -275,6 +268,9 @@ class MainActivity : FlutterActivity() {
                 "clean" -> { runtime.cleanOrphans(); result.success(null) }
                 "snapshot" -> result.success(runtime.snapshot())
                 "insert" -> { result.success(runtime.insert(call.argument<List<String>>("rows")!!,call.argument<Boolean>("migration")==true)) }
+                "powerGet" -> result.success(PowerRules.get(this))
+                "powerSet" -> { PowerRules.set(this,call.argument<Map<String,Any>>("rules")!!); runtime.pump(); result.success(null) }
+                "powerStatus" -> result.success(runtime.heldReason ?: "")
                 "limits" -> { runtime.limits(call.argument<Int>("max")!!,call.argument<Boolean>("wifi")!!); result.success(null) }
                 "cancel" -> { runtime.pause(call.argument<String>("id")!!); runtime.pump(); result.success(null) }
                 "resume" -> { runtime.resume(call.argument<String>("id")!!); result.success(null) }
@@ -325,6 +321,7 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "mediaTools" -> MediaTools.handle(this,runtime,call,result)
+                "mediaConvert" -> MediaConvert.handle(this,runtime,call,result)
                 "updateEngine" -> runtime.background(result) { runtime.ensureInit(); runtime.updateNow() }
                 else -> result.notImplemented()
             }

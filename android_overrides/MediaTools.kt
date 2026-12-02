@@ -243,7 +243,7 @@ object MediaTools {
         }
     }
 
-    private fun findFfmpeg(ctx: Context): File? {
+    fun findFfmpeg(ctx: Context): File? {
         val roots = listOf(File(ctx.noBackupFilesDir, "youtubedl-android"), File(ctx.applicationInfo.nativeLibraryDir))
         for (root in roots) {
             if (!root.exists()) continue
@@ -313,13 +313,13 @@ object MediaTools {
 
     // ---------------------------------------------------------------- library
 
-    private fun saveToLibrary(runtime: DownloadRuntime, file: File, title: String, audio: Boolean, thumbnail: String?): Map<String, Any?> {
+    fun saveToLibrary(runtime: DownloadRuntime, file: File, title: String, audio: Boolean, thumbnail: String?, label: String = "قص"): Map<String, Any?> {
         val size = file.length()
         val uri = runtime.publish(file, false, false, null, "")
         file.delete()
         val id = "cut-" + System.nanoTime()
         val row = JSONObject()
-            .put("id", id).put("title", title).put("url", "local://$id").put("label", "قص").put("selector", "b")
+            .put("id", id).put("title", title).put("url", "local://$id").put("label", label).put("selector", "b")
             .put("audio", audio).put("createdAt", System.currentTimeMillis()).put("path", uri)
             .put("status", "done").put("progress", 1.0).put("afmt", "m4a").put("abr", 0).put("item", 0).put("bytes", size)
         if (!thumbnail.isNullOrEmpty()) row.put("thumbnail", thumbnail)

@@ -76,6 +76,7 @@ FailKind failKind(String? raw) {
 String friendlyError(Object e) {
   if (e is AdultBlockedException) return 'ممنوع: المحتوى ده محظور في التطبيق';
   final raw = rawError(e);
+  DiagLog.add('engine', raw);
   final l = raw.toLowerCase();
   switch (failKind(raw)) {
     case FailKind.space:

@@ -4,6 +4,8 @@ import '../../core/icons/vk_icons.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../formats/format_sheet.dart';
+import '../subscriptions/auto_download.dart';
+import '../subscriptions/auto_download_sheet.dart';
 import '../player/listen.dart';
 import 'yt_api.dart';
 import 'yt_channel_widgets.dart';
@@ -43,6 +45,7 @@ class _YtChannelScreenState extends State<YtChannelScreen> {
     super.initState();
     _scroll.addListener(_onScroll);
     _load();
+    _loadWatched();
   }
 
   @override
@@ -118,6 +121,30 @@ class _YtChannelScreenState extends State<YtChannelScreen> {
     }
   }
 
+  bool _watched = false;
+  String get _autoUrl => 'https://www.youtube.com/channel/${widget.channel.id}/videos';
+
+  Future<void> _loadWatched() async {
+    final w = await AutoDownloads.isWatched(_autoUrl);
+    if (mounted) setState(() => _watched = w);
+  }
+
+  Future<void> _toggleAuto() async {
+    if (_watched) {
+      final subs = await AutoDownloads.list();
+      for (final s in subs.where((s) => s.url == _autoUrl)) {
+        await AutoDownloads.remove(s.sid);
+      }
+      if (mounted) {
+        setState(() => _watched = false);
+        ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('اتوقف التحميل التلقائي لهذه القناة')));
+      }
+      return;
+    }
+    final ok = await showAutoDownloadSheet(context, url: _autoUrl, title: widget.channel.title);
+    if (ok && mounted) setState(() => _watched = true);
+  }
+
   Future<void> _signIn() async {
     await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => const YtLoginScreen()));
     if (mounted) _load();
@@ -137,6 +164,13 @@ class _YtChannelScreenState extends State<YtChannelScreen> {
           const SizedBox(width: Sp.md),
           Expanded(child: Text(widget.channel.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.titleMedium)),
         ]),
+        actions: [
+          IconButton(
+            tooltip: _watched ? 'التحميل التلقائي شغّال' : 'اشتراك تلقائي',
+            icon: Ico(_watched ? VI.check_circle_outline_rounded : VI.schedule_rounded, color: vk.accent, size: 22),
+            onPressed: _toggleAuto,
+          ),
+        ],
       ),
       body: _body(vk),
     );

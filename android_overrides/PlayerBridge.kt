@@ -10,6 +10,9 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
+import org.json.JSONArray
+import org.json.JSONObject
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
 import com.google.common.util.concurrent.ListenableFuture
@@ -36,7 +39,112 @@ object PlayerBridge {
         f.addListener({
             controller = runCatching { f.get() }.getOrNull()
             if (controller == null) future = null
+            controller?.let { c ->
+                c.addListener(object : Player.Listener {
+                    override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = schedulePersist()
+                    override fun onTimelineChanged(timeline: Timeline, reason: Int) = schedulePersist()
+                    override fun onRepeatModeChanged(repeatMode: Int) = schedulePersist()
+                    override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = schedulePersist()
+                })
+                restoreIfEmpty(app, c)
+            }
         }, ContextCompat.getMainExecutor(app))
+    }
+
+    // ---- the last queue survives closing the app (local audio files only) ----
+    private val persistTask = Runnable { persistNow() }
+    private var restoreTries = 0
+
+    private fun schedulePersist() {
+        main.removeCallbacks(persistTask)
+        main.postDelayed(persistTask, 500)
+    }
+
+    private fun persistNow() {
+        val c = controller ?: return
+        val app = appContext ?: return
+        val prefs = app.getSharedPreferences("playback", Context.MODE_PRIVATE)
+        if (c.mediaItemCount == 0) {
+            prefs.edit().remove("queue_state").apply()
+            return
+        }
+        val arr = JSONArray()
+        for (i in 0 until minOf(c.mediaItemCount, 500)) {
+            val it = c.getMediaItemAt(i)
+            if (it.mediaId.startsWith("http")) continue
+            arr.put(JSONObject().put("uri", it.mediaId).put("title", titleOf(it)))
+        }
+        if (arr.length() == 0) {
+            prefs.edit().remove("queue_state").apply()
+            return
+        }
+        prefs.edit().putString(
+            "queue_state",
+            JSONObject().put("items", arr).put("current", c.currentMediaItem?.mediaId ?: "")
+                .put("repeat", c.repeatMode).put("shuffle", c.shuffleModeEnabled).toString()
+        ).apply()
+    }
+
+    /** Puts the saved queue back (paused) so the mini player shows where the person stopped. */
+    private fun restoreIfEmpty(app: Context, c: MediaController) {
+        if (c.mediaItemCount > 0 || restoreTries >= 3) return
+        restoreTries++
+        val prefs = app.getSharedPreferences("playback", Context.MODE_PRIVATE)
+        val raw = prefs.getString("queue_state", null) ?: return
+        runCatching {
+            val j = JSONObject(raw)
+            val arr = j.getJSONArray("items")
+            val known = DownloadRuntime.get(app).playlist(true).associateBy { it.mediaId }
+            val list = ArrayList<MediaItem>()
+            for (i in 0 until arr.length()) known[arr.getJSONObject(i).getString("uri")]?.let { list.add(it) }
+            if (list.isEmpty()) return
+            val index = list.indexOfFirst { it.mediaId == j.optString("current") }.coerceAtLeast(0)
+            c.repeatMode = j.optInt("repeat", 0)
+            c.shuffleModeEnabled = j.optBoolean("shuffle", false)
+            c.setMediaItems(list, index, prefs.getLong(list[index].mediaId, 0))
+            c.prepare()
+            restoreTries = 3
+        }
+    }
+
+    private fun itemOf(known: Map<String, MediaItem>, q: Map<String, Any?>): MediaItem {
+        val id = q["uri"].toString()
+        known[id]?.let { return it }
+        val meta = MediaMetadata.Builder().setTitle((q["title"] ?: "").toString())
+        (q["artist"] as? String)?.takeIf { it.isNotBlank() }?.let { meta.setArtist(it) }
+        (q["art"] as? String)?.takeIf { it.startsWith("https://") }?.let { meta.setArtworkUri(Uri.parse(it)) }
+        return MediaItem.Builder().setMediaId(id).setUri(id).setMediaMetadata(meta.build()).build()
+    }
+
+    /** Adds audio files to the end of the queue, or right after the current one when [next]. Starts playback if idle. */
+    fun enqueue(ctx: Context, items: List<Map<String, Any?>>, next: Boolean) {
+        val app = ctx.applicationContext
+        whenReady(app) { c ->
+            val known = DownloadRuntime.get(app).playlist(true).associateBy { it.mediaId }
+            val list = items.map { itemOf(known, it) }
+            if (list.isEmpty()) return@whenReady
+            if (c.mediaItemCount == 0) {
+                val saved = app.getSharedPreferences("playback", Context.MODE_PRIVATE).getLong(list[0].mediaId, 0)
+                c.setMediaItems(list, 0, saved)
+                c.prepare()
+                c.play()
+                return@whenReady
+            }
+            var at = if (next) c.currentMediaItemIndex + 1 else c.mediaItemCount
+            for (item in list) {
+                val existing = (0 until c.mediaItemCount).firstOrNull { c.getMediaItemAt(it).mediaId == item.mediaId }
+                if (existing != null) {
+                    if (next && existing != c.currentMediaItemIndex) {
+                        val target = if (existing < at) at - 1 else at
+                        c.moveMediaItem(existing, target)
+                        at = target + 1
+                    }
+                    continue
+                }
+                c.addMediaItem(at, item)
+                at++
+            }
+        }
     }
 
     /** Loads a downloaded file (with its siblings as a queue) into the service without opening a screen. */
@@ -132,14 +240,30 @@ object PlayerBridge {
     fun handle(op: String, call: MethodCall): Any? {
         val c = controller
         when (op) {
-            "state" -> return state()
+            "state" -> {
+                if (c != null && c.mediaItemCount == 0 && restoreTries < 3) appContext?.let { restoreIfEmpty(it, c) }
+                return state()
+            }
             "queue" -> {
                 if (c == null) return emptyList<Map<String, Any?>>()
                 return (0 until c.mediaItemCount).map { i ->
                     val it = c.getMediaItemAt(i)
-                    mapOf("uri" to it.mediaId, "title" to titleOf(it))
+                    mapOf(
+                        "uri" to it.mediaId,
+                        "title" to titleOf(it),
+                        "artist" to (it.mediaMetadata.artist?.toString() ?: ""),
+                        "art" to (it.mediaMetadata.artworkUri?.toString() ?: ""),
+                    )
                 }
             }
+            "enqueue" -> {
+                val app = appContext ?: return null
+                val items = call.argument<List<Map<String, Any?>>>("items") ?: return null
+                enqueue(app, items, call.argument<Boolean>("next") == true)
+                return null
+            }
+            "eqInfo" -> return AudioFx.info()
+            "eqSet" -> { AudioFx.set(call); return null }
         }
         if (c == null) return null
         when (op) {
@@ -158,7 +282,22 @@ object PlayerBridge {
             "speed" -> c.playbackParameters = PlaybackParameters(call.argument<Number>("value")!!.toFloat())
             "shuffle" -> c.shuffleModeEnabled = call.argument<Boolean>("value") == true
             "repeat" -> c.repeatMode = call.argument<Number>("value")!!.toInt()
+            "move" -> {
+                val from = call.argument<Number>("from")!!.toInt()
+                val to = call.argument<Number>("to")!!.toInt()
+                if (from in 0 until c.mediaItemCount && to in 0 until c.mediaItemCount) c.moveMediaItem(from, to)
+            }
+            "remove" -> {
+                val i = call.argument<Number>("index")!!.toInt()
+                if (i in 0 until c.mediaItemCount) c.removeMediaItem(i)
+            }
+            "clearQueue" -> {
+                val keep = c.currentMediaItemIndex
+                for (i in c.mediaItemCount - 1 downTo 0) if (i != keep) c.removeMediaItem(i)
+            }
             "stop" -> {
+                restoreTries = 3
+                appContext?.getSharedPreferences("playback", Context.MODE_PRIVATE)?.edit()?.remove("queue_state")?.apply()
                 cancelSleep()
                 c.stop()
                 c.clearMediaItems()
