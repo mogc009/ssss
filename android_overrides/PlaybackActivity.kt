@@ -77,14 +77,14 @@ private const val ACCENT_PURPLE = 0xFF8F83FF.toInt()
 
 /** Two small glyphs the vector set does not have: three dots (more) and a list with a play mark (queue). */
 private class GlyphDrawable(private val kind: Int) : Drawable() {
-    var tint = Color.WHITE
+    var glyphColor = Color.WHITE
         set(value) { field = value; invalidateSelf() }
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND }
     override fun draw(c: Canvas) {
         val b = bounds
         val w = b.width().toFloat()
         val h = b.height().toFloat()
-        paint.color = tint
+        paint.color = glyphColor
         if (kind == 0) {
             paint.style = Paint.Style.FILL
             for (f in floatArrayOf(0.2f, 0.5f, 0.8f)) c.drawCircle(b.left + w * 0.5f, b.top + h * f, w * 0.085f, paint)
@@ -430,7 +430,7 @@ class PlaybackActivity : Activity() {
     private fun toggleQueuePanel() {
         if (isPortrait() && !inPip) { scrollQueueToCurrent(); return }
         queuePanelOpen = !queuePanelOpen
-        queueGlyph?.tint = if (queuePanelOpen) accent else Color.WHITE
+        queueGlyph?.glyphColor = if (queuePanelOpen) accent else Color.WHITE
         if (queuePanelOpen) {
             listPanel.visibility = View.VISIBLE
             listPanel.translationY = listPanel.height.toFloat().coerceAtLeast(dp(300).toFloat())
