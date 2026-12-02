@@ -355,6 +355,48 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     /** Quick calls (YouTube's JSON API, stream links, status checks) run here, so slow yt-dlp jobs on [pool] never delay them. */
     private val fastPool = Executors.newCachedThreadPool()
 
+    private val playbackJobs = ConcurrentHashMap<String, java.util.concurrent.FutureTask<Map<String, Any?>>>()
+
+    fun playbackLookup(id: String, page: String, height: Int, fallback: Boolean, result: MethodChannel.Result) {
+        val task = object : java.util.concurrent.FutureTask<Map<String, Any?>>(java.util.concurrent.Callable {
+            val videoId = StreamResolver.videoId(page)
+            if (videoId != null && !fallback) {
+                val fast = fastPool.submit<Map<String, Any?>> { StreamResolver.videoMap(page, videoId, height) }
+                try {
+                    return@Callable fast.get(7, java.util.concurrent.TimeUnit.SECONDS)
+                } catch (e: InterruptedException) {
+                    throw e
+                } catch (_: java.util.concurrent.ExecutionException) {
+                    // Try the extractor once for videos without a usable direct format.
+                } catch (_: java.util.concurrent.TimeoutException) {
+                } finally {
+                    fast.cancel(true)
+                }
+            }
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            videoPreview(page, id, height, fallback)
+        }) {
+            override fun done() {
+                playbackJobs.remove(id, this)
+                ui.post {
+                    try {
+                        result.success(get())
+                    } catch (e: Exception) {
+                        result.error("PLAYBACK", describe(e.cause ?: e), null)
+                    }
+                }
+            }
+        }
+        playbackJobs[id] = task
+        fastPool.execute(task)
+    }
+
+    fun cancelPlaybackLookup(id: String) {
+        if (playbackJobs.remove(id)?.cancel(true) == true) {
+            fastPool.execute { runCatching { YoutubeDL.getInstance().destroyProcessById(id) } }
+        }
+    }
+
     fun <T> background(result: MethodChannel.Result, fast: Boolean = false, block: () -> T) {
         (if (fast) fastPool else pool).execute {
             try {
@@ -469,19 +511,23 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     }
     private fun freshInfo(url:String):File? = infoFile(url).takeIf { it.isFile && it.length()>2 && System.currentTimeMillis()-it.lastModified()<INFO_TTL }
 
-    fun dumpJson(target: String, flat: Boolean, firstOnly: Boolean = false, end: Int = 1000): String {
+    fun dumpJson(target: String, flat: Boolean, firstOnly: Boolean = false, end: Int = 1000, playbackId: String? = null): String {
         val req = YoutubeDLRequest(target)
         cookieOption(req)
         req.addOption("-J")
         req.addOption("--no-warnings")
         req.addOption("--force-ipv4")
-        req.addOption("--extractor-retries","3")
+        req.addOption("--extractor-retries",if (playbackId == null) "3" else "0")
         req.addOption("--skip-download")
-        req.addOption("--socket-timeout","15")
+        req.addOption("--socket-timeout",if (playbackId == null) "15" else "7")
         if (!flat) req.addOption("--extractor-args","youtube:skip=translated_subs")
         if (firstOnly) req.addOption("--playlist-items","1")
         if (flat) { req.addOption("--flat-playlist"); req.addOption("--playlist-end",end.toString()) } else req.addOption("--no-playlist")
-        val out = reading { YoutubeDL.getInstance().execute(req).out }
+        val out = reading {
+            if (Thread.currentThread().isInterrupted) throw InterruptedException()
+            if (playbackId == null) YoutubeDL.getInstance().execute(req).out
+            else YoutubeDL.getInstance().execute(req, playbackId).out
+        }
         // The analysis is reused by the download that usually follows, so it can start immediately.
         if (!flat && !firstOnly) runCatching { infoFile(target).writeText(out) }
         return out
@@ -540,9 +586,9 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     }
 
     /** A small muxed (picture + sound) stream for the inline preview in search results and the Shorts viewer. */
-    private fun videoPreview(url:String):Map<String,Any?> {
+    private fun videoPreview(url:String, playbackId:String? = null, height:Int = 480, fresh:Boolean = false):Map<String,Any?> {
         ensureInit()
-        val raw=freshInfo(url)?.readText() ?: dumpJson(url,false,true)
+        val raw=(if (fresh) null else freshInfo(url)?.readText()) ?: dumpJson(url,false,true,playbackId=playbackId)
         var j=JSONObject(raw)
         if(j.optJSONArray("formats")==null) j.optJSONArray("entries")?.let { e -> if(e.length()>0) e.optJSONObject(0)?.let { j=it } }
         check(!j.optBoolean("is_live")) { "البث المباشر مش مدعوم في المعاينة" }
@@ -552,7 +598,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
             (protocol=="https" || protocol=="http") && it.optString("url").startsWith("https://") &&
                 it.optString("vcodec")!="none" && it.optString("acodec")!="none"
         }
-        val small=muxed.filter { it.optInt("height",0) in 1..480 }.maxByOrNull { it.optInt("height",0) }
+        val small=muxed.filter { it.optInt("height",0) in 1..(if (height > 0) height else 720) }.maxByOrNull { it.optInt("height",0) }
         val chosen=small ?: muxed.minByOrNull { it.optDouble("tbr",99999.0) }
             ?: if(j.optString("url").startsWith("https://")) j else null
         requireNotNull(chosen) { "مفيش مسار مناسب لمعاينة الفيديو ده" }

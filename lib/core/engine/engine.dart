@@ -495,6 +495,33 @@ class _CachedSearch {
 }
 
 /// Thin Dart wrapper over the native yt-dlp/FFmpeg engine (see MainActivity.kt).
+/// A separately cancellable lookup owned by one visible player or preload.
+class PlaybackLookup {
+  static int _next = 0;
+  final String id = 'playback-${DateTime.now().microsecondsSinceEpoch}-${_next++}';
+  bool _closed = false;
+
+  Future<PreviewStream> resolve(String url, int height, {bool fallback = false}) async {
+    Engine._blockAdultUrl(url);
+    if (_closed) throw StateError('Playback cancelled');
+    try {
+      final info = await Engine._m.invokeMapMethod<String, dynamic>('playbackLookup', {
+        'id': id, 'url': url, 'height': height, 'fallback': fallback,
+      }).timeout(const Duration(seconds: 28));
+      return PreviewStream.fromInfo(info ?? {});
+    } on TimeoutException {
+      cancel();
+      rethrow;
+    }
+  }
+
+  void cancel() {
+    if (_closed) return;
+    _closed = true;
+    unawaited(Engine._m.invokeMethod<void>('cancelPlaybackLookup', id));
+  }
+}
+
 class Engine {
   static const _m = MethodChannel('vidora/engine');
   static const _e = EventChannel('vidora/progress');

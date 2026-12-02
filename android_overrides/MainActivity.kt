@@ -168,6 +168,9 @@ class MainActivity : FlutterActivity() {
                         call.argument<Number>("start")?.toLong() ?: -1L)
                     result.success(null)
                 }
+                "playbackLookup" -> runtime.playbackLookup(call.argument<String>("id")!!, call.argument<String>("url")!!,
+                    call.argument<Int>("height") ?: 0, call.argument<Boolean>("fallback") == true, result)
+                "cancelPlaybackLookup" -> { runtime.cancelPlaybackLookup(call.arguments as String); result.success(null) }
                 "streamInfo" -> runtime.background(result, true) { runtime.streamInfo(call.argument<String>("url")!!,call.argument<Boolean>("saver")==true) }
                 "scheduleList" -> result.success(Scheduler.list(this))
                 "scheduleAdd" -> {

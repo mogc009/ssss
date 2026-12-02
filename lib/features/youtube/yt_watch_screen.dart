@@ -38,7 +38,10 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
 
   VideoPlayerController? _vc;
   bool _streamLoading = true;
-  Object? _streamErr;
+  String? _streamErr;
+  PlaybackLookup? _lookup;
+  bool _retryCached = false;
+  bool _refreshLink = false;
   int _token = 0;
 
   YtWatchDetails? _details;
@@ -69,6 +72,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
 
   @override
   void dispose() {
+    _lookup?.cancel();
     _token++;
     _hide?.cancel();
     _scroll.dispose();
@@ -91,6 +95,8 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
     _hide?.cancel();
     final tok = ++_token;
     setState(() {
+      _ps = null;
+      _retryCached = _refreshLink = false;
       _cur = v;
       _details = null;
       _dataErr = null;
@@ -115,35 +121,62 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
   }
 
   Future<void> _loadStream(YtVideo v, int tok, {Duration? resume}) async {
+    _lookup?.cancel();
+    final lookup = _lookup = PlaybackLookup();
+    final cached = _retryCached ? _ps : null;
+    final refresh = _refreshLink;
+    _retryCached = false;
+    bool opening = false;
+    VideoPlayerController? pending;
+    bool current() => mounted && tok == _token && identical(_lookup, lookup);
     try {
-      final s = await Engine.watchStream(v.url, maxHeight: _maxH).timeout(const Duration(seconds: 60), onTimeout: () => throw Exception('التجهيز أخذ وقت أطول من المعتاد'));
-      if (!mounted || tok != _token) return;
-      _ps = s;
-      final c = VideoPlayerController.networkUrl(Uri.parse(s.url), httpHeaders: s.headers);
-      await c.initialize();
+      final stream = cached ?? await lookup.resolve(v.url, _maxH, fallback: refresh);
+      if (!current()) return;
+      _ps = stream;
+      opening = true;
+      final c = VideoPlayerController.networkUrl(Uri.parse(stream.url), httpHeaders: stream.headers);
+      pending = c;
+      await c.initialize().timeout(const Duration(seconds: 12));
+      if (!current()) return;
       if (resume != null) await c.seekTo(resume);
-      if (!mounted || tok != _token) {
-        await c.dispose();
-        return;
-      }
-      c.addListener(_tick);
+      if (!current()) return;
       await c.play();
+      if (!current()) return;
+      c.addListener(_tick);
+      pending = null;
       setState(() {
         _vc = c;
         _streamLoading = false;
+        _refreshLink = false;
       });
       _poke();
     } catch (e) {
-      if (!mounted || tok != _token) return;
+      if (!current()) return;
       if (e is AdultBlockedException) {
         Navigator.of(context).maybePop();
         return;
       }
+      final detail = friendlyError(e);
       setState(() {
         _streamLoading = false;
-        _streamErr = e;
+        _retryCached = opening && cached == null && !refresh;
+        _refreshLink = opening && !_retryCached;
+        _streamErr = e is TimeoutException || detail == 'تعذر تنفيذ العملية'
+            ? (opening ? 'المشغّل مقدرش يفتح الفيديو' : 'تعذّر تجهيز رابط الفيديو')
+            : detail;
       });
+    } finally {
+      await pending?.dispose();
     }
+  }
+
+  void _retryStream() {
+    if (_streamLoading) return;
+    setState(() {
+      _streamLoading = true;
+      _streamErr = null;
+    });
+    unawaited(_loadStream(_cur, _token));
   }
 
   Future<void> _loadData(YtVideo v, int tok) async {
@@ -533,7 +566,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
         if (_streamLoading) const Center(child: SizedBox(width: 30, height: 30, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))),
         if (_streamErr != null) _playerError(context),
         if (ready && v!.isBuffering && v.isPlaying) const Center(child: SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))),
-        AnimatedOpacity(
+        if (ready && !_streamLoading && _streamErr == null) AnimatedOpacity(
           duration: const Duration(milliseconds: 160),
           opacity: _controls ? 1 : 0,
           child: IgnorePointer(ignoring: !_controls, child: _overlay(context, vk, ready, full)),
@@ -546,9 +579,9 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
         child: Padding(
           padding: const EdgeInsets.all(Sp.lg),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text(friendlyError(_streamErr!), maxLines: 3, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 12.5)),
+            Text(_streamErr!, maxLines: 3, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 12.5)),
             const SizedBox(height: Sp.sm),
-            VkButton(label: 'إعادة المحاولة', mode: VkButtonMode.secondary, expand: false, onPressed: () => _start(_cur)),
+            VkButton(label: 'إعادة المحاولة', mode: VkButtonMode.secondary, expand: false, onPressed: _retryStream),
           ]),
         ),
       );
@@ -602,7 +635,8 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
     if (h == _maxH) return;
     final pos = _vc?.value.position;
     _maxH = h;
-    final tok = ++_token;
+    _retryCached = _refreshLink = false;
+    final tok = _token;
     _releasePlayer();
     setState(() {
       _streamLoading = true;
@@ -824,7 +858,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
           child: Column(children: [
             Text(friendlyError(_dataErr!), textAlign: TextAlign.center, style: context.tt.bodySmall),
             const SizedBox(height: Sp.sm),
-            VkButton(label: 'إعادة المحاولة', mode: VkButtonMode.secondary, expand: false, onPressed: () => _start(_cur)),
+            VkButton(label: 'إعادة المحاولة', mode: VkButtonMode.secondary, expand: false, onPressed: _retryStream),
           ]),
         );
       }

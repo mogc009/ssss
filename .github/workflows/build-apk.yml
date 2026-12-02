@@ -1,5 +1,7 @@
 name: Build APK
 on:
+  push:
+    branches: [fix/playback-startup]
   workflow_dispatch:
     inputs:
       initialize_key:
@@ -92,7 +94,13 @@ jobs:
           done
           ls -lh ibetoo.apk
           (cd android && ./gradlew :app:testDebugUnitTest)
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: ibetoo-apk
+          path: ibetoo.apk
       - uses: softprops/action-gh-release@v2
+        if: github.event_name == 'workflow_dispatch'
         with:
           tag_name: v1.1.${{ github.run_number }}
           files: ibetoo.apk

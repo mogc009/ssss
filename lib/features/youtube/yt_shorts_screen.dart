@@ -31,6 +31,8 @@ class _Slot {
   VideoPlayerController? c;
   bool loading = false;
   bool failed = false;
+  PlaybackLookup? lookup;
+  bool refresh = false;
   int token = 0;
 }
 
@@ -78,6 +80,7 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
   void dispose() {
     _hintTimer?.cancel();
     for (final s in _slots.values) {
+      s.lookup?.cancel();
       s.token++;
       s.c?.dispose();
     }
@@ -132,7 +135,7 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
       if (p.next == null) _exhausted = true;
       if (added > 0) {
         setState(() {});
-        _ensure(_index + 1);
+        if (_slots[_index]?.c != null) _ensure(_index + 1);
       }
     } catch (_) {
       _exhausted = true; // paging simply stops; swiping back still works
@@ -145,75 +148,26 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
 
   // ------------------------------------------------------------------ players
 
-  final _streams = <String, Future<PreviewStream>>{};
-
-  /// A playable address for one short: YouTube's player API first (fast), yt-dlp only if that fails.
-  Future<PreviewStream> _resolve(YtVideo v, {bool slow = false}) {
-    if (slow) _streams.remove(v.id);
-    final f = _streams.putIfAbsent(v.id, () async {
-      if (!slow) {
-        try {
-          return await YtChannelApi.fastStream(v.id).timeout(const Duration(seconds: 7));
-        } catch (_) {}
-      }
-      return Engine.previewStream(v.url).timeout(const Duration(seconds: 45));
-    });
-    f.then((_) {}, onError: (Object _) {
-      _streams.remove(v.id);
-    });
-    return f;
-  }
-
   void _focus() {
-    for (final e in _slots.entries) {
-      if (e.key != _index) e.value.c?.pause();
+    for (final k in _slots.keys.toList()) {
+      final slot = _slots[k]!;
+      if (k == _index) continue;
+      slot.c?.pause();
+      if (k == _index + 1 && slot.c != null) continue;
+      _slots.remove(k);
+      slot.token++;
+      slot.lookup?.cancel();
+      slot.c?.removeListener(_tick);
+      slot.c?.dispose();
     }
     _ensure(_index);
-    _ensure(_index + 1);
-    // look further ahead: only the (cheap) addresses and the cover pictures, not the players
-    for (var k = _index + 2; k <= _index + 4 && k < _items.length; k++) {
-      _resolve(_items[k]);
-    }
-    for (var k = _index + 1; k <= _index + 3 && k < _items.length; k++) {
-      final t = _items[k].thumbnail;
-      if (t.isNotEmpty) precacheImage(NetworkImage(t), context).catchError((_) {});
-    }
-    final stale = [for (final k in _slots.keys) if ((k - _index).abs() > 1) k];
-    for (final k in stale) {
-      final s = _slots.remove(k)!;
-      s.token++;
-      s.c?.removeListener(_tick);
-      s.c?.dispose();
-    }
-    // forget addresses that fell out of the window (a stale resolve is simply never used)
-    final keep = <String>{
-      for (var k = _index - 2; k <= _index + 4; k++)
-        if (k >= 0 && k < _items.length) _items[k].id,
-    };
-    _streams.removeWhere((id, _) => !keep.contains(id));
+    if (_slots[_index]?.c != null) _ensure(_index + 1);
     final cur = _slots[_index]?.c;
     if (cur != null && !_paused) cur.play();
   }
 
   void _tick() {
     if (mounted) setState(() {});
-  }
-
-  Future<VideoPlayerController?> _open(YtVideo v, _Slot slot, int token, {required bool slow}) async {
-    final s = await _resolve(v, slow: slow);
-    if (!mounted || token != slot.token) return null;
-    final c = VideoPlayerController.networkUrl(Uri.parse(s.url), httpHeaders: s.headers);
-    try {
-      await c.initialize();
-    } catch (e) {
-      await c.dispose();
-      rethrow;
-    }
-    if (!mounted || token != slot.token) {
-      await c.dispose();
-      return null;
-    }
-    return c;
   }
 
   Future<void> _ensure(int i) async {
@@ -223,29 +177,37 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
     slot.loading = true;
     slot.failed = false;
     final token = ++slot.token;
+    final lookup = slot.lookup = PlaybackLookup();
+    bool current() => mounted && slot.token == token;
+    VideoPlayerController? pending;
     if (mounted) setState(() {});
     try {
-      VideoPlayerController? c;
-      try {
-        c = await _open(_items[i], slot, token, slow: false);
-      } catch (_) {
-        // the quick address did not play: ask yt-dlp for a proper one
-        if (!mounted || token != slot.token) return;
-        c = await _open(_items[i], slot, token, slow: true);
-      }
-      if (c == null) return;
+      final stream = await lookup.resolve(_items[i].url, 480, fallback: slot.refresh);
+      if (!current()) return;
+      final c = VideoPlayerController.networkUrl(Uri.parse(stream.url), httpHeaders: stream.headers);
+      pending = c;
+      slot.refresh = true;
+      await c.initialize().timeout(const Duration(seconds: 12));
+      if (!current()) return;
       await c.setLooping(true);
       await c.setVolume(_muted ? 0 : 1);
+      if (!current()) return;
+      pending = null;
       slot.c = c;
-      if (i == _index) c.addListener(_tick);
-      if (i == _index && !_paused) await c.play();
-      slot.loading = false;
-      if (mounted) setState(() {});
+      if (i == _index) {
+        c.addListener(_tick);
+        if (!_paused) await c.play();
+        if (current() && i == _index) unawaited(_ensure(i + 1));
+      }
     } catch (_) {
-      if (!mounted || token != slot.token) return;
-      slot.loading = false;
+      if (!current()) return;
+      slot.c?.removeListener(_tick);
+      await slot.c?.dispose();
+      slot.c = null;
       slot.failed = true;
-      setState(() {});
+    } finally {
+      await pending?.dispose();
+      if (current()) setState(() => slot.loading = false);
     }
   }
 
