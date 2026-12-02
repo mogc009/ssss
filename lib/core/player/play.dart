@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import '../engine/engine.dart';
 import 'package:flutter/services.dart';
 import '../../features/player/music_player_screen.dart';
 
@@ -13,7 +14,8 @@ class QueueVideo {
   final String uri, title;
   final String? thumb, channel;
   final bool lazy;
-  const QueueVideo({required this.uri, required this.title, this.thumb, this.channel, this.lazy = false});
+  final StreamQuality? quality;
+  const QueueVideo({required this.uri, required this.title, this.thumb, this.channel, this.lazy = false, this.quality});
 
   Map<String, String> toMap() => {
         'uri': uri,
@@ -21,16 +23,17 @@ class QueueVideo {
         if (thumb != null && thumb!.isNotEmpty) 'thumb': thumb!,
         if (channel != null && channel!.isNotEmpty) 'channel': channel!,
         if (lazy) 'lazy': '1',
+        if (quality != null) ...{'video': quality!.url, 'audio': quality!.audioUrl, 'height': quality!.height.toString()},
       };
 }
 
 /// Opens the full-screen video player on [items] (the video at [index] plays first). The rest of the list sits
 /// under the picture, tapping one jumps to it, and the next one starts by itself when the current one ends.
-Future<void> playVideoQueue(List<QueueVideo> items, {int index = 0}) async {
+Future<void> playVideoQueue(List<QueueVideo> items, {int index = 0, int? start}) async {
   if (items.isEmpty) return;
   final i = index.clamp(0, items.length - 1);
   await _native.invokeMethod('player', {'op': 'videoQueue', 'items': [for (final v in items) v.toMap()]});
-  await _native.invokeMethod('play', {'uri': items[i].uri, 'audio': false});
+  await _native.invokeMethod('play', {'uri': items[i].uri, 'audio': false, if (start != null) 'start': start});
 }
 
 /// Turns "play the next video by itself" on or off for the video player.

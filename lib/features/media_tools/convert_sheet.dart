@@ -139,7 +139,7 @@ class _ConvertSheetState extends State<_ConvertSheet> {
     _poll = Timer.periodic(const Duration(milliseconds: 500), (_) async {
       try {
         final p = await _convert<num>('progress', {'job': job});
-        if (mounted && _busy) setState(() => _progress = (p ?? 0).toDouble());
+        if (mounted && _busy && _job == job) setState(() => _progress = (p ?? 0).toDouble());
       } catch (_) {}
     });
     try {
@@ -293,10 +293,10 @@ class _ConvertSheetState extends State<_ConvertSheet> {
             ],
             const SizedBox(height: Sp.lg),
             if (_busy) ...[
-              ClipRRect(borderRadius: BorderRadius.circular(2), child: LinearProgressIndicator(value: _progress <= 0 ? null : _progress, minHeight: 3)),
+              ClipRRect(borderRadius: BorderRadius.circular(2), child: LinearProgressIndicator(value: _progress <= 0 || _progress >= 1 ? null : _progress, minHeight: 3)),
               const SizedBox(height: Sp.sm),
               Row(children: [
-                Expanded(child: Text(_progress <= 0 ? 'جارٍ التجهيز…' : 'جارٍ التحويل ${(_progress * 100).round()}%', style: context.tt.bodySmall)),
+                Expanded(child: Text(_progress <= 0 ? 'جارٍ التجهيز…' : _progress >= 1 ? 'جارٍ حفظ الملف…' : 'جارٍ التحويل ${(_progress * 100).round().clamp(1, 99)}%', style: context.tt.bodySmall)),
                 TextButton(onPressed: _cancel, child: const Text('إلغاء')),
               ]),
             ] else

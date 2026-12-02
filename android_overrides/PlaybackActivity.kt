@@ -1478,13 +1478,13 @@ class PlaybackActivity : Activity() {
     /** Starts the requested item (with an optional ordered queue and start position) unless it is already playing. */
     private fun load(p: MediaController) {
         val uri = intent.dataString ?: return
-        if (p.currentMediaItem?.mediaId != uri) {
+        val pending = PlayerBridge.takePendingVideoQueue()
+        if (p.currentMediaItem?.mediaId != uri || !pending.isNullOrEmpty()) {
             val uris = intent.getStringArrayExtra("uris")
             val titles = intent.getStringArrayExtra("titles")
             val prefs = getSharedPreferences("playback", MODE_PRIVATE)
             val list: List<MediaItem>
             val index: Int
-            val pending = PlayerBridge.takePendingVideoQueue()
             if (!pending.isNullOrEmpty()) {
                 // a queue built by the app (related videos, a playlist): entries marked lazy get their stream when they come up
                 list = pending.map { q ->
@@ -1493,7 +1493,7 @@ class PlaybackActivity : Activity() {
                     q["channel"]?.takeIf { it.isNotBlank() }?.let { meta.setArtist(it) }
                     q["thumb"]?.takeIf { it.startsWith("https://") }?.let { meta.setArtworkUri(android.net.Uri.parse(it)) }
                     if (q["lazy"] == "1") meta.setExtras(Bundle().apply { putBoolean("lazy", true) })
-                    MediaItem.Builder().setMediaId(id).setUri(id).setMediaMetadata(meta.build()).build()
+                    MediaItem.Builder().setMediaId(id).setUri(q["video"] ?: id).setMediaMetadata(meta.build()).build()
                 }
                 index = list.indexOfFirst { it.mediaId == uri }
             } else if (uris != null && uris.isNotEmpty()) {
@@ -1509,6 +1509,14 @@ class PlaybackActivity : Activity() {
             }
             val start = intent.getLongExtra("start", -1L)
             p.setMediaItems(list, index.coerceAtLeast(0), if (start >= 0) start else prefs.getLong(uri, 0))
+            val quality = pending?.getOrNull(index)
+            if (quality != null && !quality["audio"].isNullOrEmpty() && !quality["video"].isNullOrEmpty()) {
+                val args = Bundle().apply {
+                    putString("page", uri); putString("video", quality["video"]); putString("audio", quality["audio"])
+                    putInt("height", quality["height"]?.toIntOrNull() ?: 0); putLong("pos", start.coerceAtLeast(0))
+                }
+                p.sendCustomCommand(androidx.media3.session.SessionCommand(CMD_MERGE, Bundle.EMPTY), args)
+            }
             p.prepare()
         }
         p.play()

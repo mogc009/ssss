@@ -396,7 +396,9 @@ class SearchItem {
 class StreamQuality {
   final int height;
   final bool muxed;
-  const StreamQuality(this.height, this.muxed);
+  final String url, audioUrl;
+  final Map<String, String> headers;
+  const StreamQuality(this.height, this.muxed, {this.url = '', this.audioUrl = '', this.headers = const {}});
 }
 
 class AudioTrackInfo {
@@ -420,7 +422,10 @@ class PreviewStream {
     final ref = r['referer']?.toString() ?? '';
     final qs = <StreamQuality>[
       for (final q in (r['qualities'] as List? ?? const []))
-        if (q is Map) StreamQuality((q['height'] as num?)?.toInt() ?? 0, q['muxed'] == true),
+        if (q is Map) StreamQuality((q['height'] as num?)?.toInt() ?? 0, q['muxed'] == true, url: q['url']?.toString() ?? '', audioUrl: q['audioUrl']?.toString() ?? '', headers: {
+          if (q['ua'] is String && q['ua'] != '') 'User-Agent': q['ua'] as String,
+          if (q['referer'] is String && q['referer'] != '') 'Referer': q['referer'] as String,
+        }),
     ];
     final ts = <AudioTrackInfo>[
       for (final t in (r['audioTracks'] as List? ?? const []))

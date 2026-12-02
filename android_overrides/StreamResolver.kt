@@ -255,7 +255,10 @@ object StreamResolver {
 
     private fun extras(r: Resolved): Map<String, Any?> = mapOf(
         "videoId" to r.videoId, "client" to r.client,
-        "qualities" to qualities(r).map { mapOf("height" to it.first, "muxed" to it.second) },
+        "qualities" to qualities(r).map { (height, muxed) ->
+            val format = if (muxed) pickMuxed(r, height) else pickVideoOnly(r, height)
+            mapOf("height" to height, "muxed" to muxed, "url" to format?.url, "audioUrl" to (if (muxed) null else pickAudio(r, false, null)?.url), "ua" to r.ua)
+        },
         "audioTracks" to audioTracks(r).map { mapOf("id" to it.trackId, "name" to it.trackName, "isDefault" to it.trackDefault) },
     )
 

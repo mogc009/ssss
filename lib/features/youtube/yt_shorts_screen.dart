@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../core/widgets/preparation_progress.dart';
 import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -30,6 +31,7 @@ class YtShortsScreen extends StatefulWidget {
 class _Slot {
   VideoPlayerController? c;
   bool loading = false;
+  bool opening = false;
   bool failed = false;
   PlaybackLookup? lookup;
   bool refresh = false;
@@ -175,6 +177,7 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
     final slot = _slots.putIfAbsent(i, _Slot.new);
     if (slot.c != null || slot.loading) return;
     slot.loading = true;
+    slot.opening = false;
     slot.failed = false;
     final token = ++slot.token;
     final lookup = slot.lookup = PlaybackLookup();
@@ -185,6 +188,7 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
       final stream = await lookup.resolve(_items[i].url, 480, fallback: slot.refresh);
       if (!current()) return;
       final c = VideoPlayerController.networkUrl(Uri.parse(stream.url), httpHeaders: stream.headers);
+      setState(() => slot.opening = true);
       pending = c;
       slot.refresh = true;
       await c.initialize().timeout(const Duration(seconds: 12));
@@ -389,7 +393,7 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
         ),
       // tap = play / pause
       Positioned.fill(child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: current ? _toggle : null)),
-      if (slot != null && slot.loading) const Center(child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))),
+      if (slot != null && slot.loading && current) Center(child: PreparationProgress(slot.opening ? 'فتح المشغّل' : 'تجهيز الشورت', key: ValueKey(slot.lookup), opening: slot.opening)),
       if (slot != null && slot.failed)
         Center(
           child: GestureDetector(

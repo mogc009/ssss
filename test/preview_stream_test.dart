@@ -9,7 +9,7 @@ void main() {
       'referer': '',
       'height': 720,
       'qualities': [
-        {'height': 1080, 'muxed': false},
+        {'height': 1080, 'muxed': false, 'url': 'https://x/v', 'audioUrl': 'https://x/a'},
         {'height': 720, 'muxed': true},
       ],
       'audioTracks': [
@@ -21,6 +21,8 @@ void main() {
     expect(s.headers, {'User-Agent': 'UA'});
     expect(s.height, 720);
     expect(s.qualities.first.muxed, false);
+    expect(s.qualities.first.audioUrl, 'https://x/a');
+    expect(s.qualities.first.url, 'https://x/v');
     expect(s.audioTracks.length, 2);
     expect(s.audioTracks.last.name, 'Arabic');
   });

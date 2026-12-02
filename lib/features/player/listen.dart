@@ -8,6 +8,7 @@ import '../../core/player/listen_history.dart';
 import '../../core/player/play.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/effects.dart';
+import '../../core/widgets/preparation_progress.dart';
 
 const _engine = MethodChannel('vidora/engine');
 
@@ -132,7 +133,7 @@ class _ListenSheetState extends State<_ListenSheet> {
           if (_busy) ...[
             EqualizerBars(playing: true, color: vk.accent, bars: 7, height: 34),
             const SizedBox(height: Sp.md),
-            Text('بنجهز الصوت…', style: context.tt.bodyMedium),
+            const PreparationProgress('تجهيز الصوت', opening: true, seconds: 24),
             const SizedBox(height: Sp.xl),
           ] else ...[
             if (_error != null)

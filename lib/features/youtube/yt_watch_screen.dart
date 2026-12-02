@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../core/widgets/preparation_progress.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
@@ -39,6 +40,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
 
   VideoPlayerController? _vc;
   bool _streamLoading = true;
+  bool _opening = false;
   String? _streamErr;
   PlaybackLookup? _lookup;
   bool _retryCached = false;
@@ -121,10 +123,11 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
     _start(v);
   }
 
-  Future<void> _loadStream(YtVideo v, int tok, {Duration? resume}) async {
+  Future<void> _loadStream(YtVideo v, int tok, {Duration? resume, PreviewStream? selected}) async {
     _lookup?.cancel();
     final lookup = _lookup = PlaybackLookup();
-    final cached = _retryCached ? _ps : null;
+    _opening = false;
+    final cached = selected ?? (_retryCached ? _ps : null);
     final refresh = _refreshLink;
     _retryCached = false;
     final timer = Stopwatch()..start();
@@ -138,6 +141,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
       resolvedMs = timer.elapsedMilliseconds;
       _ps = stream;
       opening = true;
+      setState(() => _opening = true);
       final c = VideoPlayerController.networkUrl(Uri.parse(stream.url), httpHeaders: stream.headers);
       pending = c;
       await c.initialize().timeout(const Duration(seconds: 12));
@@ -568,7 +572,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
           Image.network(_cur.thumbnail, fit: BoxFit.cover, color: Colors.black.withValues(alpha: 0.45), colorBlendMode: BlendMode.darken, errorBuilder: (_, __, ___) => const SizedBox.shrink())
         else
           Center(child: AspectRatio(aspectRatio: v!.aspectRatio <= 0 ? 16 / 9 : v.aspectRatio, child: VideoPlayer(c))),
-        if (_streamLoading) const Center(child: SizedBox(width: 30, height: 30, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))),
+        if (_streamLoading) Center(child: PreparationProgress(_opening ? 'فتح المشغّل' : 'تجهيز الفيديو', key: ValueKey(_lookup), opening: _opening)),
         if (_streamErr != null) _playerError(context),
         if (ready && v!.isBuffering && v.isPlaying) const Center(child: SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))),
         if (ready && !_streamLoading && _streamErr == null) AnimatedOpacity(
@@ -594,7 +598,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
   void _showQuality() {
     final ps = _ps;
     if (ps == null) return;
-    final heights = [for (final q in ps.qualities) q];
+    final heights = [for (final q in ps.qualities) if (q.muxed || q.audioUrl.isNotEmpty) q];
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Theme.of(context).colorScheme.surface,
@@ -605,7 +609,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
             const Text('الجودة', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
             const SizedBox(height: Sp.sm),
             Wrap(spacing: 8, runSpacing: 8, children: [
-              ChoiceChip(label: const Text('تلقائي'), selected: _maxH == 0, onSelected: (_) { Navigator.pop(ctx); _setHeight(0); }),
+              ChoiceChip(label: Text(ps.height > 0 && _maxH == 0 ? 'تلقائي · ${ps.height}p' : 'تلقائي'), selected: _maxH == 0, onSelected: (_) { Navigator.pop(ctx); _setHeight(0); }),
               for (final q in heights)
                 ChoiceChip(
                   label: Text('${q.height}p${q.muxed ? '' : ' •'}'),
@@ -613,9 +617,9 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
                   onSelected: (_) {
                     Navigator.pop(ctx);
                     if (q.muxed) {
-                      _setHeight(q.height);
+                      _setHeight(q.height, q);
                     } else {
-                      _openNative();
+                      _openNative(q);
                     }
                   },
                 ),
@@ -629,14 +633,15 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
               ]),
             ],
             const SizedBox(height: Sp.sm),
-            const Text('• الجودات الأعلى واللغات الأخرى بتفتح في المشغل الكامل.', style: TextStyle(fontSize: 11.5)),
+            if (heights.isEmpty) const Text('المصدر أتاح مسار تشغيل واحد للفيديو ده.'),
+            TextButton(onPressed: () { Navigator.pop(ctx); _openNative(); }, child: const Text('خيارات المشغّل الكامل')),
           ]),
         ),
       ),
     );
   }
 
-  void _setHeight(int h) {
+  void _setHeight(int h, [StreamQuality? quality]) {
     if (h == _maxH) return;
     final pos = _vc?.value.position;
     _maxH = h;
@@ -647,12 +652,16 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
       _streamLoading = true;
       _streamErr = null;
     });
-    unawaited(_loadStream(_cur, tok, resume: pos));
+    final previous = _ps;
+    final selected = quality != null && quality.url.isNotEmpty && previous != null
+        ? PreviewStream(quality.url, quality.headers, height: h, qualities: previous.qualities, audioTracks: previous.audioTracks)
+        : null;
+    unawaited(_loadStream(_cur, tok, resume: pos, selected: selected));
   }
 
-  void _openNative() {
+  void _openNative([StreamQuality? quality]) {
     _vc?.pause();
-    unawaited(playVideoQueue([QueueVideo(uri: _cur.url, title: _title, thumb: _cur.thumbnail, lazy: true)]));
+    unawaited(playVideoQueue([QueueVideo(uri: _cur.url, title: _title, thumb: _cur.thumbnail, lazy: quality == null, quality: quality)], start: _vc?.value.position.inMilliseconds));
   }
 
   Widget _circle(VIcon icon, VoidCallback tap, {double size = 30, double glyph = 15}) => GestureDetector(

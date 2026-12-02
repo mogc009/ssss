@@ -595,9 +595,26 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         val formats=j.optJSONArray("formats") ?: JSONArray()
         val muxed=(0 until formats.length()).map { formats.getJSONObject(it) }.filter {
             val protocol=it.optString("protocol")
-            (protocol=="https" || protocol=="http") && it.optString("url").startsWith("https://") &&
-                it.optString("vcodec")!="none" && it.optString("acodec")!="none"
+            protocol in setOf("https", "http", "m3u8", "m3u8_native") && it.optString("url").startsWith("https://") &&
+                it.optString("vcodec") !in setOf("", "none") && it.optString("acodec") !in setOf("", "none")
         }
+        val direct = (0 until formats.length()).map { formats.getJSONObject(it) }.filter {
+            it.optString("protocol") in setOf("http", "https") && it.optString("url").startsWith("https://")
+        }
+        val audio = direct.filter { it.optString("vcodec") == "none" && it.optString("acodec") !in setOf("", "none") }
+            .maxByOrNull { it.optDouble("abr", 0.0) }
+        val videoOnly = if (audio == null) emptyList() else direct.filter {
+            it.optString("acodec") == "none" && it.optString("vcodec") !in setOf("", "none")
+        }
+        val qualities = (muxed + videoOnly).filter { it.optInt("height") > 0 }
+            .groupBy { it.optInt("height") }.toSortedMap(reverseOrder()).map { (h, options) ->
+                val combined = options.filter { it in muxed }
+                val f = (combined.ifEmpty { options }).maxByOrNull { it.optDouble("tbr", 0.0) }!!
+                val hdr = f.optJSONObject("http_headers") ?: j.optJSONObject("http_headers")
+                mapOf("height" to h, "muxed" to combined.isNotEmpty(), "url" to f.getString("url"),
+                    "audioUrl" to (if (combined.isEmpty()) audio?.optString("url") else null),
+                    "ua" to hdr?.optString("User-Agent"), "referer" to hdr?.optString("Referer"))
+            }
         val small=muxed.filter { it.optInt("height",0) in 1..(if (height > 0) height else 720) }.maxByOrNull { it.optInt("height",0) }
         val chosen=small ?: muxed.minByOrNull { it.optDouble("tbr",99999.0) }
             ?: if(j.optString("url").startsWith("https://")) j else null
@@ -605,7 +622,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         val headers=chosen.optJSONObject("http_headers") ?: j.optJSONObject("http_headers")
         return mapOf("page" to url,"stream" to chosen.getString("url"),"title" to j.optString("title"),
             "ua" to (headers?.optString("User-Agent") ?: ""),"referer" to (headers?.optString("Referer") ?: ""),
-            "width" to chosen.optInt("width",0),"height" to chosen.optInt("height",0),"duration" to j.optInt("duration",0))
+            "qualities" to qualities,"width" to chosen.optInt("width",0),"height" to chosen.optInt("height",0),"duration" to j.optInt("duration",0))
     }
 
     @Synchronized private fun refreshNotification() {
