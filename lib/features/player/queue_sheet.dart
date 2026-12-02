@@ -5,7 +5,6 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/icons/vk_icons.dart';
 import '../../core/player/player_state.dart';
 import '../../core/theme/vk_tokens.dart';
-import '../../core/widgets/components.dart';
 import '../../core/widgets/effects.dart';
 import 'player_sheet.dart';
 
@@ -101,7 +100,10 @@ class _QueueBodyState extends ConsumerState<_QueueBody> {
                     onReorder: (from, to) async {
                       if (to > from) to -= 1;
                       if (from == to) return;
-                      setState(() => _items = [..._items]..insert(to, _items.removeAt(from)));
+                      final l = [..._items];
+                      final moved = l.removeAt(from);
+                      l.insert(to, moved);
+                      setState(() => _items = l);
                       await n.moveInQueue(from, to);
                     },
                     itemBuilder: (ctx, i) {

@@ -1,3 +1,4 @@
+import '../../core/intake/clipboard_offer.dart';
 import '../../core/safety/adult_guard.dart';
 import '../../core/widgets/brand_mark.dart';
 import '../../core/widgets/ui_kit.dart';
@@ -111,6 +112,11 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final t = d?.text?.trim();
     if (!mounted) return;
     final link = extract(t);
+    // the app-wide banner (ClipboardOffer) handles clipboard links; keep this card only when it is switched off
+    if (ClipboardOffer.instance.enabled) {
+      setState(() => _clip = null);
+      return;
+    }
     setState(() => _clip = (link == _dismissed || (link != null && AdultGuard.isAdultUrl(link))) ? null : link);
   }
 

@@ -128,6 +128,12 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           case 'share':
             _share([d]);
             break;
+          case 'queue':
+            enqueueAudio([{'uri': d.path!, 'title': d.title}]);
+            break;
+          case 'next':
+            playNext([{'uri': d.path!, 'title': d.title}]);
+            break;
           case 'rename':
             renameDownload(context, ref, d);
             break;
@@ -154,16 +160,18 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             break;
         }
       },
-      itemBuilder: (_) => const [
-        PopupMenuItem(value: 'share', child: Text('مشاركة')),
-        PopupMenuItem(value: 'rename', child: Text('إعادة تسمية')),
-        PopupMenuItem(value: 'trim', child: Text('قص')),
-        PopupMenuItem(value: 'convert', child: Text('تحويل / ضغط')),
-        PopupMenuItem(value: 'ringtone', child: Text('تعيين كنغمة رنين')),
-        PopupMenuItem(value: 'open', child: Text('فتح بتطبيق آخر')),
-        PopupMenuItem(value: 'collection', child: Text('إضافة إلى مجموعة')),
-        PopupMenuItem(value: 'info', child: Text('معلومات الملف')),
-        PopupMenuItem(value: 'delete', child: Text('حذف')),
+      itemBuilder: (_) => [
+        if (d.audio) const PopupMenuItem(value: 'next', child: Text('تشغيل التالي')),
+        if (d.audio) const PopupMenuItem(value: 'queue', child: Text('إضافة لقائمة التشغيل')),
+        const PopupMenuItem(value: 'share', child: Text('مشاركة')),
+        const PopupMenuItem(value: 'rename', child: Text('إعادة تسمية')),
+        const PopupMenuItem(value: 'trim', child: Text('قص')),
+        const PopupMenuItem(value: 'convert', child: Text('تحويل / ضغط')),
+        const PopupMenuItem(value: 'ringtone', child: Text('تعيين كنغمة رنين')),
+        const PopupMenuItem(value: 'open', child: Text('فتح بتطبيق آخر')),
+        const PopupMenuItem(value: 'collection', child: Text('إضافة إلى مجموعة')),
+        const PopupMenuItem(value: 'info', child: Text('معلومات الملف')),
+        const PopupMenuItem(value: 'delete', child: Text('حذف')),
       ],
     );
   }

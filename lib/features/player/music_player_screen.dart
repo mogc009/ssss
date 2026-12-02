@@ -9,7 +9,9 @@ import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../../core/widgets/effects.dart';
 import '../downloads/downloads_provider.dart';
+import 'equalizer_sheet.dart';
 import 'mini_player.dart';
+import 'queue_sheet.dart';
 
 bool _playerOpen = false;
 
@@ -126,31 +128,7 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
     });
   }
 
-  Future<void> _queueSheet() async {
-    final n = ref.read(playerProvider.notifier);
-    final items = await n.queue();
-    if (!mounted) return;
-    await _sheet('قائمة التشغيل (${items.length})', (ctx) {
-      final cur = ref.read(playerProvider).index;
-      final vk = ctx.vk;
-      return ListView.builder(
-        shrinkWrap: true,
-        itemCount: items.length,
-        itemBuilder: (_, i) => VkCell(
-          leading: SizedBox(
-            width: 28,
-            child: i == cur ? Ico(VI.equalizer_rounded, color: vk.accent) : Text('${i + 1}', textAlign: TextAlign.center, style: ctx.tt.bodySmall),
-          ),
-          title: items[i].title,
-          titleLines: 1,
-          onTap: () {
-            n.skipTo(i);
-            Navigator.pop(ctx);
-          },
-        ),
-      );
-    });
-  }
+  Future<void> _queueSheet() => showQueueSheet(context);
 
   Widget _cover(String? art, double side, PlayerSnapshot p, PlayerNotifier n) {
     final vk = context.vk;
@@ -396,6 +374,7 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
                   child: Row(children: [
                     _action(VI.bedtime_outlined, p.sleepLeft > 0 ? _clock(p.sleepLeft) : 'مؤقت النوم', p.sleepLeft > 0, _sleepSheet),
                     _action(VI.speed_rounded, p.speed == 1 ? 'السرعة' : '${p.speed}x', p.speed != 1, _speedSheet),
+                    _action(VI.tune_rounded, 'المعادل', false, () => showEqualizerSheet(context)),
                     _action(VI.queue_music_rounded, 'القائمة', false, _queueSheet),
                   ]),
                 ),

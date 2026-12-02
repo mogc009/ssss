@@ -13,6 +13,7 @@ import 'download_options.dart';
 import '../update/update_service.dart';
 import 'power_settings.dart';
 import 'storage_screen.dart';
+import '../security/security_settings.dart';
 
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
@@ -330,6 +331,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
               onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const StorageScreen())),
             ),
           ]),
+          const SecuritySettingsGroup(),
+          const IntakeSettingsGroup(),
           VkGroup(header: 'الأمان', children: [
             VkCell(
               leading: _icon(VI.shield_outlined),

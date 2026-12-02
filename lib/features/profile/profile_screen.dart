@@ -2,6 +2,7 @@ import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import '../../core/diagnostics/report_sheet.dart';
 import '../../core/engine/engine.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/brand_mark.dart';
@@ -297,6 +298,13 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
               title: 'المساعدة والدعم',
               trailing: _chev(),
               onTap: () => _text('المساعدة والدعم', 'لو موقع وقف يحمّل: الإعدادات ← تحديث المحرك. لو ظهر طلب تأكيد إنك مش روبوت: استورد cookies.txt من حسابك. لو الجودة اختفت: من التحميلات اضغط «اعرض الجودات الحالية».'),
+            ),
+            VkCell(
+              leading: _icon(VI.bug_report_outlined),
+              title: 'أرسل تفاصيل المشكلة',
+              subtitle: 'تقرير بسيط من غير بيانات شخصية',
+              trailing: _chev(),
+              onTap: () => showReportSheet(context),
             ),
             VkCell(
               leading: _icon(VI.info_outline_rounded),
