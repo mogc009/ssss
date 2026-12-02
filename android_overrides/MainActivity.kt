@@ -242,6 +242,14 @@ class MainActivity : FlutterActivity() {
                     }
                 }
                 "ytFeed" -> runtime.background(result) { YoutubeFeed.fetch(this, call.argument<String>("kind") ?: "home", call.argument<String>("query"), call.argument<String>("continuation")) }
+                "ytRaw" -> runtime.background(result) { YoutubeChannelNative.post(this, call.argument<String>("endpoint") ?: "browse", call.argument<String>("body") ?: "{}", call.argument<Boolean>("auth") == true) }
+                "ytPlayer" -> runtime.background(result) { YoutubeChannelNative.playerStream(this, call.argument<String>("id") ?: "") }
+                "ytOpenLink" -> {
+                    try {
+                        startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(call.argument<String>("url") ?: "")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                        result.success(true)
+                    } catch (e: Exception) { result.success(false) }
+                }
                 "ytSaveCookies" -> result.success(YoutubeFeed.saveCookies(this))
                 "ytSignedIn" -> result.success(YoutubeFeed.signedIn(this))
                 "ytSignOut" -> { YoutubeFeed.signOut(this); result.success(null) }

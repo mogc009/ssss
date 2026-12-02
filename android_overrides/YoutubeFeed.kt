@@ -134,11 +134,14 @@ object YoutubeFeed {
             }
             t
         }
-        return video(
+        val avatar = lastThumb(v.optJSONObject("channelThumbnailSupportedRenderers")?.optJSONObject("channelThumbnailWithLinkRenderer")?.optJSONObject("thumbnail"))
+        val out = video(
             id, text(v.optJSONObject("title")).ifEmpty { text(v.optJSONObject("headline")) }, text(owner), channelId,
             text(v.optJSONObject("shortViewCountText")).ifEmpty { text(v.optJSONObject("viewCountText")) },
             text(v.optJSONObject("publishedTimeText")), seconds(lenText), lastThumb(v.optJSONObject("thumbnail"))
         )
+        if (!avatar.isNullOrEmpty()) out.put("avatar", avatar)
+        return out
     }
 
     private fun parseLockup(l: JSONObject): JSONObject? {
@@ -172,16 +175,17 @@ object YoutubeFeed {
         return video(id, title, channel, "", views, published, dur, thumb)
     }
 
-    private fun playlist(id: String, title: String, channel: String, count: String, thumb: String?): JSONObject =
+    private fun playlist(id: String, title: String, channel: String, count: String, thumb: String?, first: String? = null): JSONObject =
         JSONObject().put("kind", "playlist").put("id", id).put("title", title).put("channel", channel).put("count", count)
-            .put("thumbnail", thumb ?: "")
+            .put("thumbnail", thumb ?: "").put("first", first ?: "")
 
     private fun parsePlaylist(p: JSONObject): JSONObject? {
         val id = p.optString("playlistId")
         if (id.isEmpty()) return null
         val thumbs = p.optJSONArray("thumbnails")?.optJSONObject(0) ?: p.optJSONObject("thumbnail")
         val count = p.optString("videoCount").ifEmpty { text(p.optJSONObject("videoCountText")) }
-        return playlist(id, text(p.optJSONObject("title")), text(p.optJSONObject("shortBylineText")), count, lastThumb(thumbs))
+        val first = p.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")?.optString("videoId")
+        return playlist(id, text(p.optJSONObject("title")), text(p.optJSONObject("shortBylineText")), count, lastThumb(thumbs), first)
     }
 
     private fun parsePlaylistLockup(l: JSONObject): JSONObject? {
@@ -199,7 +203,8 @@ object YoutubeFeed {
                 if (t.isNotEmpty() && count.isEmpty()) count = t
             }
         }
-        return playlist(id, text(meta?.optJSONObject("title")), "", count, src?.optJSONObject(src.length() - 1)?.optString("url"))
+        val first = l.optJSONObject("rendererContext")?.optJSONObject("commandContext")?.optJSONObject("onTap")?.optJSONObject("innertubeCommand")?.optJSONObject("watchEndpoint")?.optString("videoId")
+        return playlist(id, text(meta?.optJSONObject("title")), "", count, src?.optJSONObject(src.length() - 1)?.optString("url"), first)
     }
 
     private fun parseShortLockup(s: JSONObject): JSONObject? {
@@ -261,6 +266,147 @@ object YoutubeFeed {
         return JSONObject().put("items", out).put("continuation", token[0] ?: JSONObject.NULL).toString()
     }
 
+    // ------------------------------------------------------------------ watch page (details + related)
+    /** First nested object stored under [key] (depth first). */
+    private fun find(node: Any?, key: String): JSONObject? {
+        when (node) {
+            is JSONObject -> {
+                val direct = node.optJSONObject(key)
+                if (direct != null) return direct
+                val names = node.keys()
+                while (names.hasNext()) {
+                    val r = find(node.opt(names.next()), key)
+                    if (r != null) return r
+                }
+            }
+            is JSONArray -> for (i in 0 until node.length()) {
+                val r = find(node.opt(i), key)
+                if (r != null) return r
+            }
+        }
+        return null
+    }
+
+    /** First raw value (string, boolean, number...) stored under [key] anywhere below [node]. */
+    private fun findValue(node: Any?, key: String): Any? {
+        when (node) {
+            is JSONObject -> {
+                if (node.has(key)) {
+                    val v = node.opt(key)
+                    if (v != null && v !is JSONObject && v !is JSONArray) return v
+                }
+                val names = node.keys()
+                while (names.hasNext()) {
+                    val r = findValue(node.opt(names.next()), key)
+                    if (r != null) return r
+                }
+            }
+            is JSONArray -> for (i in 0 until node.length()) {
+                val r = findValue(node.opt(i), key)
+                if (r != null) return r
+            }
+        }
+        return null
+    }
+
+    private fun cleanLink(url: String): String {
+        if (url.startsWith("/")) return ORIGIN + url
+        if (url.contains("youtube.com/redirect")) {
+            val q = runCatching { android.net.Uri.parse(url).getQueryParameter("q") }.getOrNull()
+            if (!q.isNullOrEmpty()) return q
+        }
+        return url
+    }
+
+    /** The description text and the tappable parts of it (links, timestamps, hashtags, channels, other videos). */
+    private fun descriptionOf(secondary: JSONObject?): JSONObject {
+        val out = JSONObject()
+        val links = JSONArray()
+        val attributed = find(secondary, "attributedDescription")
+        var content = ""
+        if (attributed != null) {
+            content = attributed.optString("content")
+            val runs = attributed.optJSONArray("commandRuns")
+            if (runs != null) for (i in 0 until runs.length()) {
+                val r = runs.optJSONObject(i) ?: continue
+                val cmd = r.optJSONObject("onTap")?.optJSONObject("innertubeCommand") ?: continue
+                val link = JSONObject().put("start", r.optInt("startIndex")).put("len", r.optInt("length"))
+                val url = cmd.optJSONObject("urlEndpoint")?.optString("url") ?: ""
+                val watch = cmd.optJSONObject("watchEndpoint")
+                val browse = cmd.optJSONObject("browseEndpoint")
+                if (url.isNotEmpty()) link.put("type", "url").put("value", cleanLink(url))
+                else if (watch != null && watch.has("startTimeSeconds")) link.put("type", "seek").put("value", watch.optInt("startTimeSeconds").toString())
+                else if (watch != null) link.put("type", "video").put("value", watch.optString("videoId"))
+                else if (browse != null && (browse.optString("canonicalBaseUrl")).startsWith("/hashtag/")) link.put("type", "hashtag").put("value", browse.optString("canonicalBaseUrl").removePrefix("/hashtag/"))
+                else if (browse != null && browse.optString("browseId").startsWith("UC")) link.put("type", "channel").put("value", browse.optString("browseId"))
+                else continue
+                links.put(link)
+            }
+        } else {
+            val runs = secondary?.optJSONObject("description")?.optJSONArray("runs")
+            if (runs != null) {
+                val sb = StringBuilder()
+                for (i in 0 until runs.length()) {
+                    val r = runs.optJSONObject(i) ?: continue
+                    val t = r.optString("text")
+                    val url = r.optJSONObject("navigationEndpoint")?.optJSONObject("urlEndpoint")?.optString("url") ?: ""
+                    if (url.isNotEmpty()) links.put(JSONObject().put("start", sb.length).put("len", t.length).put("type", "url").put("value", cleanLink(url)))
+                    sb.append(t)
+                }
+                content = sb.toString()
+            }
+        }
+        return out.put("text", content).put("links", links)
+    }
+
+    private fun watchResult(root: JSONObject): String {
+        val out = JSONArray()
+        val token = arrayOfNulls<String>(1)
+        walk(find(root, "secondaryResults") ?: JSONObject(), out, HashSet(), token)
+        val primary = find(root, "videoPrimaryInfoRenderer")
+        val secondary = find(root, "videoSecondaryInfoRenderer")
+        val d = JSONObject()
+        d.put("title", text(primary?.optJSONObject("title")))
+        val vc = find(primary, "videoViewCountRenderer")
+        d.put("views", text(vc?.optJSONObject("viewCount")))
+        d.put("date", text(primary?.optJSONObject("dateText")))
+        val toggle = find(find(primary, "likeButtonViewModel"), "toggleButtonViewModel")
+        d.put("likes", (findValue(find(toggle, "buttonViewModel"), "title") ?: "").toString())
+        d.put("liked", findValue(toggle, "isToggled") == true)
+        val owner = find(secondary, "videoOwnerRenderer")
+        d.put("channelAvatar", lastThumb(owner?.optJSONObject("thumbnail")) ?: "")
+        d.put("channel", text(owner?.optJSONObject("title")))
+        d.put("channelId", owner?.optJSONObject("title")?.optJSONArray("runs")?.optJSONObject(0)?.optJSONObject("navigationEndpoint")?.optJSONObject("browseEndpoint")?.optString("browseId") ?: "")
+        d.put("subscribers", text(owner?.optJSONObject("subscriberCountText")))
+        val sub = find(secondary, "subscribeButtonRenderer")
+        d.put("subscribed", sub?.optBoolean("subscribed") ?: false)
+        d.put("subParams", find(sub, "subscribeEndpoint")?.optString("params") ?: "")
+        d.put("unsubParams", find(sub, "unsubscribeEndpoint")?.optString("params") ?: "")
+        d.put("description", descriptionOf(secondary))
+        return JSONObject().put("items", out).put("continuation", token[0] ?: JSONObject.NULL).put("details", d).toString()
+    }
+
+    /** like / unlike / subscribe / unsubscribe / watchlater: need the signed-in session. */
+    private fun action(ctx: Context, kind: String, query: String?, extra: String?): String {
+        check(signedIn(ctx)) { "AUTH 401" }
+        val id = query ?: ""
+        when (kind) {
+            "like" -> call(ctx, "like/like", JSONObject().put("target", JSONObject().put("videoId", id)), true)
+            "unlike" -> call(ctx, "like/removelike", JSONObject().put("target", JSONObject().put("videoId", id)), true)
+            "subscribe", "unsubscribe" -> {
+                val body = JSONObject().put("channelIds", JSONArray().put(id))
+                if (!extra.isNullOrEmpty()) body.put("params", extra)
+                call(ctx, if (kind == "subscribe") "subscription/subscribe" else "subscription/unsubscribe", body, true)
+            }
+            else -> call(
+                ctx, "browse/edit_playlist",
+                JSONObject().put("playlistId", "WL").put("actions", JSONArray().put(JSONObject().put("action", "ACTION_ADD_VIDEO").put("addedVideoId", id))),
+                true
+            )
+        }
+        return JSONObject().put("items", JSONArray()).put("continuation", JSONObject.NULL).put("ok", true).toString()
+    }
+
     /** kind: home | subs | channels | channel | search | next. Throws when nothing could be read. */
     fun fetch(ctx: Context, kind: String, query: String?, continuation: String?): String {
         if (kind == "channelPlaylists") {
@@ -276,12 +422,19 @@ object YoutubeFeed {
             else JSONObject().put("browseId", query ?: "").put("params", "EgZ2aWRlb3PyBgQKAjoA")
             return result(call(ctx, "browse", body, auth), allowEmpty = true)
         }
+        if (kind == "like" || kind == "unlike" || kind == "subscribe" || kind == "unsubscribe" || kind == "watchlater") return action(ctx, kind, query, continuation)
+        if (kind == "watch" && continuation.isNullOrEmpty()) return watchResult(call(ctx, "next", JSONObject().put("videoId", query ?: ""), signedIn(ctx)))
         if (!continuation.isNullOrEmpty()) {
-            val endpoint = if (kind == "search") "search" else "browse"
-            return result(call(ctx, endpoint, JSONObject().put("continuation", continuation), kind != "search" || signedIn(ctx)))
+            val endpoint = if (kind.startsWith("search")) "search" else if (kind == "watch") "next" else "browse"
+            val res = call(ctx, endpoint, JSONObject().put("continuation", continuation), (kind != "search" && !kind.startsWith("search")) || signedIn(ctx))
+            return result(res, allowEmpty = kind == "watch" || kind.startsWith("search"))
         }
         return when (kind) {
             "search" -> result(call(ctx, "search", JSONObject().put("query", query ?: ""), signedIn(ctx)))
+            // typed searches (the YouTube result tabs): videos / playlists / channels
+            "searchVideos" -> result(call(ctx, "search", JSONObject().put("query", query ?: "").put("params", "EgIQAQ=="), signedIn(ctx)), allowEmpty = true)
+            "searchPlaylists" -> result(call(ctx, "search", JSONObject().put("query", query ?: "").put("params", "EgIQAw=="), signedIn(ctx)), allowEmpty = true)
+            "searchChannels" -> result(call(ctx, "search", JSONObject().put("query", query ?: "").put("params", "EgIQAg=="), signedIn(ctx)), allowEmpty = true)
             "subs" -> result(call(ctx, "browse", JSONObject().put("browseId", "FEsubscriptions"), true))
             "channels" -> result(call(ctx, "browse", JSONObject().put("browseId", "FEchannels"), true))
             else -> {

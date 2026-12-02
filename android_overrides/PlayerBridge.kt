@@ -30,6 +30,14 @@ object PlayerBridge {
     private var sleepEndsAt = 0L
     private var appContext: Context? = null
 
+    /** A queue of videos built by the app (e.g. the related videos under a watch page), handed to the video player once. */
+    @Volatile private var pendingVideoQueue: List<Map<String, String>>? = null
+    fun takePendingVideoQueue(): List<Map<String, String>>? {
+        val q = pendingVideoQueue
+        pendingVideoQueue = null
+        return q
+    }
+
     fun connect(ctx: Context) {
         if (future != null) return
         val app = ctx.applicationContext
@@ -260,6 +268,16 @@ object PlayerBridge {
                 val app = appContext ?: return null
                 val items = call.argument<List<Map<String, Any?>>>("items") ?: return null
                 enqueue(app, items, call.argument<Boolean>("next") == true)
+                return null
+            }
+            "videoQueue" -> {
+                val items = call.argument<List<Map<String, Any?>>>("items") ?: return null
+                pendingVideoQueue = items.map { m -> m.entries.associate { it.key to (it.value?.toString() ?: "") } }
+                return null
+            }
+            "autoNext" -> {
+                appContext?.getSharedPreferences("playback", Context.MODE_PRIVATE)?.edit()
+                    ?.putBoolean("auto_next", call.argument<Boolean>("value") != false)?.apply()
                 return null
             }
             "eqInfo" -> return AudioFx.info()

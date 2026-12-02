@@ -11,7 +11,10 @@ class YtVideo {
 
   /// True for a YouTube Short (vertical, up to 3 minutes): opens in the Shorts viewer.
   final bool isShort;
-  const YtVideo(this.id, this.title, this.channel, this.channelId, this.views, this.published, this.duration, this.thumbnail, {this.isShort = false});
+
+  /// The channel's round picture (empty when the source did not carry one).
+  final String avatar;
+  const YtVideo(this.id, this.title, this.channel, this.channelId, this.views, this.published, this.duration, this.thumbnail, {this.isShort = false, this.avatar = ''});
 
   String get url => 'https://www.youtube.com/watch?v=$id';
   String get meta => [views, published].where((e) => e.isNotEmpty).join(' · ');
@@ -43,7 +46,10 @@ class YtVideo {
         (m['duration'] as num?)?.toInt() ?? 0,
         (m['thumbnail'] ?? 'https://i.ytimg.com/vi/${m['id']}/mqdefault.jpg').toString(),
         isShort: m['short'] == true,
+        avatar: _https((m['avatar'] ?? '').toString()),
       );
+
+  static String _https(String u) => u.startsWith('//') ? 'https:$u' : u;
 
   Map<String, dynamic> toMap() => {
         'id': id,
@@ -55,6 +61,7 @@ class YtVideo {
         'duration': duration,
         'thumbnail': thumbnail,
         if (isShort) 'short': true,
+        if (avatar.isNotEmpty) 'avatar': avatar,
       };
 
   /// Same shape the download and listen sheets already understand.
@@ -63,19 +70,25 @@ class YtVideo {
 
 class YtChannel {
   final String id, title, thumbnail;
-  const YtChannel(this.id, this.title, this.thumbnail);
+
+  /// "450 ألف مشترك" as YouTube writes it (empty when unknown).
+  final String subs;
+  const YtChannel(this.id, this.title, this.thumbnail, {this.subs = ''});
 }
 
 /// A playlist card (search results, a channel's "Playlists" tab).
 class YtPlaylist {
   final String id, title, channel, count, thumbnail;
-  const YtPlaylist(this.id, this.title, this.channel, this.count, this.thumbnail);
+
+  /// Id of the first video of the list (empty when unknown): lets the UI offer "one video only".
+  final String firstId;
+  const YtPlaylist(this.id, this.title, this.channel, this.count, this.thumbnail, {this.firstId = ''});
 
   String get url => 'https://www.youtube.com/playlist?list=$id';
 
   /// Same shape the download sheet understands (it recognises the playlist link and lists the contents).
   SearchItem toSearchItem() => SearchItem(title, url, thumbnail.isEmpty ? null : thumbnail, channel.isEmpty ? null : channel, null,
-      kind: 'playlist', count: count.isEmpty ? null : count);
+      kind: 'playlist', count: count.isEmpty ? null : count, firstUrl: firstId.isEmpty ? null : 'https://www.youtube.com/watch?v=$firstId');
 
   factory YtPlaylist.fromMap(Map m) => YtPlaylist(
         m['id'].toString(),
@@ -83,6 +96,7 @@ class YtPlaylist {
         (m['channel'] ?? '').toString(),
         (m['count'] ?? '').toString(),
         _https((m['thumbnail'] ?? '').toString()),
+        firstId: (m['first'] ?? '').toString(),
       );
 
   static String _https(String u) => u.startsWith('//') ? 'https:$u' : u;
@@ -96,8 +110,143 @@ class YtPage {
   const YtPage(this.videos, this.channels, this.next, [this.playlists = const []]);
   static const empty = YtPage([], [], null);
 
+  /// Reads the JSON the native feed returns (`items` + `continuation`); adult results are dropped here.
+  factory YtPage.parse(String raw) => YtPage._fromJson(jsonDecode(raw) as Map);
+
+  factory YtPage._fromJson(Map j) {
+    final videos = <YtVideo>[];
+    final channels = <YtChannel>[];
+    final playlists = <YtPlaylist>[];
+    for (final e in ((j['items'] as List?) ?? const []).whereType<Map>()) {
+      if (e['kind'] == 'playlist') {
+        if (AdultGuard.isAdultResult(title: e['title']?.toString(), uploader: e['channel']?.toString())) continue;
+        if ((e['title'] ?? '').toString().isNotEmpty) playlists.add(YtPlaylist.fromMap(e));
+      } else if (e['kind'] == 'channel') {
+        if (AdultGuard.isAdultText((e['title'] ?? '').toString())) continue;
+        var thumb = (e['thumbnail'] ?? '').toString();
+        if (thumb.startsWith('//')) thumb = 'https:$thumb';
+        channels.add(YtChannel(e['id'].toString(), (e['title'] ?? '').toString(), thumb, subs: (e['subs'] ?? '').toString()));
+      } else if ((e['title'] ?? '').toString().isNotEmpty) {
+        if (AdultGuard.isAdultResult(title: e['title']?.toString(), uploader: e['channel']?.toString())) continue;
+        videos.add(YtVideo.fromMap(e));
+      }
+    }
+    final next = j['continuation']?.toString();
+    return YtPage(videos, channels, (next == null || next == 'null' || next.isEmpty) ? null : next, playlists);
+  }
+
   /// The shorts among [videos].
   List<YtVideo> get shorts => [for (final v in videos) if (v.isShort) v];
+
+  /// The regular videos among [videos] (no shorts).
+  List<YtVideo> get longVideos => [for (final v in videos) if (!v.isShort) v];
+}
+
+/// The result tabs of a YouTube search.
+enum YtSearchType { all, videos, playlists, shorts, channels }
+
+/// A tappable part of a description: a link, a timestamp (`seek`), a hashtag, a channel or another video.
+class YtLink {
+  final int start, len;
+  final String type, value;
+  const YtLink(this.start, this.len, this.type, this.value);
+}
+
+class YtDescription {
+  final String text;
+  final List<YtLink> links;
+  const YtDescription(this.text, this.links);
+  static const empty = YtDescription('', []);
+}
+
+/// Everything the watch page shows besides the player and the related videos.
+class YtWatchDetails {
+  final String title, views, date, likes, channel, channelId, channelAvatar, subscribers, subParams, unsubParams;
+  final bool liked, subscribed;
+  final YtDescription description;
+  const YtWatchDetails({
+    this.title = '',
+    this.views = '',
+    this.date = '',
+    this.likes = '',
+    this.liked = false,
+    this.channel = '',
+    this.channelId = '',
+    this.channelAvatar = '',
+    this.subscribers = '',
+    this.subscribed = false,
+    this.subParams = '',
+    this.unsubParams = '',
+    this.description = YtDescription.empty,
+  });
+
+  factory YtWatchDetails.fromMap(Map d) {
+    final desc = d['description'];
+    final links = <YtLink>[];
+    var text = '';
+    if (desc is Map) {
+      text = (desc['text'] ?? '').toString();
+      for (final l in ((desc['links'] as List?) ?? const []).whereType<Map>()) {
+        final start = (l['start'] as num?)?.toInt() ?? -1;
+        final len = (l['len'] as num?)?.toInt() ?? 0;
+        if (start < 0 || len <= 0 || start + len > text.length) continue;
+        links.add(YtLink(start, len, (l['type'] ?? '').toString(), (l['value'] ?? '').toString()));
+      }
+    }
+    String s(String k) => (d[k] ?? '').toString();
+    var avatar = s('channelAvatar');
+    if (avatar.startsWith('//')) avatar = 'https:$avatar';
+    return YtWatchDetails(
+      title: s('title'),
+      views: s('views'),
+      date: s('date'),
+      likes: s('likes'),
+      liked: d['liked'] == true,
+      channel: s('channel'),
+      channelId: s('channelId'),
+      channelAvatar: avatar,
+      subscribers: s('subscribers'),
+      subscribed: d['subscribed'] == true,
+      subParams: s('subParams'),
+      unsubParams: s('unsubParams'),
+      description: YtDescription(text, links),
+    );
+  }
+
+  YtWatchDetails copyWith({bool? liked, String? likes, bool? subscribed}) => YtWatchDetails(
+        title: title,
+        views: views,
+        date: date,
+        likes: likes ?? this.likes,
+        liked: liked ?? this.liked,
+        channel: channel,
+        channelId: channelId,
+        channelAvatar: channelAvatar,
+        subscribers: subscribers,
+        subscribed: subscribed ?? this.subscribed,
+        subParams: subParams,
+        unsubParams: unsubParams,
+        description: description,
+      );
+}
+
+/// The `next` answer of a video: its details plus the first page of related videos.
+class YtWatchData {
+  final YtWatchDetails details;
+  final YtPage related;
+  const YtWatchData(this.details, this.related);
+
+  factory YtWatchData.parse(String raw) {
+    final j = jsonDecode(raw) as Map;
+    final d = j['details'];
+    return YtWatchData(d is Map ? YtWatchDetails.fromMap(d) : const YtWatchDetails(), YtPage._fromJson(j));
+  }
+}
+
+class _Cached {
+  final Object value;
+  final DateTime at;
+  _Cached(this.value) : at = DateTime.now();
 }
 
 /// Thin wrapper over the native feed (see android_overrides/YoutubeFeed.kt).
@@ -148,30 +297,85 @@ class YtApi {
     return YtPage([for (final v in p.videos) if (v.isShort || (v.duration > 0 && v.duration <= 62)) v], const [], p.next);
   }
 
-  /// kind: home | subs | channels | channel | channelPlaylists | search.
+  static final Map<String, _Cached> _cache = {};
+  static const _ttl = Duration(minutes: 5);
+
+  static T? _hit<T>(String key) {
+    final c = _cache[key];
+    if (c == null || DateTime.now().difference(c.at) > _ttl || c.value is! T) return null;
+    return c.value as T;
+  }
+
+  static void _put(String key, Object v) {
+    _cache[key] = _Cached(v);
+    if (_cache.length > 60) _cache.remove(_cache.keys.first);
+  }
+
+  /// Searches like YouTube does: one type at a time (videos / playlists / shorts / channels) or everything mixed.
+  /// Results are cached for five minutes, so switching tabs back and forth is instant.
+  static Future<YtPage> search(String query, {YtSearchType type = YtSearchType.all, String? continuation}) async {
+    final key = 's|${type.name}|${query.toLowerCase()}|${continuation ?? ''}';
+    final hit = _hit<YtPage>(key);
+    if (hit != null) return hit;
+    YtPage page;
+    switch (type) {
+      case YtSearchType.all:
+        page = await fetch('search', query: query, continuation: continuation);
+      case YtSearchType.videos:
+        page = await fetch('searchVideos', query: query, continuation: continuation);
+      case YtSearchType.playlists:
+        page = await fetch('searchPlaylists', query: query, continuation: continuation);
+      case YtSearchType.channels:
+        page = await fetch('searchChannels', query: query, continuation: continuation);
+      case YtSearchType.shorts:
+        // there is no shorts filter: search the topic as shorts and keep only the vertical ones, reading up to 3 pages
+        var cur = await fetch('search', query: continuation == null ? '$query #shorts' : query, continuation: continuation);
+        final found = <YtVideo>[...cur.shorts];
+        var next = cur.next;
+        for (var i = 0; i < 2 && found.length < 9 && next != null; i++) {
+          cur = await fetch('search', query: query, continuation: next);
+          found.addAll([for (final v in cur.shorts) if (!found.any((e) => e.id == v.id)) v]);
+          next = cur.next;
+        }
+        page = YtPage(found, const [], next);
+    }
+    _put(key, page);
+    return page;
+  }
+
+  /// The video page data: details + related videos (cached); [continuation] reads more related videos.
+  static Future<YtWatchData> watch(String videoId) async {
+    final key = 'w|$videoId';
+    final hit = _hit<YtWatchData>(key);
+    if (hit != null) return hit;
+    final raw = await _m.invokeMethod<String>('ytFeed', {'kind': 'watch', 'query': videoId, 'continuation': null});
+    final d = YtWatchData.parse(raw!);
+    _put(key, d);
+    return d;
+  }
+
+  static Future<YtPage> watchMore(String videoId, String continuation) => fetch('watch', query: videoId, continuation: continuation);
+
+  /// Forgets the cached page of a video (after like / subscribe changed it).
+  static void forgetWatch(String videoId) => _cache.remove('w|$videoId');
+
+  static Future<void> _act(String kind, String id, [String? extra]) async {
+    await _m.invokeMethod<String>('ytFeed', {'kind': kind, 'query': id, 'continuation': extra});
+    forgetWatch(id);
+  }
+
+  /// Needs the Google sign-in: throws an error that [isAuthError] recognises when there is none.
+  static Future<void> like(String videoId, bool on) => _act(on ? 'like' : 'unlike', videoId);
+  static Future<void> subscribe(String channelId, bool on, {String params = ''}) => _act(on ? 'subscribe' : 'unsubscribe', channelId, params);
+  static Future<void> saveToWatchLater(String videoId) => _act('watchlater', videoId);
+
+  /// kind: home | subs | channels | channel | channelPlaylists | search | searchVideos | searchPlaylists | searchChannels | watch.
   static Future<YtPage> fetch(String kind, {String? query, String? continuation}) async {
-    if (kind == 'search' && query != null && AdultGuard.isAdultQuery(query)) {
+    if (kind.startsWith('search') && query != null && AdultGuard.isAdultQuery(query)) {
       AdultGuard.warn();
       throw const AdultBlockedException();
     }
     final raw = await _m.invokeMethod<String>('ytFeed', {'kind': kind, 'query': query, 'continuation': continuation});
-    final j = jsonDecode(raw!) as Map;
-    final videos = <YtVideo>[];
-    final channels = <YtChannel>[];
-    final playlists = <YtPlaylist>[];
-    for (final e in (j['items'] as List).whereType<Map>()) {
-      if (e['kind'] == 'playlist') {
-        if (AdultGuard.isAdultResult(title: e['title']?.toString(), uploader: e['channel']?.toString())) continue;
-        if ((e['title'] ?? '').toString().isNotEmpty) playlists.add(YtPlaylist.fromMap(e));
-      } else if (e['kind'] == 'channel') {
-        if (AdultGuard.isAdultText((e['title'] ?? '').toString())) continue;
-        channels.add(YtChannel(e['id'].toString(), (e['title'] ?? '').toString(), (e['thumbnail'] ?? '').toString()));
-      } else if ((e['title'] ?? '').toString().isNotEmpty) {
-        if (AdultGuard.isAdultResult(title: e['title']?.toString(), uploader: e['channel']?.toString())) continue;
-        videos.add(YtVideo.fromMap(e));
-      }
-    }
-    final next = j['continuation']?.toString();
-    return YtPage(videos, channels, (next == null || next == 'null' || next.isEmpty) ? null : next, playlists);
+    return YtPage.parse(raw!);
   }
 }

@@ -1,259 +1,778 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
-import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter/services.dart';
+import 'package:video_player/video_player.dart';
 import '../../core/engine/engine.dart';
-import '../../core/safety/adult_guard.dart';
 import '../../core/icons/vk_icons.dart';
+import '../../core/safety/adult_guard.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
-import '../downloads/downloads_provider.dart';
-import '../downloads/schedule_sheet.dart';
+import '../browser/browser_screen.dart';
+import '../formats/format_sheet.dart';
 import '../player/listen.dart';
+import '../search/search_screen.dart' show openSearch;
 import 'yt_api.dart';
+import 'yt_channel_widgets.dart';
+import 'yt_description.dart';
+import 'yt_login_screen.dart';
+import 'yt_result_widgets.dart';
+import 'yt_watch_sheet.dart';
 
-/// Native video page: the video's details, a video / audio switch and EVERY quality to choose from.
-class YtWatchScreen extends ConsumerStatefulWidget {
+/// The in-app video page, laid out like YouTube: the player on top (play / pause, seek bar, next /
+/// previous, full screen), then the title with "المزيد", the channel with subscribe, like / save /
+/// download / listen / share, and the related videos. Tapping a related video plays it right here
+/// (back returns to the previous one); when a video ends the next related one starts by itself.
+class YtWatchScreen extends StatefulWidget {
   final YtVideo video;
   const YtWatchScreen({super.key, required this.video});
   @override
-  ConsumerState<YtWatchScreen> createState() => _YtWatchScreenState();
+  State<YtWatchScreen> createState() => _YtWatchScreenState();
 }
 
-class _YtWatchScreenState extends ConsumerState<YtWatchScreen> {
-  MediaInfo? _info;
-  Object? _err;
-  bool _audio = false;
-  int _sel = -1;
-  bool _busy = false;
-  DateTime? _at;
+class _YtWatchScreenState extends State<YtWatchScreen> {
+  static const _native = MethodChannel('vidora/engine');
+
+  late YtVideo _cur = widget.video;
+  final _history = <YtVideo>[];
+
+  VideoPlayerController? _vc;
+  bool _streamLoading = true;
+  Object? _streamErr;
+  int _token = 0;
+
+  YtWatchDetails? _details;
+  Object? _dataErr;
+  final _related = <YtVideo>[];
+  String? _relNext;
+  bool _relLoading = false;
+
+  final _scroll = ScrollController();
+  bool _controls = true;
+  Timer? _hide;
+  bool _fs = false;
+  bool _autoNext = true;
+  bool _ended = false;
+  Offset _doubleTapAt = Offset.zero;
 
   @override
   void initState() {
     super.initState();
-    _load();
-  }
-
-  void _load() {
-    setState(() => _err = null);
-    Engine.info(widget.video.url).timeout(const Duration(seconds: 75), onTimeout: () => throw Exception('الاتصال بطيء: التحليل أخذ وقت أطول من المعتاد')).then((i) {
-      if (!mounted) return;
-      setState(() {
-        _info = i;
-        _sel = _pickDefault(i);
-      });
-    }, onError: (Object e) {
-      if (e is AdultBlockedException) {
-        if (mounted) Navigator.of(context).maybePop();
-        return;
-      }
-      if (mounted) setState(() => _err = e);
-    });
-  }
-
-  List<DownloadOption> get _options => _info == null ? const [] : [for (final o in _info!.options) if (o.audio == _audio) o];
-
-  int _pickDefault(MediaInfo i) {
-    final list = [for (final o in i.options) if (o.audio == _audio) o];
-    if (list.isEmpty) return -1;
-    if (_audio) return 0;
-    final k = list.indexWhere((o) => o.height == 1080);
-    return k >= 0 ? k : list.length ~/ 2;
-  }
-
-  Future<void> _download() async {
-    final opts = _options;
-    if (_busy || _sel < 0 || _sel >= opts.length) return;
-    setState(() => _busy = true);
-    try {
-      final v = widget.video;
-      final id = await ref.read(downloadsProvider.notifier).enqueueOne(
-            title: _info?.title ?? v.title,
-            url: v.url,
-            thumbnail: _info?.thumbnail ?? v.thumbnail,
-            option: opts[_sel],
-          );
-      if (!mounted) return;
-      String msg;
-      if (id == null) {
-        msg = 'الفيديو ده موجود بالفعل في التحميلات';
-      } else if (_at != null) {
-        await Engine.scheduleAdd([id], _at!);
-        msg = 'اتجدول التحميل · ${fmtWhen(_at!)}';
-      } else {
-        msg = 'بدأ التحميل · ${opts[_sel].label}';
-      }
-      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(msg)));
-      if (id != null) Navigator.pop(context);
-    } catch (e) {
-      if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(friendlyError(e))));
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
+    _scroll.addListener(_onScroll);
+    // the state already starts in "loading": read the stream and the page data in parallel
+    final tok = ++_token;
+    unawaited(_loadStream(_cur, tok));
+    unawaited(_loadData(_cur, tok));
   }
 
   @override
+  void dispose() {
+    _token++;
+    _hide?.cancel();
+    _scroll.dispose();
+    _releasePlayer();
+    if (_fs) _setFullscreen(false);
+    super.dispose();
+  }
+
+  // ------------------------------------------------------------------ loading
+  void _releasePlayer() {
+    final c = _vc;
+    _vc = null;
+    c?.removeListener(_tick);
+    c?.dispose();
+  }
+
+  /// Starts [v]: the stream (to play) and the page data (details + related) are read in parallel.
+  void _start(YtVideo v) {
+    _releasePlayer();
+    _hide?.cancel();
+    final tok = ++_token;
+    setState(() {
+      _cur = v;
+      _details = null;
+      _dataErr = null;
+      _related.clear();
+      _relNext = null;
+      _relLoading = false;
+      _streamLoading = true;
+      _streamErr = null;
+      _ended = false;
+      _controls = true;
+    });
+    if (_scroll.hasClients) _scroll.jumpTo(0);
+    unawaited(_loadStream(v, tok));
+    unawaited(_loadData(v, tok));
+  }
+
+  /// Opens another video on this page and remembers the current one for the back button.
+  void _goto(YtVideo v) {
+    if (v.id == _cur.id) return;
+    _history.add(_cur);
+    _start(v);
+  }
+
+  Future<void> _loadStream(YtVideo v, int tok) async {
+    try {
+      final s = await Engine.previewStream(v.url).timeout(const Duration(seconds: 60), onTimeout: () => throw Exception('التجهيز أخذ وقت أطول من المعتاد'));
+      if (!mounted || tok != _token) return;
+      final c = VideoPlayerController.networkUrl(Uri.parse(s.url), httpHeaders: s.headers);
+      await c.initialize();
+      if (!mounted || tok != _token) {
+        await c.dispose();
+        return;
+      }
+      c.addListener(_tick);
+      await c.play();
+      setState(() {
+        _vc = c;
+        _streamLoading = false;
+      });
+      _poke();
+    } catch (e) {
+      if (!mounted || tok != _token) return;
+      if (e is AdultBlockedException) {
+        Navigator.of(context).maybePop();
+        return;
+      }
+      setState(() {
+        _streamLoading = false;
+        _streamErr = e;
+      });
+    }
+  }
+
+  Future<void> _loadData(YtVideo v, int tok) async {
+    try {
+      final d = await YtApi.watch(v.id);
+      if (!mounted || tok != _token) return;
+      if (AdultGuard.isAdultResult(title: d.details.title, uploader: d.details.channel)) {
+        AdultGuard.warn();
+        Navigator.of(context).maybePop();
+        return;
+      }
+      setState(() {
+        _details = d.details;
+        _related
+          ..clear()
+          ..addAll([for (final r in d.related.videos) if (r.id != v.id) r]);
+        _relNext = d.related.next;
+      });
+    } catch (e) {
+      if (!mounted || tok != _token) return;
+      setState(() => _dataErr = e);
+    }
+  }
+
+  Future<void> _loadRelated() async {
+    final next = _relNext;
+    if (_relLoading || next == null) return;
+    final tok = _token;
+    setState(() => _relLoading = true);
+    try {
+      final p = await YtApi.watchMore(_cur.id, next);
+      if (!mounted || tok != _token) return;
+      setState(() {
+        final known = {for (final r in _related) r.id, _cur.id};
+        _related.addAll([for (final r in p.videos) if (known.add(r.id)) r]);
+        _relNext = p.next;
+        _relLoading = false;
+      });
+    } catch (_) {
+      if (mounted && tok == _token) {
+        setState(() {
+          _relLoading = false;
+          _relNext = null; // a failed page stops the endless scroll instead of retrying in a loop
+        });
+      }
+    }
+  }
+
+  void _onScroll() {
+    if (!_scroll.hasClients) return;
+    if (_scroll.position.pixels > _scroll.position.maxScrollExtent - 700) _loadRelated();
+  }
+
+  // ------------------------------------------------------------------ player
+  void _tick() {
+    final c = _vc;
+    if (c == null || !mounted) return;
+    final v = c.value;
+    if (!_ended && v.isInitialized && v.duration > Duration.zero && v.position >= v.duration - const Duration(milliseconds: 400) && !v.isPlaying) {
+      _ended = true;
+      final next = _nextVideo();
+      if (_autoNext && next != null) {
+        _goto(next);
+        return;
+      }
+      _controls = true;
+    }
+    setState(() {});
+  }
+
+  YtVideo? _nextVideo() {
+    for (final r in _related) {
+      if (!r.isShort) return r;
+    }
+    return _related.isEmpty ? null : _related.first;
+  }
+
+  void _poke() {
+    _hide?.cancel();
+    if (!_controls && mounted) setState(() => _controls = true);
+    _hide = Timer(const Duration(seconds: 3), () {
+      if (mounted && (_vc?.value.isPlaying ?? false)) setState(() => _controls = false);
+    });
+  }
+
+  void _toggleControls() {
+    if (_controls && (_vc?.value.isPlaying ?? false)) {
+      _hide?.cancel();
+      setState(() => _controls = false);
+    } else {
+      _poke();
+    }
+  }
+
+  void _playPause() {
+    final c = _vc;
+    if (c == null) return;
+    if (_ended) {
+      _ended = false;
+      c.seekTo(Duration.zero);
+      c.play();
+    } else {
+      c.value.isPlaying ? c.pause() : c.play();
+    }
+    _poke();
+  }
+
+  void _skip(int seconds) {
+    final c = _vc;
+    if (c == null) return;
+    final t = c.value.position + Duration(seconds: seconds);
+    final max = c.value.duration;
+    c.seekTo(t < Duration.zero ? Duration.zero : (t > max ? max : t));
+    _poke();
+  }
+
+  void _previous() {
+    if (_history.isNotEmpty) {
+      _start(_history.removeLast());
+    } else {
+      _vc?.seekTo(Duration.zero);
+      _poke();
+    }
+  }
+
+  void _next() {
+    final n = _nextVideo();
+    if (n != null) _goto(n);
+  }
+
+  void _setFullscreen(bool on) {
+    if (on) {
+      SystemChrome.setPreferredOrientations(const [DeviceOrientation.landscapeLeft, DeviceOrientation.landscapeRight]);
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+    } else {
+      SystemChrome.setPreferredOrientations(DeviceOrientation.values);
+      SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+    }
+  }
+
+  void _toggleFullscreen() {
+    final on = !_fs;
+    _setFullscreen(on);
+    setState(() => _fs = on);
+    _poke();
+  }
+
+  // ------------------------------------------------------------------ actions
+  String get _title => (_details?.title.isNotEmpty ?? false) ? _details!.title : _cur.title;
+  String get _channelName => (_details?.channel.isNotEmpty ?? false) ? _details!.channel : _cur.channel;
+
+  void _snack(String msg, {SnackBarAction? action}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(SnackBar(content: Text(msg), action: action));
+  }
+
+  /// Like / subscribe / save need the Google sign-in: offers it instead of failing silently.
+  bool _needLogin() {
+    if (YtApi.signedIn.value) return false;
+    _snack('سجّل دخول بحساب Google الأول', action: SnackBarAction(label: 'تسجيل الدخول', onPressed: _login));
+    return true;
+  }
+
+  Future<void> _login() async {
+    final ok = await Navigator.push<bool>(context, MaterialPageRoute(builder: (_) => const YtLoginScreen()));
+    if (ok == true && mounted) {
+      YtApi.forgetWatch(_cur.id);
+      _loadData(_cur, _token);
+    }
+  }
+
+  void _failed(Object e, String fallback) {
+    if (YtApi.isAuthError(e)) {
+      _snack('انتهت جلسة الدخول، سجّل دخول تاني', action: SnackBarAction(label: 'تسجيل الدخول', onPressed: _login));
+    } else {
+      _snack(fallback);
+    }
+  }
+
+  Future<void> _like() async {
+    final d = _details;
+    if (d == null || _needLogin()) return;
+    final on = !d.liked;
+    setState(() => _details = d.copyWith(liked: on));
+    try {
+      await YtApi.like(_cur.id, on);
+    } catch (e) {
+      if (mounted) setState(() => _details = _details?.copyWith(liked: !on));
+      _failed(e, 'مقدرتش أسجل الإعجاب');
+    }
+  }
+
+  Future<void> _subscribe() async {
+    final d = _details;
+    if (d == null || d.channelId.isEmpty) {
+      _snack('لسه بحمّل بيانات القناة');
+      return;
+    }
+    if (_needLogin()) return;
+    final on = !d.subscribed;
+    setState(() => _details = d.copyWith(subscribed: on));
+    try {
+      await YtApi.subscribe(d.channelId, on, params: on ? d.subParams : d.unsubParams);
+      _snack(on ? 'تم الاشتراك في ${d.channel}' : 'تم إلغاء الاشتراك');
+    } catch (e) {
+      if (mounted) setState(() => _details = _details?.copyWith(subscribed: !on));
+      _failed(e, 'مقدرتش أنفّذ الاشتراك');
+    }
+  }
+
+  Future<void> _save() async {
+    if (_needLogin()) return;
+    try {
+      await YtApi.saveToWatchLater(_cur.id);
+      _snack('اتحفظ في "المشاهدة لاحقًا"');
+    } catch (e) {
+      _failed(e, 'مقدرتش أحفظ الفيديو');
+    }
+  }
+
+  Future<void> _share() async {
+    try {
+      await _native.invokeMethod('shareText', _cur.url);
+    } catch (_) {
+      await Clipboard.setData(ClipboardData(text: _cur.url));
+      _snack('تم نسخ الرابط');
+    }
+  }
+
+  void _download() => showFormatSheet(context, _cur.url, seed: _cur.toSearchItem());
+
+  void _listen() {
+    _vc?.pause();
+    showListenSheet(context, _cur.url, title: _title);
+  }
+
+  void _openChannel() {
+    final d = _details;
+    final id = (d != null && d.channelId.isNotEmpty) ? d.channelId : _cur.channelId;
+    if (id.isEmpty) return;
+    _vc?.pause();
+    openYtChannel(context, YtChannel(id, _channelName, (d != null && d.channelAvatar.isNotEmpty) ? d.channelAvatar : _cur.avatar));
+  }
+
+  void _openMore() {
+    final d = _details ?? const YtWatchDetails();
+    showYtMoreSheet(
+      context,
+      video: _cur,
+      details: d,
+      subscribed: d.subscribed,
+      onPart: _onPart,
+      onDownload: _download,
+      onChannel: _openChannel,
+      onSubscribe: _subscribe,
+    );
+  }
+
+  void _onPart(YtDescPart p) {
+    switch (p.type) {
+      case 'seek':
+        final s = int.tryParse(p.value);
+        if (s != null) {
+          _vc?.seekTo(Duration(seconds: s));
+          _vc?.play();
+          if (_scroll.hasClients) _scroll.animateTo(0, duration: const Duration(milliseconds: 250), curve: Curves.easeOutCubic);
+          _poke();
+        }
+      case 'hashtag':
+        _vc?.pause();
+        Navigator.of(context).popUntil((r) => r.isFirst);
+        openSearch('#${p.value}');
+      case 'channel':
+        _vc?.pause();
+        openYtChannel(context, YtChannel(p.value, '', ''));
+      case 'video':
+        if (p.value.isNotEmpty) _goto(_stub(p.value));
+      case 'url':
+        final u = p.value;
+        final id = _youtubeId(u);
+        if (id != null) {
+          _goto(_stub(id));
+        } else {
+          _vc?.pause();
+          Navigator.of(context).popUntil((r) => r.isFirst);
+          openInBrowser(u);
+        }
+    }
+  }
+
+  static YtVideo _stub(String id) => YtVideo(id, '', '', '', '', '', 0, 'https://i.ytimg.com/vi/$id/hqdefault.jpg');
+
+  /// The video id of a youtube.com / youtu.be watch link (null for any other address).
+  static String? _youtubeId(String url) {
+    final u = Uri.tryParse(url);
+    if (u == null) return null;
+    final h = u.host.toLowerCase();
+    if (!(h.endsWith('youtube.com') || h == 'youtu.be')) return null;
+    final id = YtVideo.idOf(url);
+    return RegExp(r'^[\w-]{11}$').hasMatch(id) ? id : null;
+  }
+
+  // ------------------------------------------------------------------ build
+  @override
   Widget build(BuildContext context) {
     final vk = context.vk;
-    final v = widget.video;
-    final opts = _options;
-    final d = fmtDuration(v.duration > 0 ? v.duration : _info?.duration);
-    final chosen = (_sel >= 0 && _sel < opts.length) ? opts[_sel] : null;
-    return Scaffold(
-      backgroundColor: vk.bg,
-      body: Column(children: [
-        Expanded(
-          child: ListView(padding: EdgeInsets.zero, children: [
-            Stack(children: [
-              AspectRatio(
-                aspectRatio: 16 / 9,
-                child: Image.network(v.thumbnail, fit: BoxFit.cover, width: double.infinity, errorBuilder: (_, __, ___) => Container(color: vk.surfaceAlt)),
-              ),
-              if (d.isNotEmpty)
-                Positioned(
-                  left: 12,
-                  bottom: 12,
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                    decoration: BoxDecoration(color: Colors.black.withValues(alpha: 0.72), borderRadius: BorderRadius.circular(6)),
-                    child: Text(d, style: const TextStyle(color: Colors.white, fontSize: 11, fontWeight: FontWeight.w600)),
-                  ),
-                ),
-              Positioned(
-                top: MediaQuery.of(context).padding.top + 6,
-                right: 8,
-                child: IconButton.filled(
-                  style: IconButton.styleFrom(backgroundColor: Colors.black.withValues(alpha: 0.45)),
-                  icon: const Ico(VI.arrow_forward_rounded, size: 20, color: Colors.white),
-                  onPressed: () => Navigator.pop(context),
-                ),
-              ),
-            ]),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.lg, Sp.lg, 0),
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(_info?.title ?? v.title, style: context.tt.titleMedium?.copyWith(height: 1.5)),
-                const SizedBox(height: 4),
-                Text([_info?.uploader ?? v.channel, v.meta].where((e) => e.isNotEmpty).join(' · '), style: context.tt.bodySmall?.copyWith(color: vk.textSecondary)),
-              ]),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.lg, Sp.lg, 0),
-              child: Row(children: [
-                Expanded(child: _mode('فيديو', VI.movie_outlined, !_audio, () => _setMode(false))),
-                const SizedBox(width: Sp.sm),
-                Expanded(child: _mode('صوت فقط', VI.headphones_rounded, _audio, () => _setMode(true))),
-                const SizedBox(width: Sp.sm),
-                SizedBox(
-                  width: 44,
-                  height: 44,
-                  child: IconButton.filledTonal(
-                    tooltip: 'استماع بدون تحميل',
-                    style: IconButton.styleFrom(backgroundColor: vk.surfaceAlt, shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12))),
-                    icon: Ico(VI.play_arrow_rounded, size: 20, color: vk.text),
-                    onPressed: () => showListenSheet(context, v.url, title: v.title),
-                  ),
-                ),
-              ]),
-            ),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.md, Sp.lg, Sp.xl),
-              child: _qualities(vk, opts),
-            ),
-          ]),
+    return PopScope(
+      canPop: _history.isEmpty && !_fs,
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) return;
+        if (_fs) {
+          _toggleFullscreen();
+        } else if (_history.isNotEmpty) {
+          _start(_history.removeLast());
+        }
+      },
+      child: Scaffold(
+        backgroundColor: vk.bg,
+        body: _fs ? _player(context, full: true) : _page(context, vk),
+      ),
+    );
+  }
+
+  Widget _page(BuildContext context, VkTokens vk) {
+    final top = MediaQuery.of(context).padding.top;
+    final head = 4; // title, channel, actions, related header
+    final count = head + _related.length + 1;
+    return Column(children: [
+      Container(color: Colors.black, padding: EdgeInsets.only(top: top), child: AspectRatio(aspectRatio: 16 / 9, child: _player(context))),
+      Expanded(
+        child: ListView.builder(
+          controller: _scroll,
+          padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewPadding.bottom + Sp.xl),
+          cacheExtent: 600,
+          itemCount: count,
+          itemBuilder: (context, i) {
+            switch (i) {
+              case 0:
+                return _titleBlock(context, vk);
+              case 1:
+                return _channelRow(context, vk);
+              case 2:
+                return _actions(context, vk);
+              case 3:
+                return _relatedHeader(context, vk);
+            }
+            final k = i - head;
+            if (k < _related.length) {
+              final v = _related[k];
+              return YtRelatedRow(
+                key: ValueKey(v.id),
+                video: v,
+                onOpen: () => _goto(v),
+                onDownload: () => showFormatSheet(context, v.url, seed: v.toSearchItem()),
+              );
+            }
+            return _relatedFooter(context);
+          },
         ),
-        _footer(vk, chosen),
+      ),
+    ]);
+  }
+
+  // ---- player
+  Widget _player(BuildContext context, {bool full = false}) {
+    final vk = context.vk;
+    final c = _vc;
+    final ready = c != null && c.value.isInitialized;
+    final v = c?.value;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: _toggleControls,
+      onDoubleTapDown: (d) => _doubleTapAt = d.localPosition,
+      onDoubleTap: () {
+        final w = context.size?.width ?? 0;
+        _skip(_doubleTapAt.dx < w / 2 ? -10 : 10);
+      },
+      child: Stack(fit: StackFit.expand, children: [
+        const ColoredBox(color: Colors.black),
+        if (!ready)
+          Image.network(_cur.thumbnail, fit: BoxFit.cover, color: Colors.black.withValues(alpha: 0.45), colorBlendMode: BlendMode.darken, errorBuilder: (_, __, ___) => const SizedBox.shrink())
+        else
+          Center(child: AspectRatio(aspectRatio: v!.aspectRatio <= 0 ? 16 / 9 : v.aspectRatio, child: VideoPlayer(c))),
+        if (_streamLoading) const Center(child: SizedBox(width: 30, height: 30, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))),
+        if (_streamErr != null) _playerError(context),
+        if (ready && v!.isBuffering && v.isPlaying) const Center(child: SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))),
+        AnimatedOpacity(
+          duration: const Duration(milliseconds: 160),
+          opacity: _controls ? 1 : 0,
+          child: IgnorePointer(ignoring: !_controls, child: _overlay(context, vk, ready, full)),
+        ),
       ]),
     );
   }
 
-  void _setMode(bool audio) {
-    if (_audio == audio) return;
-    setState(() {
-      _audio = audio;
-      _sel = _info == null ? -1 : _pickDefault(_info!);
-    });
+  Widget _playerError(BuildContext context) => Center(
+        child: Padding(
+          padding: const EdgeInsets.all(Sp.lg),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(friendlyError(_streamErr!), maxLines: 3, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 12.5)),
+            const SizedBox(height: Sp.sm),
+            VkButton(label: 'إعادة المحاولة', mode: VkButtonMode.secondary, expand: false, onPressed: () => _start(_cur)),
+          ]),
+        ),
+      );
+
+  Widget _circle(VIcon icon, VoidCallback tap, {double size = 36, double glyph = 18}) => GestureDetector(
+        onTap: tap,
+        child: Container(
+          width: size,
+          height: size,
+          decoration: const BoxDecoration(color: Color(0x73000000), shape: BoxShape.circle),
+          child: Ico(icon, size: glyph, color: Colors.white),
+        ),
+      );
+
+  Widget _overlay(BuildContext context, VkTokens vk, bool ready, bool full) {
+    final c = _vc;
+    final v = c?.value;
+    final playing = v?.isPlaying ?? false;
+    final dur = v?.duration ?? Duration.zero;
+    final pos = v?.position ?? Duration.zero;
+    return Stack(fit: StackFit.expand, children: [
+      const DecoratedBox(decoration: BoxDecoration(gradient: LinearGradient(begin: Alignment.topCenter, end: Alignment.bottomCenter, colors: [Color(0x99000000), Color(0x00000000), Color(0x00000000), Color(0xB3000000)], stops: [0, 0.3, 0.6, 1]))),
+      PositionedDirectional(
+        top: full ? 12 : 6,
+        start: 8,
+        end: 8,
+        child: Row(children: [
+          _circle(VI.arrow_forward_rounded, () {
+            if (_fs) {
+              _toggleFullscreen();
+            } else {
+              Navigator.maybePop(context);
+            }
+          }),
+          const SizedBox(width: Sp.sm),
+          if (full) Expanded(child: Text(_title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13.5))) else const Spacer(),
+        ]),
+      ),
+      Center(
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          _circle(VI.skip_previous_rounded, _previous, size: 38, glyph: 19),
+          const SizedBox(width: 28),
+          GestureDetector(
+            onTap: ready || _ended ? _playPause : null,
+            child: Container(
+              width: 52,
+              height: 52,
+              decoration: const BoxDecoration(color: Colors.white, shape: BoxShape.circle),
+              child: Ico(_ended ? VI.refresh_rounded : (playing ? VI.pause_rounded : VI.play_arrow_rounded), size: 24, color: const Color(0xFF17142E)),
+            ),
+          ),
+          const SizedBox(width: 28),
+          _circle(VI.skip_next_rounded, _next, size: 38, glyph: 19),
+        ]),
+      ),
+      PositionedDirectional(
+        start: 12,
+        end: 8,
+        bottom: 4,
+        child: Directionality(
+          textDirection: TextDirection.ltr,
+          child: Row(children: [
+            Text(_fmt(pos), style: const TextStyle(color: Colors.white, fontSize: 10.5, fontWeight: FontWeight.w600)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: c == null || !(v?.isInitialized ?? false)
+                  ? const SizedBox(height: 3)
+                  : VideoProgressIndicator(
+                      c,
+                      allowScrubbing: true,
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      colors: VideoProgressColors(playedColor: vk.primary, bufferedColor: Colors.white38, backgroundColor: Colors.white24),
+                    ),
+            ),
+            const SizedBox(width: 8),
+            Text(_fmt(dur), style: const TextStyle(color: Colors.white70, fontSize: 10.5)),
+            const SizedBox(width: 4),
+            GestureDetector(
+              onTap: _toggleFullscreen,
+              behavior: HitTestBehavior.opaque,
+              child: SizedBox(width: 34, height: 34, child: Center(child: Ico(VI.aspect_rounded, size: 18, color: Colors.white))),
+            ),
+          ]),
+        ),
+      ),
+    ]);
   }
 
-  Widget _mode(String label, VIcon icon, bool on, VoidCallback tap) {
-    final vk = context.vk;
-    return GestureDetector(
-      onTap: tap,
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 150),
-        height: 44,
-        decoration: BoxDecoration(color: on ? vk.primary : vk.surfaceAlt, borderRadius: BorderRadius.circular(12)),
-        child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-          Ico(icon, size: 17, color: on ? vk.onPrimary : vk.text),
-          const SizedBox(width: 7),
-          Text(label, style: context.tt.labelLarge?.copyWith(color: on ? vk.onPrimary : vk.text, fontWeight: FontWeight.w600)),
+  static String _fmt(Duration d) {
+    final m = d.inMinutes.remainder(60).toString().padLeft(d.inHours > 0 ? 2 : 1, '0');
+    final s = d.inSeconds.remainder(60).toString().padLeft(2, '0');
+    return d.inHours > 0 ? '${d.inHours}:$m:$s' : '$m:$s';
+  }
+
+  // ---- below the player
+  Widget _titleBlock(BuildContext context, VkTokens vk) {
+    final d = _details;
+    final views = (d?.views.isNotEmpty ?? false) ? d!.views : _cur.views;
+    final date = (d?.date.isNotEmpty ?? false) ? d!.date : _cur.published;
+    final meta = [views, date].where((e) => e.isNotEmpty).join(' · ');
+    final title = _title;
+    return InkWell(
+      onTap: _openMore,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.md, Sp.lg, 0),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          if (title.isEmpty)
+            const VkSkeleton(height: 16)
+          else
+            Text(title, maxLines: 3, overflow: TextOverflow.ellipsis, style: context.tt.titleMedium?.copyWith(fontWeight: FontWeight.w800, height: 1.45)),
+          const SizedBox(height: 4),
+          Text.rich(
+            TextSpan(children: [
+              if (meta.isNotEmpty) TextSpan(text: '$meta · '),
+              TextSpan(text: 'المزيد', style: TextStyle(color: vk.accent, fontWeight: FontWeight.w800)),
+            ]),
+            style: context.tt.bodySmall?.copyWith(color: vk.textSecondary),
+          ),
         ]),
       ),
     );
   }
 
-  Widget _qualities(VkTokens vk, List<DownloadOption> opts) {
-    if (_err != null) {
-      return Column(children: [
-        Text(friendlyError(_err!), style: context.tt.bodyMedium),
-        const SizedBox(height: Sp.sm),
-        VkButton(label: 'إعادة المحاولة', mode: VkButtonMode.secondary, expand: false, onPressed: _load),
-      ]);
-    }
-    if (_info == null) {
-      return Column(children: [for (var i = 0; i < 4; i++) const Padding(padding: EdgeInsets.only(bottom: 8), child: VkSkeleton(height: 48, radius: 14))]);
-    }
-    if (opts.isEmpty) return Text('مفيش خيارات متاحة هنا.', style: context.tt.bodySmall);
-    return Column(children: [
-      for (var i = 0; i < opts.length; i++)
-        GestureDetector(
-          onTap: () => setState(() => _sel = i),
-          child: AnimatedContainer(
-            duration: const Duration(milliseconds: 140),
-            margin: const EdgeInsets.only(bottom: 8),
-            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 13),
-            decoration: BoxDecoration(
-              color: i == _sel ? vk.primaryTint : vk.surfaceAlt,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: i == _sel ? vk.primary : Colors.transparent, width: 1.5),
-            ),
-            child: Row(children: [
-              Expanded(child: Text(opts[i].label, style: context.tt.bodyMedium?.copyWith(fontWeight: FontWeight.w600))),
-              Text(fmtBytes(opts[i].bytes), style: context.tt.bodySmall?.copyWith(color: vk.textSecondary)),
-              const SizedBox(width: 8),
-              if (i == _sel) Ico(VI.check_rounded, size: 18, color: vk.accent),
+  Widget _channelRow(BuildContext context, VkTokens vk) {
+    final d = _details;
+    final avatar = (d?.channelAvatar.isNotEmpty ?? false) ? d!.channelAvatar : _cur.avatar;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.md, Sp.lg, Sp.sm),
+      child: Row(children: [
+        GestureDetector(onTap: _openChannel, child: YtAvatar(avatar, radius: 19)),
+        const SizedBox(width: Sp.md),
+        Expanded(
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onTap: _openChannel,
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(_channelName.isEmpty ? '…' : _channelName, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodyMedium?.copyWith(fontWeight: FontWeight.w800)),
+              if (d != null && d.subscribers.isNotEmpty) Text(d.subscribers, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.labelSmall?.copyWith(color: vk.textSecondary)),
             ]),
           ),
         ),
-    ]);
+        YtSubscribeButton(subscribed: d?.subscribed ?? false, onTap: _subscribe),
+      ]),
+    );
   }
 
-  Widget _footer(VkTokens vk, DownloadOption? chosen) {
-    final size = chosen == null ? '' : fmtBytes(chosen.bytes);
-    final base = chosen == null ? 'تحميل' : 'تحميل ${chosen.label}${size.isEmpty ? '' : ' · $size'}';
-    return Container(
-      padding: EdgeInsets.fromLTRB(Sp.lg, Sp.md, Sp.lg, Sp.md + MediaQuery.of(context).viewPadding.bottom),
-      decoration: BoxDecoration(color: vk.surface, border: Border(top: BorderSide(color: vk.separator, width: 0.5))),
-      child: Row(children: [
-        IconButton.filledTonal(
-          tooltip: _at == null ? 'تحميل في وقت محدد' : 'إلغاء الجدولة',
-          icon: Ico(_at == null ? VI.schedule_rounded : VI.close_rounded, size: 19, color: _at == null ? null : vk.accent),
-          onPressed: () async {
-            if (_at != null) {
-              setState(() => _at = null);
-              return;
-            }
-            final t = await pickScheduleTime(context);
-            if (t != null && mounted) setState(() => _at = t);
-          },
-        ),
-        const SizedBox(width: Sp.md),
-        Expanded(
-          child: VkButton(
-            label: _busy ? 'جارٍ الإضافة…' : (_at == null ? base : 'جدولة · ${fmtClock(_at!)}'),
-            icon: _at == null ? VI.download_rounded : VI.schedule_rounded,
-            onPressed: (chosen == null || _busy) ? null : _download,
+  Widget _actions(BuildContext context, VkTokens vk) {
+    final d = _details;
+    Widget chip(VIcon icon, String label, VoidCallback tap, {bool on = false, bool primary = false}) {
+      final bg = primary ? vk.primary : (on ? vk.primaryTint : vk.surfaceAlt);
+      final fg = primary ? vk.onPrimary : (on ? vk.accent : vk.text);
+      return Padding(
+        padding: const EdgeInsetsDirectional.only(end: Sp.sm),
+        child: Material(
+          color: bg,
+          borderRadius: BorderRadius.circular(18),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(18),
+            onTap: tap,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 14),
+              child: SizedBox(
+                height: 36,
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  Ico(icon, size: 16, color: fg),
+                  if (label.isNotEmpty) ...[const SizedBox(width: 6), Text(label, style: TextStyle(color: fg, fontWeight: FontWeight.w700, fontSize: 12.5))],
+                ]),
+              ),
+            ),
           ),
+        ),
+      );
+    }
+
+    return SizedBox(
+      height: 44,
+      child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: Sp.lg, vertical: 4), children: [
+        chip(ytLikeIcon, (d?.likes.isNotEmpty ?? false) ? d!.likes : 'إعجاب', _like, on: d?.liked ?? false),
+        chip(VI.bookmark_rounded, 'حفظ', _save),
+        chip(VI.download_rounded, 'تحميل', _download, primary: true),
+        chip(VI.headphones_rounded, 'استماع', _listen),
+        chip(VI.share_rounded, '', _share),
+      ]),
+    );
+  }
+
+  Widget _relatedHeader(BuildContext context, VkTokens vk) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.lg, Sp.lg, Sp.xs),
+      child: Row(children: [
+        Expanded(child: Text('فيديوهات مقترحة', style: context.tt.titleSmall?.copyWith(fontWeight: FontWeight.w800))),
+        GestureDetector(
+          onTap: () => setState(() => _autoNext = !_autoNext),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Text('تشغيل تلقائي', style: context.tt.labelMedium?.copyWith(color: vk.textSecondary)),
+            const SizedBox(width: 6),
+            Switch.adaptive(value: _autoNext, activeTrackColor: vk.primary, onChanged: (v) => setState(() => _autoNext = v)),
+          ]),
         ),
       ]),
     );
+  }
+
+  Widget _relatedFooter(BuildContext context) {
+    if (_related.isEmpty) {
+      if (_dataErr != null) {
+        return Padding(
+          padding: const EdgeInsets.all(Sp.lg),
+          child: Column(children: [
+            Text(friendlyError(_dataErr!), textAlign: TextAlign.center, style: context.tt.bodySmall),
+            const SizedBox(height: Sp.sm),
+            VkButton(label: 'إعادة المحاولة', mode: VkButtonMode.secondary, expand: false, onPressed: () => _start(_cur)),
+          ]),
+        );
+      }
+      return Column(children: [
+        for (var i = 0; i < 4; i++)
+          const Padding(
+            padding: EdgeInsets.symmetric(horizontal: Sp.lg, vertical: 6),
+            child: Row(children: [
+              VkSkeleton(width: 140, height: 79, radius: Rd.lg),
+              SizedBox(width: 10),
+              Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [VkSkeleton(height: 13), SizedBox(height: 8), VkSkeleton(width: 90, height: 11)])),
+            ]),
+          ),
+      ]);
+    }
+    if (_relLoading || _relNext != null) {
+      return const Padding(padding: EdgeInsets.all(Sp.lg), child: Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))));
+    }
+    return const SizedBox(height: Sp.lg);
   }
 }

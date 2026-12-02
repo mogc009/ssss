@@ -7,8 +7,48 @@ final navigatorKey = GlobalKey<NavigatorState>();
 
 const _native = MethodChannel('vidora/engine');
 
+/// One entry of a video queue shown under the native player. A [lazy] entry only knows its page
+/// address (a related video, a playlist item): the player looks up its stream when it comes up.
+class QueueVideo {
+  final String uri, title;
+  final String? thumb, channel;
+  final bool lazy;
+  const QueueVideo({required this.uri, required this.title, this.thumb, this.channel, this.lazy = false});
+
+  Map<String, String> toMap() => {
+        'uri': uri,
+        'title': title,
+        if (thumb != null && thumb!.isNotEmpty) 'thumb': thumb!,
+        if (channel != null && channel!.isNotEmpty) 'channel': channel!,
+        if (lazy) 'lazy': '1',
+      };
+}
+
+/// Opens the full-screen video player on [items] (the video at [index] plays first). The rest of the list sits
+/// under the picture, tapping one jumps to it, and the next one starts by itself when the current one ends.
+Future<void> playVideoQueue(List<QueueVideo> items, {int index = 0}) async {
+  if (items.isEmpty) return;
+  final i = index.clamp(0, items.length - 1);
+  await _native.invokeMethod('player', {'op': 'videoQueue', 'items': [for (final v in items) v.toMap()]});
+  await _native.invokeMethod('play', {'uri': items[i].uri, 'audio': false});
+}
+
+/// Turns "play the next video by itself" on or off for the video player.
+Future<void> setAutoNext(bool on) => _native.invokeMethod('player', {'op': 'autoNext', 'value': on});
+
 /// Plays a downloaded file: video opens the full-screen player, audio opens the music player.
-Future<void> playMedia({required String uri, required bool audio, List<Map<String, String>>? queue, int? start}) async {
+///
+/// [queue] items are `{'uri','title'}`; for video they may also carry `'thumb'`, `'channel'` and `'lazy': '1'`
+/// (see [QueueVideo]). [index] picks the starting item of [queue] and wins over [uri]. [start] is a position in ms.
+/// The next item always starts on its own at the end (use [setAutoNext] to switch that off).
+Future<void> playMedia({
+  required String uri,
+  required bool audio,
+  List<Map<String, String>>? queue,
+  int? start,
+  int? index,
+}) async {
+  if (queue != null && index != null && index >= 0 && index < queue.length) uri = queue[index]['uri'] ?? uri;
   final args = <String, Object?>{
     'uri': uri,
     'audio': audio,
@@ -16,6 +56,9 @@ Future<void> playMedia({required String uri, required bool audio, List<Map<Strin
     if (start != null) 'start': start,
   };
   if (!audio) {
+    if (queue != null && queue.any((q) => q['lazy'] == '1' || q.containsKey('thumb') || q.containsKey('channel'))) {
+      await _native.invokeMethod('player', {'op': 'videoQueue', 'items': queue});
+    }
     await _native.invokeMethod('play', args);
     return;
   }

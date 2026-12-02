@@ -12,6 +12,7 @@ import '../media_tools/ringtone_sheet.dart';
 import '../media_tools/share_sheet.dart';
 import '../media_tools/trim_sheet.dart';
 import '../media_tools/convert_sheet.dart';
+import '../player/listen_history_view.dart';
 import '../vault/vault_screen.dart';
 import '../whatsapp/status_screen.dart';
 
@@ -23,7 +24,7 @@ class LibraryScreen extends ConsumerStatefulWidget {
 }
 
 class _LibraryScreenState extends ConsumerState<LibraryScreen> {
-  int _tab = 0; // 0 all, 1 video, 2 music
+  int _tab = 0; // 0 all, 1 video, 2 music, 3 listening history
   int _sort = 0; // 0 newest, 1 oldest, 2 name
   bool _grid = false;
   bool _searching = false;
@@ -242,7 +243,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
               )
             : const SizedBox(width: double.infinity),
       ),
-      VkTabs(labels: const ['الكل', 'فيديو', 'موسيقى'], index: _tab, onChanged: (i) => setState(() => _tab = i)),
+      VkTabs(labels: const ['الكل', 'فيديو', 'موسيقى', 'سجل الاستماع'], index: _tab, onChanged: (i) => setState(() => _tab = i)),
       SizedBox(
         height: 52,
         child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: Sp.lg, vertical: Sp.sm), children: [
@@ -266,7 +267,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         ]),
       ),
       Expanded(
-        child: files.isEmpty
+        child: _tab == 3
+            ? ListenHistoryList(query: _query)
+            : files.isEmpty
             ? EmptyState(
                 icon: VI.folder_open_rounded,
                 title: _query.isNotEmpty ? 'مفيش نتائج' : 'المكتبة فاضية',

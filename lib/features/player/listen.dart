@@ -4,9 +4,33 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/engine/engine.dart';
 import '../../core/engine/links.dart';
+import '../../core/player/listen_history.dart';
 import '../../core/player/play.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/effects.dart';
+
+const _engine = MethodChannel('vidora/engine');
+
+/// Looks up the audio stream of [url], starts it in the music player service and remembers it in the listening
+/// history. [stillWanted] is asked after the (slow) lookup: when it says no, nothing is started.
+/// Returns the stream info with the cleaned address under `page` (the id the player reports), or null when cancelled.
+Future<Map<String, dynamic>?> startListening(String url, {bool saver = false, bool Function()? stillWanted}) async {
+  final clean = cleanMediaUrl(url);
+  if (isYoutubeBrowsePage(clean)) {
+    throw Exception('ده مش فيديو واحد (صفحة نتائج أو قناة). افتح الفيديو نفسه الأول وبعدين اختار الاستماع');
+  }
+  final info = await Engine.streamInfo(clean, saver: saver).timeout(const Duration(seconds: 90),
+      onTimeout: () => throw Exception('التجهيز أخذ وقت طويل. اتأكد من النت وجرب تاني'));
+  if (stillWanted != null && !stillWanted()) return null;
+  await _engine.invokeMethod('player', {'op': 'playStream', ...info, 'page': clean});
+  ListenHistory.record(
+    url: clean,
+    title: info['title']?.toString() ?? '',
+    channel: info['artist']?.toString() ?? '',
+    thumb: info['thumbnail']?.toString() ?? '',
+  );
+  return {...info, 'page': clean};
+}
 
 /// "Listen without downloading": streams only the audio track, so it uses a fraction of the data
 /// of watching, and keeps playing in the background and on the lock screen.
@@ -33,7 +57,6 @@ class _ListenSheet extends StatefulWidget {
 }
 
 class _ListenSheetState extends State<_ListenSheet> {
-  static const _native = MethodChannel('vidora/engine');
   bool _busy = false;
   Object? _error;
 
@@ -43,16 +66,11 @@ class _ListenSheetState extends State<_ListenSheet> {
       _error = null;
     });
     try {
-      final url = cleanMediaUrl(widget.url);
-      if (isYoutubeBrowsePage(url)) {
-        throw Exception('ده مش فيديو واحد (صفحة نتائج أو قناة). افتح الفيديو نفسه الأول وبعدين اختار الاستماع');
-      }
-      final info = await Engine.streamInfo(url, saver: saver).timeout(const Duration(seconds: 90),
-          onTimeout: () => throw Exception('التجهيز أخذ وقت طويل. اتأكد من النت وجرب تاني'));
-      // The sheet may have been closed while analysing: then do not start anything.
-      if (!mounted) return;
-      await _native.invokeMethod('player', {'op': 'playStream', ...info, 'page': url});
-      if (!mounted) return;
+      final started = await startListening(widget.url, saver: saver, stillWanted: () => mounted);
+      // The sheet may have been closed while analysing: then nothing was started.
+      if (started == null || !mounted) return;
+      final info = started;
+      final url = started['page'] as String;
       final messenger = ScaffoldMessenger.of(context);
       Navigator.pop(context);
       if (info['videoFallback'] == true) {

@@ -14,6 +14,7 @@ import '../formats/format_sheet.dart';
 import '../youtube/yt_api.dart';
 import '../youtube/yt_shorts_screen.dart';
 import 'result_tile.dart';
+import 'yt_search_results.dart';
 
 /// Another tab can ask the search page to look something up.
 final ValueNotifier<String?> searchRequest = ValueNotifier<String?>(null);
@@ -34,6 +35,9 @@ class _SearchScreenState extends State<SearchScreen> {
   bool _searched = false;
   Object? _err;
   List<SearchItem> _items = const [];
+  // YouTube-style results (chips + sections); null -> the plain list below (other engines / fallback)
+  YtPage? _yt;
+  String _ytQuery = '';
   List<String> _suggest = const [];
   List<String> _recent = const [];
   Timer? _debounce;
@@ -139,9 +143,30 @@ class _SearchScreenState extends State<SearchScreen> {
     });
     _remember(q);
     try {
+      // YouTube first, organised like YouTube: its own result types in separate tabs/rows
+      YtPage? yt;
+      try {
+        yt = await YtApi.search(q);
+      } on AdultBlockedException {
+        rethrow;
+      } catch (_) {
+        yt = null; // offline innertube / layout change: the yt-dlp path below still works
+      }
+      if (!mounted || token != _token) return;
+      if (yt != null && (yt.videos.isNotEmpty || yt.playlists.isNotEmpty || yt.channels.isNotEmpty)) {
+        setState(() {
+          _yt = yt;
+          _ytQuery = q;
+          _items = const [];
+        });
+        return;
+      }
       final r = await Engine.searchWeb(q);
       if (!mounted || token != _token) return;
-      setState(() => _items = r);
+      setState(() {
+        _yt = null;
+        _items = r;
+      });
     } catch (e) {
       if (!mounted || token != _token) return;
       setState(() => _err = e);
@@ -186,6 +211,7 @@ class _SearchScreenState extends State<SearchScreen> {
                         setState(() {
                           _searched = false;
                           _items = const [];
+                          _yt = null;
                         });
                         _focus.requestFocus();
                       },
@@ -220,6 +246,7 @@ class _SearchScreenState extends State<SearchScreen> {
     if (_loading) return 'load';
     if (_err != null) return 'err';
     if (!_searched) return 'home';
+    if (_yt != null) return 'yt$_ytQuery';
     return 'res${_items.length}';
   }
 
@@ -323,6 +350,7 @@ class _SearchScreenState extends State<SearchScreen> {
         ),
       ]);
     }
+    if (_yt != null) return YtSearchResults(key: ValueKey(_ytQuery), query: _ytQuery, initial: _yt!);
     if (_items.isEmpty) {
       return const EmptyState(icon: VI.search_off_rounded, title: 'مفيش نتائج', subtitle: 'جرب كلمات تانية.');
     }

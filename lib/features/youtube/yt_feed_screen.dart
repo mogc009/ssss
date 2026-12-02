@@ -533,6 +533,7 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
               onDownload: () => showFormatSheet(context, v.url, seed: v.toSearchItem()),
               onListen: () => showListenSheet(context, v.url, title: v.title),
               onLater: () => _later(v),
+              onChannel: v.channelId.isEmpty ? null : () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => YtChannelScreen(channel: YtChannel(v.channelId, v.channel, v.avatar)))),
             ),
           );
         },
@@ -591,7 +592,10 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
 class YtVideoCard extends StatelessWidget {
   final YtVideo video;
   final VoidCallback onOpen, onDownload, onListen, onLater;
-  const YtVideoCard({super.key, required this.video, required this.onOpen, required this.onDownload, required this.onListen, required this.onLater});
+
+  /// Tapping the channel name opens the channel page (null: plain text).
+  final VoidCallback? onChannel;
+  const YtVideoCard({super.key, required this.video, required this.onOpen, required this.onDownload, required this.onListen, required this.onLater, this.onChannel});
 
   @override
   Widget build(BuildContext context) {
@@ -641,7 +645,16 @@ class YtVideoCard extends StatelessWidget {
             child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
               Text(video.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.bodyMedium?.copyWith(fontWeight: FontWeight.w600, height: 1.4)),
               const SizedBox(height: 3),
-              Text([video.channel, video.meta].where((e) => e.isNotEmpty).join(' · '), maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall?.copyWith(color: vk.textSecondary)),
+              Row(children: [
+                if (video.channel.isNotEmpty)
+                  Flexible(
+                    child: GestureDetector(
+                      onTap: onChannel,
+                      child: Text(video.channel, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall?.copyWith(color: onChannel == null ? vk.textSecondary : vk.accent, fontWeight: onChannel == null ? null : FontWeight.w600)),
+                    ),
+                  ),
+                if (video.meta.isNotEmpty) Text('${video.channel.isEmpty ? '' : ' · '}${video.meta}', maxLines: 1, style: context.tt.bodySmall?.copyWith(color: vk.textSecondary)),
+              ]),
             ]),
           ),
         ),

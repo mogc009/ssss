@@ -17,6 +17,7 @@ import 'browser_store.dart';
 import 'detected_sheet.dart';
 import 'sniffer.dart';
 import 'site_profiles.dart';
+import 'yt_route.dart';
 
 class SiteShortcut {
   final String id, name, url;
@@ -113,7 +114,7 @@ class BrowserScreenState extends State<BrowserScreen> {
   bool _probing = false;
   bool _canForward = false;
   bool _sslBad = false; // certificate rejected for the current page: never show the secure lock
-  Offset _fab = const Offset(16, 16); // distance from the end and bottom edges
+  Offset _fab = const Offset(16, 20); // distance from the end and bottom edges
   DateTime _lastMainNav = DateTime.fromMillisecondsSinceEpoch(0);
   DateTime _lastBlockToast = DateTime.fromMillisecondsSinceEpoch(0);
 
@@ -210,6 +211,16 @@ class BrowserScreenState extends State<BrowserScreen> {
           if (_guard.shouldBlock(r.url, _url, mainFrame: r.isMainFrame)) {
             if (r.isMainFrame) _announceBlocked();
             return NavigationDecision.prevent;
+          }
+          if (r.isMainFrame && r.url != _url) {
+            // Playlists, videos and channels of YouTube open in the app's own pages.
+            final route = classifyYoutubeUrl(r.url);
+            if (route.kind != YtRouteKind.none) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted) openYoutubeRoute(context, route);
+              });
+              return NavigationDecision.prevent;
+            }
           }
           if (r.isMainFrame) _lastMainNav = DateTime.now();
           if (uri.scheme == 'http' || uri.scheme == 'https' || uri.scheme == 'about') return NavigationDecision.navigate;
@@ -770,7 +781,7 @@ class BrowserScreenState extends State<BrowserScreen> {
                 final size = MediaQuery.of(context).size;
                 final rtl = Directionality.of(context) == TextDirection.rtl;
                 _fab = Offset(
-                  (_fab.dx + (rtl ? delta.dx : -delta.dx)).clamp(8.0, size.width - 56).toDouble(),
+                  (_fab.dx + (rtl ? delta.dx : -delta.dx)).clamp(8.0, size.width - 42).toDouble(),
                   (_fab.dy - delta.dy).clamp(8.0, size.height * 0.65).toDouble(),
                 );
               }),
@@ -792,7 +803,6 @@ class LayoutPositionedFab extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final vk = context.vk;
     return PositionedDirectional(
       end: offset.dx,
       bottom: offset.dy,
@@ -811,18 +821,18 @@ class LayoutPositionedFab extends StatelessWidget {
                 onTap: onTap,
                 child: Badge(
                   isLabelVisible: count > 0,
-                  label: Text('$count', style: const TextStyle(fontSize: 10, fontWeight: FontWeight.w700, height: 1.0)),
-                  padding: const EdgeInsets.symmetric(horizontal: 4),
-                  largeSize: 16,
+                  label: Text('$count', style: const TextStyle(fontSize: 9, fontWeight: FontWeight.w700, height: 1.0)),
+                  padding: const EdgeInsets.symmetric(horizontal: 3),
+                  largeSize: 14,
                   child: Container(
-                    width: 48,
-                    height: 48,
-                    decoration: BoxDecoration(
-                      color: vk.primary,
+                    width: 34,
+                    height: 34,
+                    decoration: const BoxDecoration(
+                      color: Color(0xEEFFFFFF),
                       shape: BoxShape.circle,
-                      boxShadow: const [BoxShadow(color: Color(0x55000000), blurRadius: 10, offset: Offset(0, 4))],
+                      boxShadow: [BoxShadow(color: Color(0x40000000), blurRadius: 6, offset: Offset(0, 2))],
                     ),
-                    child: Ico(VI.arrow_downward_rounded, color: vk.onPrimary, size: 24),
+                    child: const Ico(VI.arrow_downward_rounded, color: Color(0xFF17142E), size: 15),
                   ),
                 ),
               ),
