@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 import '../../core/engine/engine.dart';
+import '../../core/diagnostics/logger.dart';
 import '../../core/icons/vk_icons.dart';
 import '../../core/safety/adult_guard.dart';
 import '../../core/theme/vk_tokens.dart';
@@ -126,12 +127,15 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
     final cached = _retryCached ? _ps : null;
     final refresh = _refreshLink;
     _retryCached = false;
+    final timer = Stopwatch()..start();
+    int? resolvedMs;
     bool opening = false;
     VideoPlayerController? pending;
     bool current() => mounted && tok == _token && identical(_lookup, lookup);
     try {
       final stream = cached ?? await lookup.resolve(v.url, _maxH, fallback: refresh);
       if (!current()) return;
+      resolvedMs = timer.elapsedMilliseconds;
       _ps = stream;
       opening = true;
       final c = VideoPlayerController.networkUrl(Uri.parse(stream.url), httpHeaders: stream.headers);
@@ -156,6 +160,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
         Navigator.of(context).maybePop();
         return;
       }
+      DiagLog.add('playback', 'stage=${opening ? "open" : "resolve"} elapsedMs=${timer.elapsedMilliseconds} resolveMs=${resolvedMs ?? "-"}');
       final detail = friendlyError(e);
       setState(() {
         _streamLoading = false;
