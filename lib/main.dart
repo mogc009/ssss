@@ -3,6 +3,7 @@ import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'core/player/play.dart';
 import 'core/settings/settings_provider.dart';
+import 'core/safety/adult_warning.dart';
 import 'core/theme/app_theme.dart';
 import 'core/widgets/effects.dart';
 import 'features/shell/shell.dart';
@@ -11,6 +12,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // Thumbnails are decoded at display size, so a smaller cache is plenty and keeps memory low.
   PaintingBinding.instance.imageCache.maximumSizeBytes = 60 << 20;
+  installAdultGuard();
   final container = ProviderContainer();
   await container.read(settingsProvider.notifier).ready;
   runApp(UncontrolledProviderScope(container: container, child: const VidoraApp()));

@@ -1,3 +1,4 @@
+import '../../core/safety/adult_guard.dart';
 import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -20,6 +21,10 @@ import '../downloads/schedule_sheet.dart';
 /// (from a search result) while the formats are still being analysed. [replaceId] swaps an
 /// existing queued/failed download for the new choice.
 Future<void> showFormatSheet(BuildContext context, String url, {SearchItem? seed, String? replaceId}) {
+  if (AdultGuard.isAdultUrl(url) || AdultGuard.isAdultResult(title: seed?.title, uploader: seed?.uploader)) {
+    AdultGuard.warn();
+    return Future<void>.value();
+  }
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -128,6 +133,10 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
       });
     }, onError: (Object e) {
       if (!mounted) return;
+      if (e is AdultBlockedException) {
+        Navigator.of(context).maybePop();
+        return;
+      }
       setState(() {
         _error = e;
       });

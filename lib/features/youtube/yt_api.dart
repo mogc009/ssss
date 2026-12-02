@@ -1,3 +1,4 @@
+import '../../core/safety/adult_guard.dart';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
@@ -91,14 +92,20 @@ class YtApi {
 
   /// kind: home | subs | channels | channel | search.
   static Future<YtPage> fetch(String kind, {String? query, String? continuation}) async {
+    if (kind == 'search' && query != null && AdultGuard.isAdultQuery(query)) {
+      AdultGuard.warn();
+      throw const AdultBlockedException();
+    }
     final raw = await _m.invokeMethod<String>('ytFeed', {'kind': kind, 'query': query, 'continuation': continuation});
     final j = jsonDecode(raw!) as Map;
     final videos = <YtVideo>[];
     final channels = <YtChannel>[];
     for (final e in (j['items'] as List).whereType<Map>()) {
       if (e['kind'] == 'channel') {
+        if (AdultGuard.isAdultText((e['title'] ?? '').toString())) continue;
         channels.add(YtChannel(e['id'].toString(), (e['title'] ?? '').toString(), (e['thumbnail'] ?? '').toString()));
       } else if ((e['title'] ?? '').toString().isNotEmpty) {
+        if (AdultGuard.isAdultResult(title: e['title']?.toString(), uploader: e['channel']?.toString())) continue;
         videos.add(YtVideo.fromMap(e));
       }
     }

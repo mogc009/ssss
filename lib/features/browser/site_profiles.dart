@@ -1,3 +1,4 @@
+import '../../core/safety/adult_guard.dart';
 import 'package:flutter/material.dart';
 import '../../core/engine/links.dart';
 import '../formats/format_sheet.dart';
@@ -52,6 +53,10 @@ String? youtubeVideoId(String url) {
 /// A media link typed, pasted or shared: YouTube videos open the native watch page,
 /// every other site goes to the quality sheet.
 void openMediaLink(BuildContext context, String url) {
+  if (AdultGuard.isAdultUrl(url)) {
+    AdultGuard.warn();
+    return;
+  }
   final id = youtubeVideoId(url);
   if (id != null) {
     Navigator.of(context).push(MaterialPageRoute<void>(

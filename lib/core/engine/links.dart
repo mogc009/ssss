@@ -1,3 +1,5 @@
+import '../safety/adult_guard.dart';
+
 String? extractMediaLink(String? text) {
   for (final match in RegExp(r'https?://[^\s<>"»،]+',caseSensitive:false).allMatches(text ?? '')) {
     final url = match.group(0)!.replaceFirst(RegExp(r'[.,!?؟؛)\]]+$'), '');
@@ -27,6 +29,10 @@ LinkCheck checkLink(String input) {
   final t = input.trim();
   if (t.isEmpty) {
     return const LinkCheck.bad(LinkProblem('الخانة لسه فاضية', 'انسخ رابط الفيديو أو الأغنية والصقه هنا'));
+  }
+  if (AdultGuard.isAdultQuery(t) || (!t.contains(RegExp(r'\s')) && AdultGuard.isAdultUrl(t))) {
+    AdultGuard.warn();
+    return const LinkCheck.bad(LinkProblem('ممنوع', 'المحتوى ده محظور في التطبيق بشكل نهائي'));
   }
   var url = extractMediaLink(t);
   // "youtu.be/xyz" typed without https:// is still a perfectly good link.

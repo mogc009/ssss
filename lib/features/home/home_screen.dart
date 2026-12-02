@@ -1,3 +1,4 @@
+import '../../core/safety/adult_guard.dart';
 import '../../core/widgets/brand_mark.dart';
 import '../../core/widgets/ui_kit.dart';
 import '../../core/theme/icon_sizes.dart';
@@ -40,6 +41,10 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
   Future<void> _consumeShare() async {
     final url = extract(await share.invokeMethod<String>('take'));
     if (!mounted || url == null) return;
+    if (AdultGuard.isAdultUrl(url)) {
+      AdultGuard.warn();
+      return;
+    }
     final s = ref.read(settingsProvider);
     if (s.quickShare) {
       await _quickDownload(url);
@@ -106,7 +111,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
     final t = d?.text?.trim();
     if (!mounted) return;
     final link = extract(t);
-    setState(() => _clip = link == _dismissed ? null : link);
+    setState(() => _clip = (link == _dismissed || (link != null && AdultGuard.isAdultUrl(link))) ? null : link);
   }
 
   /// Checks the text first, so a wrong link gets a clear explanation instead of a long wait.

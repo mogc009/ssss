@@ -1,3 +1,4 @@
+import '../../core/safety/adult_guard.dart';
 import '../../core/icons/vk_icons.dart';
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/material.dart';
@@ -24,6 +25,10 @@ Future<void> showDetectedSheet(
   required bool hasVideo,
   required VoidCallback pausePage,
 }) {
+  if (AdultGuard.isAdultUrl(pageUrl) || AdultGuard.isAdultUrl(videoUrl) || AdultGuard.isAdultText(pageTitle)) {
+    AdultGuard.warn();
+    return Future<void>.value();
+  }
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,

@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
+import '../../core/safety/adult_guard.dart';
 import '../../core/icons/vk_icons.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
@@ -40,6 +41,10 @@ class _YtWatchScreenState extends ConsumerState<YtWatchScreen> {
         _sel = _pickDefault(i);
       });
     }, onError: (Object e) {
+      if (e is AdultBlockedException) {
+        if (mounted) Navigator.of(context).maybePop();
+        return;
+      }
       if (mounted) setState(() => _err = e);
     });
   }

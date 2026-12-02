@@ -1,3 +1,4 @@
+import '../../core/safety/adult_guard.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../browser/site_profiles.dart';
@@ -227,6 +228,11 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
     if (q.isEmpty) return;
     FocusScope.of(context).unfocus();
     _debounce?.cancel();
+    if (AdultGuard.isAdultQuery(q) || (_looksLikeSite(q) && AdultGuard.isAdultUrl(q))) {
+      _c.clear();
+      AdultGuard.warn();
+      return;
+    }
     final link = extractMediaLink(q);
     if (link != null) {
       if (looksLikeMedia(link)) {

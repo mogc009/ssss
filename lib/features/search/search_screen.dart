@@ -1,3 +1,4 @@
+import '../../core/safety/adult_guard.dart';
 import '../../core/icons/vk_icons.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
@@ -106,6 +107,11 @@ class _SearchScreenState extends State<SearchScreen> {
     }
     final q = _c.text.trim();
     if (q.isEmpty) return;
+    if (AdultGuard.isAdultQuery(q) || (_looksLikeSite(q) && AdultGuard.isAdultUrl(q))) {
+      FocusScope.of(context).unfocus();
+      AdultGuard.warn();
+      return;
+    }
     FocusScope.of(context).unfocus();
     _debounce?.cancel();
     setState(() => _suggest = const []);

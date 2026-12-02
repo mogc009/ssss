@@ -1,3 +1,5 @@
+import '../../core/safety/adult_shield_script.dart';
+import '../../core/safety/adult_guard.dart';
 import '../../core/icons/vk_icons.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -44,6 +46,10 @@ class BrowserRequest {
 /// Anyone can ask the browser tab to open a URL (the shell switches tabs and the browser loads it).
 final ValueNotifier<BrowserRequest?> browserRequest = ValueNotifier<BrowserRequest?>(null);
 void openInBrowser(String url) {
+  if (AdultGuard.isAdultUrl(url)) {
+    AdultGuard.warn();
+    return;
+  }
   // YouTube is shown by the app's own native page, not by the YouTube website.
   if (isNativeYoutubeTarget(url)) {
     openNativeYoutube();
@@ -141,6 +147,11 @@ class BrowserScreenState extends State<BrowserScreen> {
         },
         onPageStarted: (u) {
           if (!mounted) return;
+          if (AdultGuard.isAdultUrl(u)) {
+            AdultGuard.warn();
+            _wc.loadRequest(Uri.parse('about:blank'));
+            return;
+          }
           setState(() {
             _loading = true;
             _failed = null;
@@ -188,6 +199,10 @@ class BrowserScreenState extends State<BrowserScreen> {
         onNavigationRequest: (r) {
           final uri = Uri.tryParse(r.url);
           if (uri == null) return NavigationDecision.prevent;
+          if (AdultGuard.isAdultUrl(r.url)) {
+            if (r.isMainFrame) AdultGuard.warn();
+            return NavigationDecision.prevent;
+          }
           if (_guard.shouldBlock(r.url, _url, mainFrame: r.isMainFrame)) return NavigationDecision.prevent;
           if (uri.scheme == 'http' || uri.scheme == 'https' || uri.scheme == 'about') return NavigationDecision.navigate;
           return NavigationDecision.prevent; // intent:, vnd.youtube:, market: ...
@@ -261,6 +276,10 @@ class BrowserScreenState extends State<BrowserScreen> {
 
   /// Injects the ad-blocking rules (light rules on supported sites, full rules elsewhere).
   Future<void> _blockAds([String? u]) async {
+    // adult shield: always on, whatever the ad-blocker setting is
+    try {
+      await _wc.runJavaScript(adultShieldScript());
+    } catch (_) {}
     final script = AdBlock.scriptFor(u ?? _url);
     if (script == null) return;
     try {
@@ -346,6 +365,11 @@ class BrowserScreenState extends State<BrowserScreen> {
       uri = Uri.tryParse('https://$t');
     }
     final target = uri ?? Uri.https('www.google.com', '/search', {'q': t});
+    if (AdultGuard.isAdultQuery(t) || AdultGuard.isAdultUrl(target.toString())) {
+      FocusScope.of(context).unfocus();
+      AdultGuard.warn();
+      return;
+    }
     FocusScope.of(context).unfocus();
     _guard.userAction();
     chromeHidden.value = false;

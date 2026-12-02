@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:typed_data';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import '../safety/adult_guard.dart';
 
 String fmtDuration(int? s) {
   if (s == null) return '';
@@ -73,6 +74,7 @@ FailKind failKind(String? raw) {
 
 /// Short Arabic explanation for the most common failures. The raw text is always shown below it.
 String friendlyError(Object e) {
+  if (e is AdultBlockedException) return 'ممنوع: المحتوى ده محظور في التطبيق';
   final raw = rawError(e);
   final l = raw.toLowerCase();
   switch (failKind(raw)) {
@@ -444,11 +446,31 @@ class Engine {
 
   static Future<MediaInfo> _fetchInfo(String url) async {
     final s = await _m.invokeMethod<String>('info', {'url': url});
-    return MediaInfo.fromJson(await _decode(s!), url);
+    final j = await _decode(s!);
+    // The page itself may be adult even when its address looked innocent (mirrors, embeds).
+    if (AdultGuard.isAdultInfo(j)) {
+      AdultGuard.warn();
+      throw const AdultBlockedException();
+    }
+    return MediaInfo.fromJson(j, url);
   }
+
+  static void _blockAdultUrl(String url) {
+    if (AdultGuard.isAdultUrl(url)) {
+      AdultGuard.warn();
+      throw const AdultBlockedException();
+    }
+  }
+
+  static List<SearchItem> _cleanItems(List<SearchItem> items) =>
+      items.where((e) => !AdultGuard.isAdultResult(title: e.title, uploader: e.uploader, url: e.url)).toList();
 
   /// Analyses a link. Results are cached for 20 minutes so re-opening the sheet is instant.
   static Future<MediaInfo> info(String url, {bool refresh = false}) {
+    if (AdultGuard.isAdultUrl(url)) {
+      AdultGuard.warn();
+      return Future<MediaInfo>.error(const AdultBlockedException());
+    }
     final c = _infoCache[url];
     if (!refresh && c != null && DateTime.now().difference(c.at) < const Duration(minutes: 20)) return c.future;
     final f = _fetchInfo(url);
@@ -467,13 +489,22 @@ class Engine {
       .toList();
 
   static Future<List<SearchItem>> search(String query) async {
+    final bare = query.replaceFirst(RegExp(r'^(yt|sc)search\d*:'), '');
+    if (AdultGuard.isAdultQuery(bare) || AdultGuard.isAdultUrl(bare)) {
+      AdultGuard.warn();
+      throw const AdultBlockedException();
+    }
     final s = await _m.invokeMethod<String>('search', {'query': query});
-    return _entries(await _decode(s!));
+    return _cleanItems(_entries(await _decode(s!)));
   }
 
   /// Fast path: YouTube results come straight from an HTTP call (no Python start-up).
   /// Falls back to yt-dlp when the fast path fails or when SoundCloud is selected.
   static Future<List<SearchItem>> searchWeb(String q, {bool soundcloud = false}) async {
+    if (AdultGuard.isAdultQuery(q)) {
+      AdultGuard.warn();
+      throw const AdultBlockedException();
+    }
     final key = '${soundcloud ? 'sc' : 'yt'}|${q.toLowerCase()}';
     final hit = _searchCache[key];
     if (hit != null && DateTime.now().difference(hit.at) < const Duration(minutes: 5)) return hit.items;
@@ -482,7 +513,7 @@ class Engine {
       try {
         final s = await _m.invokeMethod<String>('fastSearch', {'query': q});
         final list = jsonDecode(s!) as List;
-        items = list.whereType<Map>().map(SearchItem.fromJson).where((e) => e.url.isNotEmpty).toList();
+        items = _cleanItems(list.whereType<Map>().map(SearchItem.fromJson).where((e) => e.url.isNotEmpty).toList());
       } catch (_) {}
     }
     if (items.isEmpty) items = await search('${soundcloud ? 'scsearch' : 'ytsearch'}20:$q');
@@ -494,6 +525,7 @@ class Engine {
   }
 
   static Future<List<String>> suggest(String q) async {
+    if (AdultGuard.isAdultQuery(q)) return const [];
     final http = HttpClient()..connectionTimeout = const Duration(seconds: 3);
     try {
       final req = await http.getUrl(
@@ -502,7 +534,7 @@ class Engine {
       final res = await req.close().timeout(const Duration(seconds: 4));
       final body = await utf8.decoder.bind(res).join();
       final data = jsonDecode(body) as List;
-      return ((data[1] as List?) ?? const []).map((e) => e.toString()).take(8).toList();
+      return ((data[1] as List?) ?? const []).map((e) => e.toString()).where((e) => !AdultGuard.isAdultQuery(e)).take(8).toList();
     } catch (_) {
       return const [];
     } finally {
@@ -511,6 +543,7 @@ class Engine {
   }
 
   static Future<PlaylistInfo> playlist(String url) async {
+    _blockAdultUrl(url);
     final s = await _m.invokeMethod<String>('search', {'query': url});
     final j = await _decode(s!);
     // Deleted/private entries cannot be downloaded, so they are not offered.
@@ -519,22 +552,34 @@ class Engine {
   }
 
   /// Resolves the audio-only stream of a page (nothing is saved to the device).
-  static Future<Map<String, dynamic>> streamInfo(String url, {required bool saver}) async =>
-      (await _m.invokeMapMethod<String, dynamic>('streamInfo', {'url': url, 'saver': saver})) ?? <String, dynamic>{};
+  static Future<Map<String, dynamic>> streamInfo(String url, {required bool saver}) async {
+    _blockAdultUrl(url);
+    final r = (await _m.invokeMapMethod<String, dynamic>('streamInfo', {'url': url, 'saver': saver})) ?? <String, dynamic>{};
+    if (AdultGuard.isAdultText('${r['title'] ?? ''} ${r['uploader'] ?? ''}')) {
+      AdultGuard.warn();
+      throw const AdultBlockedException();
+    }
+    return r;
+  }
 
   static Future<void> download({
     required String id,
     required String url,
     required String title,
     required DownloadOption option,
-  }) =>
-      _m.invokeMethod('download', {
+  }) {
+    if (AdultGuard.isAdultResult(title: title, url: url)) {
+      AdultGuard.warn();
+      return Future<void>.error(const AdultBlockedException());
+    }
+    return _m.invokeMethod('download', {
         'id': id,
         'url': url,
         'title': title,
         'selector': option.selector,
         'audio': option.audio,
       });
+  }
 
   static Future<void> cancel(String id) => _m.invokeMethod('cancel', {'id': id});
 

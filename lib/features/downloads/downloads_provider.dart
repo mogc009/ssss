@@ -1,3 +1,4 @@
+import '../../core/safety/adult_guard.dart';
 import 'package:flutter/services.dart';
 import 'dart:async';
 import 'dart:convert';
@@ -145,6 +146,10 @@ class DownloadsNotifier extends StateNotifier<List<DownloadItem>> {
     await ready;
     final batch = <String>[];
     for (final e in items) {
+      if (AdultGuard.isAdultResult(title: e.title, uploader: e.uploader, url: e.url)) {
+        AdultGuard.warn();
+        continue;
+      }
       final created = DateTime.now().microsecondsSinceEpoch + _seq++;
       batch.add(jsonEncode(DownloadItem(
         id: '$created',
@@ -176,6 +181,10 @@ class DownloadsNotifier extends StateNotifier<List<DownloadItem>> {
     String ua = '',
     bool? subs,
   }) async {
+    if (AdultGuard.isAdultResult(title: title, url: url)) {
+      AdultGuard.warn();
+      return null;
+    }
     await ready;
     final created = DateTime.now().microsecondsSinceEpoch + _seq++;
     final row = DownloadItem(

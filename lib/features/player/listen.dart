@@ -1,3 +1,4 @@
+import '../../core/safety/adult_guard.dart';
 import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,6 +11,10 @@ import '../../core/widgets/effects.dart';
 /// "Listen without downloading": streams only the audio track, so it uses a fraction of the data
 /// of watching, and keeps playing in the background and on the lock screen.
 Future<void> showListenSheet(BuildContext context, String url, {String? title}) {
+  if (AdultGuard.isAdultUrl(url) || AdultGuard.isAdultText(title)) {
+    AdultGuard.warn();
+    return Future<void>.value();
+  }
   return showModalBottomSheet<void>(
     context: context,
     isScrollControlled: true,
@@ -55,6 +60,10 @@ class _ListenSheetState extends State<_ListenSheet> {
       }
       await showMusicPlayerWhenReady(url);
     } catch (e) {
+      if (e is AdultBlockedException) {
+        if (mounted) Navigator.of(context).maybePop();
+        return;
+      }
       if (mounted) {
         setState(() {
           _error = e;
