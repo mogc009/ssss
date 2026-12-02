@@ -126,11 +126,11 @@ class VkTokens extends ThemeExtension<VkTokens> {
     scrim: Color(0x99000000),
   );
 
-  /// Picks the token set for a palette id ('gold' | 'purple') and brightness.
+  /// Picks the token set for a palette id ('purple' default | 'gold') and brightness.
   static VkTokens forPalette(String palette, Brightness b) {
     final dark = b == Brightness.dark;
-    if (palette == 'purple') return dark ? purpleDark : purpleLight;
-    return dark ? VkTokens.dark : VkTokens.light;
+    if (palette == 'gold') return dark ? VkTokens.dark : VkTokens.light;
+    return dark ? purpleDark : purpleLight;
   }
 
   @override

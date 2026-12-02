@@ -72,41 +72,127 @@ String buildAdBlockScript({required bool soft}) {
 
   // A real touch or key press in the last second means the person did it, not a script.
   function mark() { lastGesture = Date.now(); }
-  var lastTap = 0;
-  function tapMsg() {
-    var n = Date.now();
-    if (n - lastTap < 400 || !window.IbetooBridge) return;
-    lastTap = n;
-    try { IbetooBridge.postMessage('{"type":"tap"}'); } catch (e) {}
+  var lastTap = 0, pressAt = 0, pressTimer = null, longPress = false;
+  function anchorOf(el) {
+    while (el && el.nodeType === 1 && el.tagName !== 'A') el = el.parentNode;
+    return el && el.nodeType === 1 ? el : null;
   }
+  function playerish(el) {
+    for (var i = 0; el && el.nodeType === 1 && i < 8; i++, el = el.parentNode) {
+      var t = el.tagName;
+      if (t === 'VIDEO' || t === 'IFRAME' || t === 'EMBED' || t === 'OBJECT' || t === 'CANVAS') return true;
+      var k = ((el.className && el.className.baseVal === undefined ? el.className : '') + ' ' + (el.id || '')).toLowerCase();
+      if (/(play|player|video|jw-|vjs|plyr|overlay|cover|mask|layer|click)/.test(k)) return true;
+    }
+    return false;
+  }
+  function tapMsg(e) {
+    var n = Date.now();
+    if (n - lastTap < 150 || !window.IbetooBridge) return;
+    lastTap = n;
+    var a = anchorOf(e && e.target), link = '';
+    if (a) { var hh = hostOf(a.getAttribute('href') || ''); if (hh && hh !== location.hostname) link = hh; else if (hh) link = hh; }
+    var msg = { type: 'tap', link: link, player: !link && playerish(e && e.target) };
+    try { IbetooBridge.postMessage(JSON.stringify(msg)); } catch (x) {}
+  }
+  // A finger held for half a second is the person opening something on purpose (new-window links, pop-ups).
+  window.addEventListener('touchstart', function (e) {
+    if (!e.isTrusted) return;
+    longPress = false; pressAt = Date.now();
+    clearTimeout(pressTimer);
+    pressTimer = setTimeout(function () { longPress = true; }, 500);
+  }, { capture: true, passive: true });
+  ['touchend', 'touchcancel'].forEach(function (t) {
+    window.addEventListener(t, function () { clearTimeout(pressTimer); setTimeout(function () { longPress = false; }, 1200); }, { capture: true, passive: true });
+  });
   ['pointerdown', 'touchstart', 'touchend', 'mousedown', 'click', 'keydown'].forEach(function (t) {
     window.addEventListener(t, function (e) {
       if (!e.isTrusted) return;
       mark();
-      if (!SOFT && (t === 'click' || t === 'keydown')) tapMsg();
+      if (!SOFT && (t === 'pointerdown' || t === 'click' || t === 'keydown')) tapMsg(e);
     }, { capture: true, passive: true });
   });
   function gesture() { return Date.now() - lastGesture < 1000; }
 
-  // Pop-ups: window.open only with a fresh gesture, and never to an ad host.
+  // Pop-ups: on supported sites window.open needs a fresh gesture and never goes to an ad host.
+  // Everywhere else it is refused (the first tap on a player is what opens the ad), unless the finger was held.
   var realOpen = window.open;
+  var stub = function () {
+    var w = { closed: false, opener: null, focus: function () {}, blur: function () {}, close: function () { w.closed = true; },
+      postMessage: function () {}, location: { href: '', assign: function () {}, replace: function () {} },
+      document: { write: function () {}, writeln: function () {}, close: function () {}, open: function () {} } };
+    return w;
+  };
   window.open = function (u) {
-    if (!gesture() || blockedUrl(u)) { hit(); return null; }
-    // even with a gesture, the first tap on a page is often hijacked: allow only a different site's open
-    // when the target is not an ad host (already checked above)
+    if (blockedUrl(u)) { hit(); return stub(); }
+    if (SOFT) {
+      if (!gesture()) { hit(); return null; }
+      return realOpen.apply(window, arguments);
+    }
+    if (!longPress) { hit(); return stub(); }
     return realOpen.apply(window, arguments);
   };
 
   if (SOFT) return;
 
-  // Click hijack: links to ad hosts, and synthetic clicks on anchors created by scripts.
+  // Click hijack: links to ad hosts, new-window links to other sites, transparent click-catching layers.
+  function sameSite(h) {
+    h = String(h || '').toLowerCase();
+    var me = location.hostname.toLowerCase();
+    if (!h || h === me) return true;
+    var a = h.split('.').slice(-2).join('.'), b = me.split('.').slice(-2).join('.');
+    return a === b;
+  }
+  function isTrap(el) {
+    if (!el || el.nodeType !== 1 || el === document.body || el === document.documentElement) return false;
+    var tag = el.tagName;
+    if (tag === 'VIDEO' || tag === 'AUDIO' || tag === 'CANVAS' || tag === 'INPUT' || tag === 'BUTTON' || tag === 'SELECT' || tag === 'TEXTAREA') return false;
+    var cs = getComputedStyle(el);
+    if (cs.position !== 'fixed' && cs.position !== 'absolute') return false;
+    var r = el.getBoundingClientRect();
+    if (r.width < innerWidth * 0.5 || r.height < innerHeight * 0.4) return false;
+    var z = parseInt(cs.zIndex, 10) || 0;
+    var ghost = parseFloat(cs.opacity) < 0.05 || transparent(el);
+    if (tag === 'IFRAME') {
+      var ih = hostOf(el.src);
+      return ghost && !!ih && !sameSite(ih) && depth(ih, ALLOW) < 0;
+    }
+    if (!ghost) return false;
+    var a = tag === 'A' ? el : null;
+    if (a) return !sameSite(hostOf(a.getAttribute('href') || '')) || a.target === '_blank';
+    return cs.position === 'fixed' && z >= 999;
+  }
+  function removeTrap(e) {
+    var stack = document.elementsFromPoint ? document.elementsFromPoint(e.clientX, e.clientY) : [e.target];
+    for (var i = 0; i < stack.length && i < 6; i++) {
+      var el = stack[i];
+      if (el.tagName === 'VIDEO') return false;
+      if (isTrap(el)) {
+        el.remove(); hit();
+        e.preventDefault(); e.stopImmediatePropagation();
+        // pass the tap to what was underneath, so one tap still starts the video
+        try {
+          var under = document.elementsFromPoint(e.clientX, e.clientY)[0];
+          if (under && under.click) under.click();
+        } catch (x) {}
+        return true;
+      }
+    }
+    return false;
+  }
   document.addEventListener('click', function (e) {
+    if (e.isTrusted && typeof e.clientX === 'number' && !longPress && removeTrap(e)) return;
     var el = e.target;
     while (el && el.nodeType === 1 && el.tagName !== 'A') el = el.parentNode;
     if (!el || el.nodeType !== 1) return;
     var href = el.getAttribute('href') || '';
     if (blockedUrl(href) || (!e.isTrusted && el.target === '_blank')) {
-      e.preventDefault(); e.stopImmediatePropagation(); hit();
+      e.preventDefault(); e.stopImmediatePropagation(); hit(); return;
+    }
+    if (el.target === '_blank' || el.target === '_new') {
+      var h = hostOf(href);
+      if (sameSite(h)) { el.target = '_self'; }
+      else if (!longPress) { e.preventDefault(); e.stopImmediatePropagation(); hit(); }
     }
   }, true);
   var realClick = HTMLAnchorElement.prototype.click;

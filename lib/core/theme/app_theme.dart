@@ -30,7 +30,7 @@ TextTheme vkTextTheme(VkTokens vk) {
   );
 }
 
-ThemeData buildTheme(Brightness b, [String palette = 'gold']) {
+ThemeData buildTheme(Brightness b, [String palette = 'purple']) {
   final vk = VkTokens.forPalette(palette, b);
   final scheme = ColorScheme.fromSeed(seedColor: vk.primary, brightness: b).copyWith(
     primary: vk.primary,

@@ -64,46 +64,95 @@ class AdBlock {
   }
 }
 
+/// Why a main-frame navigation was refused (null = allowed).
+enum NavBlock { adHost, popunder, playerTap, scriptJump, adPattern }
+
 /// Per-tab state for navigation decisions and the blocked counter.
+///
+/// Movie and file sites hijack the first tap on the player: it opens a pop-up or throws the
+/// whole tab to an ad page (often a dead host: ERR_CONNECTION_REFUSED). The rules below keep the tab on the page:
+///  - an ad host is always refused;
+///  - a cross-site jump within [_playerWindow] after a tap on the player/overlay is refused;
+///  - a cross-site jump with no touch or typed address at all in the last [_gestureWindow]
+///    (a script, or a tap inside an iframe we cannot see) is refused;
+///  - a tap on a real link to a site, and the redirect chain that follows it, is allowed.
+/// Sign-in providers and the supported sites ([isAllowedHost]) are never refused.
 class AdGuard {
-  DateTime _lastAction = DateTime.fromMillisecondsSinceEpoch(0);
+  AdGuard({DateTime Function()? clock}) : _now = clock ?? DateTime.now;
+
+  final DateTime Function() _now;
+  static const _playerWindow = Duration(milliseconds: 2500);
+  static const _gestureWindow = Duration(seconds: 8);
+  static final _never = DateTime.fromMillisecondsSinceEpoch(0);
+
+  DateTime _lastTyped = _never; // the person typed or chose an address
+  DateTime _lastTap = _never; // the person touched the page
+  DateTime _chainUntil = _never; // redirects after an allowed link tap
+  bool _tapOnPlayer = false;
+  String _tapLinkDomain = ''; // registrable domain of the tapped link, '' when it was not a link
   int navBlocked = 0;
   int pageBlocked = 0; // reported by the page script
+  NavBlock? lastReason;
   int get total => navBlocked + pageBlocked;
 
-  /// The person touched the page or typed an address.
-  void userAction() => _lastAction = DateTime.now();
+  /// The person typed an address or chose a bookmark: whatever it redirects to is theirs.
+  void userAction() => _lastTyped = _now();
 
-  bool get _recentAction => DateTime.now().difference(_lastAction) < const Duration(seconds: 5);
+  /// The person touched the page. [linkHost] is the host of the link under the finger (empty when none),
+  /// [player] is true when the touch hit a video, player, iframe or a big overlay.
+  void pageTap({String linkHost = '', bool player = false}) {
+    _lastTap = _now();
+    _tapOnPlayer = player && linkHost.isEmpty;
+    _tapLinkDomain = linkHost.isEmpty ? '' : registrableDomain(linkHost);
+  }
 
   void newPage() {
     navBlocked = 0;
     pageBlocked = 0;
   }
 
+  bool _within(DateTime t, Duration d) => _now().difference(t) < d;
+
   static final _adLabel = RegExp(r'^(ads?|adv|adserver|click|clk|track|trk|pop|popup|popunder|redir|redirect|banner|push|rtb|dsp)\d*$');
   static final _adQuery = RegExp(r'(^|[?&])(zoneid|zone_id|campaignid|campaign_id|clickid|click_id|subid|sub_id|pubid|pub_id|aff_id|adid|ad_id|bannerid)=', caseSensitive: false);
 
-  /// Whether a main-frame navigation to [target] must be refused.
-  /// [pageUrl] is the page the person is on. Refuses known ad hosts always; refuses cross-site
-  /// jumps that nobody asked for (no touch in the last seconds) when the target looks like an ad redirector.
-  bool shouldBlock(String target, String? pageUrl, {bool mainFrame = true}) {
+  bool _looksLikeAd(Uri uri) =>
+      _adLabel.hasMatch(uri.host.split('.').first) || _adQuery.hasMatch(uri.query.isEmpty ? '' : '?${uri.query}');
+
+  /// The reason a main-frame navigation to [target] must be refused, or null to let it through.
+  NavBlock? check(String target, String? pageUrl, {bool mainFrame = true}) {
     final uri = Uri.tryParse(target);
-    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return false;
-    if (!AdBlock.siteEnabled(pageUrl)) return false;
+    if (uri == null || (uri.scheme != 'http' && uri.scheme != 'https')) return null;
+    if (!AdBlock.siteEnabled(pageUrl)) return null;
     final host = uri.host;
-    if (isBlockedAdHost(host)) {
-      navBlocked++;
-      return true;
-    }
+    if (isBlockedAdHost(host)) return NavBlock.adHost;
     final pageHost = Uri.tryParse(pageUrl ?? '')?.host ?? '';
-    if (!mainFrame || pageHost.isEmpty || isSoftProfileHost(pageHost) || _recentAction) return false;
-    if (registrableDomain(host) == registrableDomain(pageHost)) return false;
-    final suspicious = _adLabel.hasMatch(host.split('.').first) || _adQuery.hasMatch(uri.query.isEmpty ? '' : '?${uri.query}');
-    if (suspicious) {
-      navBlocked++;
-      return true;
+    if (!mainFrame || pageHost.isEmpty || isSoftProfileHost(pageHost)) return null;
+    final targetDomain = registrableDomain(host);
+    if (targetDomain == registrableDomain(pageHost)) return null;
+    if (isAllowedHost(host)) return null;
+    if (_within(_lastTyped, _gestureWindow)) return null;
+    if (_tapLinkDomain.isNotEmpty && _within(_lastTap, _gestureWindow) && targetDomain == _tapLinkDomain) {
+      _chainUntil = _now().add(_gestureWindow);
+      return null;
     }
-    return false;
+    if (_now().isBefore(_chainUntil)) return _looksLikeAd(uri) ? NavBlock.adPattern : null;
+    if (_tapOnPlayer && _within(_lastTap, _playerWindow)) return NavBlock.playerTap;
+    if (!_within(_lastTap, _gestureWindow)) return NavBlock.scriptJump;
+    return _looksLikeAd(uri) ? NavBlock.adPattern : null;
   }
+
+  /// Whether a main-frame navigation to [target] must be refused (also counts it).
+  bool shouldBlock(String target, String? pageUrl, {bool mainFrame = true}) {
+    final why = check(target, pageUrl, mainFrame: mainFrame);
+    if (why == null) return false;
+    navBlocked++;
+    lastReason = why;
+    return true;
+  }
+
+  /// True when a failed page load right now is most likely the result of a redirect nobody asked for:
+  /// no address was typed in the last seconds and the person did not tap a link.
+  bool get failureLooksLikeRedirect =>
+      !_within(_lastTyped, const Duration(seconds: 4)) && !(_tapLinkDomain.isNotEmpty && _within(_lastTap, _gestureWindow));
 }

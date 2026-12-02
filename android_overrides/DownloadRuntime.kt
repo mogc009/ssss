@@ -42,6 +42,8 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     private val holding = mutableSetOf<String>()
     private val ui = Handler(Looper.getMainLooper())
     var sink: EventChannel.EventSink? = null
+    /** EventChannel sinks must only be touched on the main thread. */
+    private fun emitSink(v: Any?) { MainThread.post { sink?.success(v) } }
     @Volatile private var ready = false
 
     private val processIds=ConcurrentHashMap<String,String>()
@@ -126,7 +128,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
             db.setTransactionSuccessful()
         } finally { db.endTransaction() }
         for(j in added) rows[j.getString("id")] = j
-        if(added.isNotEmpty()) sink?.success(added.map { it.toString() })
+        if(added.isNotEmpty()) emitSink(added.map { it.toString() })
         if(!migration) wake()
         return added.size
     }
@@ -135,7 +137,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         j.put("title",title)
         if(!thumb.isNullOrEmpty()) j.put("thumbnail",thumb)
         save(j)
-        sink?.success(j.toString())
+        emitSink(j.toString())
     }
     /** After a rename: the finished file keeps its row, with the new uri and title. */
     fun renameRow(id:String,path:String,title:String) {
@@ -143,7 +145,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         j.put("path",path).put("title",title)
         save(j)
         db.execSQL("UPDATE publications SET uri=? WHERE id=?",arrayOf(path,id))
-        sink?.success(j.toString())
+        emitSink(j.toString())
     }
     fun limits(max:Int, wifi:Boolean) {
         prefs.edit().putInt("max",max.coerceIn(1,MAX_PARALLEL)).putBoolean("wifi",wifi).apply()
@@ -225,7 +227,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     private fun change(j:JSONObject,status:String, error:String?=null) {
         j.put("status",status).put("error",error)
         save(j)
-        sink?.success(j.toString())
+        emitSink(j.toString())
     }
     fun pause(id:String) {
         val j=rows[id] ?: return
@@ -243,7 +245,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         rows.values.filter { it.optString("status") in listOf("queued","running") }.toList().forEach {
             val id=it.getString("id")
             forget(id)
-            sink?.success(mapOf("removed" to id))
+            emitSink(mapOf("removed" to id))
         }
         pump()
     }
@@ -269,7 +271,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
                 ids.forEach { pause(it) }
                 ids.forEach { id -> db.delete("jobs","id=?",arrayOf(id)); rows.remove(id)
                     if(id !in running) File(getExternalFilesDir(null),"dl/$id").deleteRecursively()
-                    sink?.success(mapOf("removed" to id)) }
+                    emitSink(mapOf("removed" to id)) }
                 pump()
             }
         }
@@ -280,7 +282,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         j.put("prio",System.currentTimeMillis())
         if(j.optString("status") in listOf("paused","error")) { j.put("tries",0); j.put("status","queued").put("error",null as String?) }
         holding.remove(id)
-        save(j); sink?.success(j.toString()); wake()
+        save(j); emitSink(j.toString()); wake()
     }
     fun forget(id:String) {
         pause(id)
@@ -433,7 +435,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
                 Notifier.done(this, row.optString("title"), true)
             }
         }
-        sink?.success(row.toString())
+        emitSink(row.toString())
     } }
 
     fun isWifi(): Boolean {
@@ -466,6 +468,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
 
     /** Picks an audio-only stream for listening without downloading (screen off and background friendly). */
     fun streamInfo(url:String,saver:Boolean):Map<String,Any?> {
+        if(url.startsWith("vpreview:")) return videoPreview(url.removePrefix("vpreview:"))
         ensureInit()
         val raw=freshInfo(url)?.readText() ?: dumpJson(url,false,true)
         var j=JSONObject(raw)
@@ -499,6 +502,29 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
             "artist" to j.optString("uploader",j.optString("channel")),"thumbnail" to j.optString("thumbnail"),
             "ua" to (headers?.optString("User-Agent") ?: ""),"referer" to (headers?.optString("Referer") ?: ""),
             "kbps" to rate(chosen).toInt(),"videoFallback" to (videoFallback || pick==null))
+    }
+
+    /** A small muxed (picture + sound) stream for the inline preview in search results and the Shorts viewer. */
+    private fun videoPreview(url:String):Map<String,Any?> {
+        ensureInit()
+        val raw=freshInfo(url)?.readText() ?: dumpJson(url,false,true)
+        var j=JSONObject(raw)
+        if(j.optJSONArray("formats")==null) j.optJSONArray("entries")?.let { e -> if(e.length()>0) e.optJSONObject(0)?.let { j=it } }
+        check(!j.optBoolean("is_live")) { "البث المباشر مش مدعوم في المعاينة" }
+        val formats=j.optJSONArray("formats") ?: JSONArray()
+        val muxed=(0 until formats.length()).map { formats.getJSONObject(it) }.filter {
+            val protocol=it.optString("protocol")
+            (protocol=="https" || protocol=="http") && it.optString("url").startsWith("https://") &&
+                it.optString("vcodec")!="none" && it.optString("acodec")!="none"
+        }
+        val small=muxed.filter { it.optInt("height",0) in 1..480 }.maxByOrNull { it.optInt("height",0) }
+        val chosen=small ?: muxed.minByOrNull { it.optDouble("tbr",99999.0) }
+            ?: if(j.optString("url").startsWith("https://")) j else null
+        requireNotNull(chosen) { "مفيش مسار مناسب لمعاينة الفيديو ده" }
+        val headers=chosen.optJSONObject("http_headers") ?: j.optJSONObject("http_headers")
+        return mapOf("page" to url,"stream" to chosen.getString("url"),"title" to j.optString("title"),
+            "ua" to (headers?.optString("User-Agent") ?: ""),"referer" to (headers?.optString("Referer") ?: ""),
+            "width" to chosen.optInt("width",0),"height" to chosen.optInt("height",0),"duration" to j.optInt("duration",0))
     }
 
     @Synchronized private fun refreshNotification() {
@@ -792,6 +818,67 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         return total
     }
     /** YouTube search over plain HTTP (no Python start-up): returns JSON array, throws on any problem so Dart falls back to yt-dlp. */
+    private fun runsText(o:JSONObject?):String {
+        if(o==null) return ""
+        o.optString("simpleText").takeIf { it.isNotEmpty() }?.let { return it }
+        o.optString("content").takeIf { it.isNotEmpty() }?.let { return it }
+        val runs=o.optJSONArray("runs") ?: return ""
+        return (0 until runs.length()).joinToString("") { runs.optJSONObject(it)?.optString("text") ?: "" }
+    }
+
+    private fun searchThumb(arr:JSONArray?):String {
+        val u=arr?.optJSONObject(arr.length()-1)?.optString("url") ?: return ""
+        return if(u.startsWith("//")) "https:$u" else u
+    }
+
+    /** Reads one result section: videos, playlists and shorts shelves. */
+    private fun searchEntries(items:JSONArray,out:JSONArray) {
+        for(k in 0 until items.length()) {
+            val node=items.optJSONObject(k) ?: continue
+            val v=node.optJSONObject("videoRenderer")
+            if(v!=null) {
+                val id=v.optString("videoId")
+                if(id.isEmpty()) continue
+                val owner=v.optJSONObject("ownerText")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text") ?: ""
+                val len=v.optJSONObject("lengthText")?.optString("simpleText")
+                val short=v.optJSONObject("navigationEndpoint")?.has("reelWatchEndpoint")==true
+                out.put(JSONObject().put("id",id).put("title",runsText(v.optJSONObject("title"))).put("uploader",owner)
+                    .put("duration",parseLength(len)).put("kind",if(short) "short" else "video")
+                    .put("thumbnail","https://i.ytimg.com/vi/$id/mqdefault.jpg"))
+                continue
+            }
+            val p=node.optJSONObject("playlistRenderer")
+            if(p!=null) {
+                val id=p.optString("playlistId")
+                if(id.isEmpty()) continue
+                val owner=runsText(p.optJSONObject("shortBylineText"))
+                val thumbs=p.optJSONArray("thumbnails")?.optJSONObject(0)?.optJSONArray("thumbnails")
+                val first=p.optJSONObject("navigationEndpoint")?.optJSONObject("watchEndpoint")?.optString("videoId") ?: ""
+                out.put(JSONObject().put("id",id).put("title",runsText(p.optJSONObject("title"))).put("uploader",owner)
+                    .put("kind","playlist").put("count",p.optString("videoCount")).put("first",first)
+                    .put("webpage_url","https://www.youtube.com/playlist?list=$id")
+                    .put("thumbnail",searchThumb(thumbs)))
+                continue
+            }
+            val shelf=node.optJSONObject("reelShelfRenderer")?.optJSONArray("items") ?: continue
+            for(r in 0 until shelf.length()) {
+                val entry=shelf.optJSONObject(r) ?: continue
+                val reel=entry.optJSONObject("reelItemRenderer")
+                val lockup=entry.optJSONObject("shortsLockupViewModel")
+                val id:String; val title:String
+                if(reel!=null) { id=reel.optString("videoId"); title=runsText(reel.optJSONObject("headline")) }
+                else if(lockup!=null) {
+                    id=lockup.optJSONObject("onTap")?.optJSONObject("innertubeCommand")?.optJSONObject("reelWatchEndpoint")?.optString("videoId") ?: ""
+                    title=runsText(lockup.optJSONObject("overlayMetadata")?.optJSONObject("primaryText"))
+                } else continue
+                if(id.isEmpty()) continue
+                out.put(JSONObject().put("id",id).put("title",title).put("uploader","").put("kind","short")
+                    .put("webpage_url","https://www.youtube.com/shorts/$id")
+                    .put("thumbnail","https://i.ytimg.com/vi/$id/mqdefault.jpg"))
+            }
+        }
+    }
+
     fun fastSearch(query:String):String {
         val client=JSONObject().put("clientName","WEB").put("clientVersion","2.20250101.01.00").put("hl","ar").put("gl","EG")
         val body=JSONObject().put("query",query).put("context",JSONObject().put("client",client))
@@ -811,17 +898,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
             val out=JSONArray()
             for(i in 0 until sections.length()) {
                 val items=sections.getJSONObject(i).optJSONObject("itemSectionRenderer")?.optJSONArray("contents") ?: continue
-                for(k in 0 until items.length()) {
-                    val v=items.getJSONObject(k).optJSONObject("videoRenderer") ?: continue
-                    val id=v.optString("videoId")
-                    if(id.isEmpty()) continue
-                    val runs=v.optJSONObject("title")?.optJSONArray("runs")
-                    val title=if(runs==null) "" else (0 until runs.length()).joinToString("") { runs.getJSONObject(it).optString("text") }
-                    val owner=v.optJSONObject("ownerText")?.optJSONArray("runs")?.optJSONObject(0)?.optString("text") ?: ""
-                    val len=v.optJSONObject("lengthText")?.optString("simpleText")
-                    out.put(JSONObject().put("id",id).put("title",title).put("uploader",owner).put("duration",parseLength(len))
-                        .put("thumbnail","https://i.ytimg.com/vi/$id/mqdefault.jpg"))
-                }
+                searchEntries(items,out)
             }
             check(out.length()>0) { "empty" }
             return out.toString()

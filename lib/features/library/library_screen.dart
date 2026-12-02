@@ -6,6 +6,7 @@ import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../collections/collections_screen.dart';
 import '../downloads/downloads_provider.dart';
+import '../media_manager/media_manager_screen.dart';
 import '../media_tools/rename_dialog.dart';
 import '../media_tools/ringtone_sheet.dart';
 import '../media_tools/share_sheet.dart';
@@ -245,6 +246,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       SizedBox(
         height: 52,
         child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: Sp.lg, vertical: Sp.sm), children: [
+          VkChip(label: 'ملفات الجهاز', icon: VI.smartphone_rounded, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MediaManagerScreen()))),
+          const SizedBox(width: Sp.sm),
           VkChip(label: 'مجموعاتي', icon: VI.video_library_rounded, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CollectionsScreen()))),
           const SizedBox(width: Sp.sm),
           VkChip(label: 'حالات واتساب', icon: VI.chat_rounded, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const StatusScreen()))),

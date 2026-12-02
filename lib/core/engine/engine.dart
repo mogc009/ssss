@@ -344,27 +344,53 @@ class SearchItem {
   final String title, url;
   final String? thumbnail, uploader;
   final int? duration;
-  SearchItem(this.title, this.url, this.thumbnail, this.uploader, this.duration);
+
+  /// video | short | playlist (search results can be any of them).
+  final String kind;
+
+  /// Playlists: how many videos (as YouTube writes it) and the link of its first video.
+  final String? count, firstUrl;
+  SearchItem(this.title, this.url, this.thumbnail, this.uploader, this.duration, {this.kind = 'video', this.count, this.firstUrl});
+
+  bool get isPlaylist => kind == 'playlist';
+  bool get isShort => kind == 'short';
 
   factory SearchItem.fromJson(Map j) {
     var url = (j['webpage_url'] ?? j['url'])?.toString() ?? '';
     final id = j['id']?.toString();
     if (!url.startsWith('http') && id != null) url = 'https://www.youtube.com/watch?v=$id';
     String? thumb = j['thumbnail']?.toString();
+    if (thumb != null && thumb.isEmpty) thumb = null;
     final th = j['thumbnails'];
     if (thumb == null && th is List && th.isNotEmpty && th.last is Map) {
       thumb = (th.last as Map)['url']?.toString();
     }
-    if (thumb == null && id != null && url.contains('youtube.com')) thumb = 'https://i.ytimg.com/vi/$id/mqdefault.jpg';
+    if (thumb == null && id != null && j['kind']?.toString() != 'playlist' && url.contains('youtube.com')) thumb = 'https://i.ytimg.com/vi/$id/mqdefault.jpg';
     final d = (j['duration'] as num?)?.toInt();
+    final kind = switch (j['kind']?.toString()) {
+      'playlist' => 'playlist',
+      'short' => 'short',
+      _ => 'video',
+    };
+    final first = j['first']?.toString() ?? '';
+    final count = j['count']?.toString() ?? '';
     return SearchItem(
       (j['title'] ?? '').toString(),
       url,
       thumb,
       (j['uploader'] ?? j['channel'])?.toString(),
       (d == null || d <= 0) ? null : d,
+      kind: kind,
+      count: count.isEmpty ? null : count,
+      firstUrl: first.isEmpty ? null : 'https://www.youtube.com/watch?v=$first',
     );
   }
+}
+
+class PreviewStream {
+  final String url;
+  final Map<String, String> headers;
+  const PreviewStream(this.url, this.headers);
 }
 
 class PlaylistInfo {
@@ -562,6 +588,17 @@ class Engine {
       throw const AdultBlockedException();
     }
     return r;
+  }
+
+  /// A small muxed stream for the inline preview (search results, Shorts). Nothing is saved.
+  static Future<PreviewStream> previewStream(String url) async {
+    _blockAdultUrl(url);
+    final r = (await _m.invokeMapMethod<String, dynamic>('streamInfo', {'url': 'vpreview:$url', 'saver': false})) ?? <String, dynamic>{};
+    final stream = r['stream']?.toString() ?? '';
+    if (stream.isEmpty) throw Exception('مفيش مسار للمعاينة');
+    final ua = r['ua']?.toString() ?? '';
+    final ref = r['referer']?.toString() ?? '';
+    return PreviewStream(stream, {if (ua.isNotEmpty) 'User-Agent': ua, if (ref.isNotEmpty) 'Referer': ref});
   }
 
   static Future<void> download({

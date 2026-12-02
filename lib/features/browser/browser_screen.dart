@@ -114,6 +114,8 @@ class BrowserScreenState extends State<BrowserScreen> {
   bool _canForward = false;
   bool _sslBad = false; // certificate rejected for the current page: never show the secure lock
   Offset _fab = const Offset(16, 16); // distance from the end and bottom edges
+  DateTime _lastMainNav = DateTime.fromMillisecondsSinceEpoch(0);
+  DateTime _lastBlockToast = DateTime.fromMillisecondsSinceEpoch(0);
 
   String get _ua => _store.desktop ? _desktopUa : _mobileUa;
 
@@ -132,6 +134,7 @@ class BrowserScreenState extends State<BrowserScreen> {
           if (p >= 10 && p < 30) {
             _cleanYoutube();
             _blockAds();
+            if (isTiktokUrl(_url)) _wc.runJavaScript(kTiktokScript).catchError((Object _) {});
           }
           if (p >= 40 && p < 55) _inject();
         },
@@ -189,6 +192,7 @@ class BrowserScreenState extends State<BrowserScreen> {
         },
         onWebResourceError: (e) {
           if (mounted && e.isForMainFrame == true) {
+            if (_recoverFromRedirect(e)) return;
             setState(() {
               if (e.errorType == WebResourceErrorType.failedSslHandshake) _sslBad = true;
               _failed = e.description;
@@ -203,7 +207,11 @@ class BrowserScreenState extends State<BrowserScreen> {
             if (r.isMainFrame) AdultGuard.warn();
             return NavigationDecision.prevent;
           }
-          if (_guard.shouldBlock(r.url, _url, mainFrame: r.isMainFrame)) return NavigationDecision.prevent;
+          if (_guard.shouldBlock(r.url, _url, mainFrame: r.isMainFrame)) {
+            if (r.isMainFrame) _announceBlocked();
+            return NavigationDecision.prevent;
+          }
+          if (r.isMainFrame) _lastMainNav = DateTime.now();
           if (uri.scheme == 'http' || uri.scheme == 'https' || uri.scheme == 'about') return NavigationDecision.navigate;
           return NavigationDecision.prevent; // intent:, vnd.youtube:, market: ...
         },
@@ -249,9 +257,15 @@ class BrowserScreenState extends State<BrowserScreen> {
 
   void _report() => widget.onInfo?.call(_title, _url);
 
+  DateTime _lastYtClean = DateTime.fromMillisecondsSinceEpoch(0);
+
   Future<void> _cleanYoutube() async {
     final u = _url;
     if (u == null || !u.contains('youtube.com') || u.contains('music.youtube.com')) return;
+    // The script is idempotent but runs on every progress tick: once per second is plenty and keeps scrolling smooth.
+    final now = DateTime.now();
+    if (now.difference(_lastYtClean) < const Duration(seconds: 1)) return;
+    _lastYtClean = now;
     try {
       await _wc.runJavaScript(kYoutubeCleanScript);
     } catch (_) {}
@@ -263,6 +277,8 @@ class BrowserScreenState extends State<BrowserScreen> {
     if (!mounted || !widget.active || _probing) return;
     final u = _url;
     if (u == null || profileFor(u) == null) return;
+    // YouTube lists have nothing to find (the native page replaces them): skip the page scan there.
+    if (u.contains('youtube.com') && youtubeVideoId(u) == null) return;
     _probing = true;
     try {
       final found = await _currentVideoUrl();
@@ -289,6 +305,7 @@ class BrowserScreenState extends State<BrowserScreen> {
 
   Future<void> _inject() async {
     try {
+      if (isTiktokUrl(_url)) await _wc.runJavaScript(kTiktokScript);
       await _wc.runJavaScript(kSnifferScript);
     } catch (_) {
       // The page may be navigating away; the next load injects again.
@@ -305,7 +322,13 @@ class BrowserScreenState extends State<BrowserScreen> {
     if (data == null) return;
     switch (data['type']) {
       case 'tap':
-        _guard.userAction();
+        _guard.pageTap(
+          linkHost: data['link'] is String ? data['link'] as String : '',
+          player: data['player'] == true,
+        );
+        break;
+      case 'ttdl':
+        _openDetected();
         break;
       case 'adblock':
         final n = data['n'];
@@ -415,6 +438,46 @@ class BrowserScreenState extends State<BrowserScreen> {
 
   Future<void> _back() async {
     if (!await goBackIfPossible()) widget.onClose?.call();
+  }
+
+  /// A redirect to an ad page was refused: say so quietly, at most once every few seconds.
+  void _announceBlocked() {
+    final now = DateTime.now();
+    if (!mounted || now.difference(_lastBlockToast) < const Duration(seconds: 4)) return;
+    _lastBlockToast = now;
+    final m = ScaffoldMessenger.of(context);
+    m.hideCurrentSnackBar();
+    m.showSnackBar(const SnackBar(duration: Duration(seconds: 2), content: Text('تم منع تحويل إعلاني والبقاء في الصفحة')));
+  }
+
+  /// A page that just loaded through a redirect nobody asked for and failed (ERR_CONNECTION_REFUSED,
+  /// name not resolved, timeout...): go back to the page the person was on instead of showing the error.
+  bool _recoverFromRedirect(WebResourceError e) {
+    const recoverable = {
+      WebResourceErrorType.connect,
+      WebResourceErrorType.hostLookup,
+      WebResourceErrorType.timeout,
+      WebResourceErrorType.badUrl,
+      WebResourceErrorType.redirectLoop,
+      WebResourceErrorType.unknown,
+    };
+    if (!recoverable.contains(e.errorType) || !_guard.failureLooksLikeRedirect) return false;
+    if (DateTime.now().difference(_lastMainNav) > const Duration(seconds: 15)) return false;
+    if (!AdBlock.siteEnabled(_url)) return false;
+    _wc.canGoBack().then((can) {
+      if (!mounted) return;
+      if (can) {
+        _wc.goBack();
+        _announceBlocked();
+        setState(() => _loading = false);
+      } else {
+        setState(() {
+          _failed = e.description;
+          _loading = false;
+        });
+      }
+    });
+    return true;
   }
 
   void _toast(String message) {
@@ -637,7 +700,7 @@ class BrowserScreenState extends State<BrowserScreen> {
   Widget build(BuildContext context) {
     final vk = context.vk;
     final top = MediaQuery.of(context).padding.top;
-    final canDownload = _url != null && (looksLikeMedia(_url!) || _siteVideo != null || _hasVideo || _media.isNotEmpty);
+    final canDownload = _url != null && !isTiktokUrl(_url) && (looksLikeMedia(_url!) || _siteVideo != null || _hasVideo || _media.isNotEmpty);
     final videos = _media.values.where((m) => !m.image).length;
     return Material(
       color: vk.bg,

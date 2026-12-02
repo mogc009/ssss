@@ -1,0 +1,1 @@
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android"><item><shape android:shape="rectangle"><gradient android:type="linear" android:angle="315" android:startColor="#7B6BFF" android:endColor="#4A39E6"/><corners android:radius="24dp"/></shape></item><item android:drawable="@drawable/ibetoo_glyph"/></layer-list>

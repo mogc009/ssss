@@ -118,7 +118,7 @@ class _PowerSettingsScreenState extends ConsumerState<PowerSettingsScreen> {
     final wifiOnly = ref.watch(settingsProvider.select((x) => x.wifiOnly));
     return Scaffold(
       backgroundColor: vk.bg,
-      appBar: AppBar(title: const Text('السرعة والبطارية'), backgroundColor: vk.surface, elevation: 0),
+      appBar: AppBar(toolbarHeight: 48, title: const Text('السرعة والبطارية', style: TextStyle(fontSize: 16)), backgroundColor: vk.surface, elevation: 0),
       body: !_loaded
           ? const Center(child: CircularProgressIndicator())
           : ListView(padding: const EdgeInsets.only(bottom: Sp.xl), children: [

@@ -262,7 +262,7 @@ class _StatusScreenState extends State<StatusScreen> with WidgetsBindingObserver
                       : Image.memory(s.data!, fit: BoxFit.cover, gaplessPlayback: true),
                 ),
                 AnimatedContainer(duration: const Duration(milliseconds: 150), color: on ? vk.primary.withAlpha(90) : Colors.transparent),
-                if (f.video) const Positioned(bottom: 6, left: 6, child: Ico(VI.play_circle_fill_rounded, color: Colors.white, size: 22)),
+                if (f.video) const Positioned(bottom: 6, left: 6, child: Ico(VI.play_circle_fill_rounded, color: Colors.white, size: 20)),
                 Positioned(
                   top: 6,
                   right: 6,

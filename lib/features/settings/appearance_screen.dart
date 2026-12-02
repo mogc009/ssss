@@ -50,9 +50,9 @@ class AppearanceScreen extends ConsumerWidget {
       body: ListView(padding: const EdgeInsets.all(Sp.lg), children: [
         Text('ألوان التطبيق', style: context.tt.titleMedium),
         const SizedBox(height: Sp.md),
-        option('gold', 'ألوان ibetoo', 'الأصفر الذهبي على داكن أو فاتح', const [Color(0xFFFCD535), Color(0xFF181A20), Color(0xFFFAFAFA)]),
+        option('purple', 'بنفسجي (الافتراضي)', 'ألوان الهوية الجديدة واللوجو بنفسجي', const [Color(0xFF5B4BFF), Color(0xFF0D0E13), Color(0xFFEDEBFF)]),
         const SizedBox(height: Sp.md),
-        option('purple', 'بنفسجي', 'ألوان الموكاب البنفسجية', const [Color(0xFF5B4BFF), Color(0xFF0D0E13), Color(0xFFEDEBFF)]),
+        option('gold', 'ذهبي', 'الأصفر الذهبي على داكن أو فاتح', const [Color(0xFFFCD535), Color(0xFF181A20), Color(0xFFFAFAFA)]),
         const SizedBox(height: Sp.xl),
         Text('وضع الإضاءة', style: context.tt.titleMedium),
         const SizedBox(height: Sp.md),

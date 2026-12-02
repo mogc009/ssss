@@ -78,6 +78,7 @@ t=t.replace("<application",'<uses-permission android:name="android.permission.RE
 t=t.replace("<application",'<uses-permission android:name="android.permission.WRITE_SETTINGS"/><uses-permission android:name="android.permission.WRITE_CONTACTS"/><application',1)
 # Scheduled downloads: exact alarm + re-arm after a reboot
 t=t.replace("<application",'<uses-permission android:name="android.permission.USE_EXACT_ALARM"/><uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32"/><uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/><application',1)
+t=t.replace("<application",'<uses-permission android:name="android.permission.READ_MEDIA_AUDIO"/><uses-permission android:name="android.permission.READ_MEDIA_VIDEO"/><uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" android:maxSdkVersion="32"/><application',1)
 t=t.replace("</application>",'<receiver android:name=".UpdateReceiver" android:exported="false"/></application>',1)
 t=t.replace("</application>",'<receiver android:name=".AutoDownloadReceiver" android:exported="false"/><receiver android:name=".ScheduleReceiver" android:exported="false"><intent-filter><action android:name="android.intent.action.BOOT_COMPLETED"/></intent-filter></receiver></application>',1)
 t=t.replace("</application>",'<provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.updates" android:exported="false" android:grantUriPermissions="true"><meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/update_paths"/></provider></application>')
@@ -88,7 +89,7 @@ for version in (26,33):
     folder.mkdir(exist_ok=True)
     mono='<monochrome android:drawable="@drawable/ibetoo_mono"/>' if version==33 else ''
     for name in ("ic_launcher","ic_launcher_round"):
-        (folder/f"{name}.xml").write_text('<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@color/ibetoo_bg"/><foreground android:drawable="@drawable/ibetoo_mark"/>'+mono+'</adaptive-icon>')
+        (folder/f"{name}.xml").write_text('<adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android"><background android:drawable="@drawable/ibetoo_bg_grad"/><foreground android:drawable="@drawable/ibetoo_mark"/>'+mono+'</adaptive-icon>')
 (res/"values").mkdir(exist_ok=True)
 (res/"drawable").mkdir(exist_ok=True)
 # Brand vectors made by tools/gen_brand.py: the 'ib' mark, its monochrome (themed icon) twin and the notification glyph.
@@ -97,10 +98,10 @@ for f in (ROOT/"android_overrides/icons/drawable").glob("*.xml"):
 # Launch screen (one splash only): the same mark as the launcher icon, centred, never stretched.
 # Android 12+ draws the system splash from windowSplashScreen* (no extra delay, then the app appears);
 # Android 9-11 show the window background below. Light theme: white window with the dark icon tile; dark theme: dark window.
-(res/"values/ibetoo_colors.xml").write_text('<?xml version="1.0" encoding="utf-8"?><resources><color name="ibetoo_bg">#181A20</color><color name="ibetoo_splash_bg">#FFFFFF</color></resources>')
+(res/"values/ibetoo_colors.xml").write_text('<?xml version="1.0" encoding="utf-8"?><resources><color name="ibetoo_bg">#5B4BFF</color><color name="ibetoo_splash_bg">#FFFFFF</color></resources>')
 (res/"values-night").mkdir(exist_ok=True)
-(res/"values-night/ibetoo_colors.xml").write_text('<?xml version="1.0" encoding="utf-8"?><resources><color name="ibetoo_splash_bg">#181A20</color></resources>')
-(res/"drawable/ibetoo_splash_tile.xml").write_text('<?xml version="1.0" encoding="utf-8"?><layer-list xmlns:android="http://schemas.android.com/apk/res/android"><item><shape android:shape="rectangle"><solid android:color="@color/ibetoo_bg"/><corners android:radius="26dp"/></shape></item><item android:drawable="@drawable/ibetoo_mark"/></layer-list>')
+(res/"values-night/ibetoo_colors.xml").write_text('<?xml version="1.0" encoding="utf-8"?><resources><color name="ibetoo_splash_bg">#0D0E13</color></resources>')
+# drawable/ibetoo_splash_tile.xml (purple gradient tile + glyph) comes from android_overrides/icons via gen_brand.py
 launch = ('<?xml version="1.0" encoding="utf-8"?><layer-list xmlns:android="http://schemas.android.com/apk/res/android">'
           '<item android:drawable="@color/ibetoo_splash_bg"/>'
           '<item android:gravity="center" android:width="96dp" android:height="96dp" android:drawable="@drawable/ibetoo_splash_tile"/></layer-list>')

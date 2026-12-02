@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/engine/engine.dart';
+import 'media_range.dart';
 import '../../core/icons/vk_icons.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
@@ -164,7 +165,7 @@ class _ConvertSheetState extends State<_ConvertSheet> {
       if (!mounted) return;
       setState(() {
         _busy = false;
-        _error = _cancelled ? null : friendlyError(e);
+        _error = _cancelled ? null : toolError(e);
       });
     }
   }

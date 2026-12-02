@@ -49,9 +49,10 @@ class _AutoDownloadScreenState extends State<AutoDownloadScreen> {
     return Scaffold(
       backgroundColor: vk.bg,
       appBar: AppBar(
+        toolbarHeight: 48,
         backgroundColor: vk.bg,
         elevation: 0,
-        title: Text('التحميل التلقائي', style: context.tt.titleMedium),
+        title: Text('التحميل التلقائي', style: context.tt.titleMedium?.copyWith(fontSize: 16)),
         actions: [
           if (_checking)
             const Padding(padding: EdgeInsets.all(14), child: SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2)))

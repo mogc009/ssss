@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import '../../core/engine/engine.dart';
+import 'media_range.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../downloads/downloads_provider.dart';
 
@@ -46,7 +46,7 @@ Future<bool> renameDownload(BuildContext context, WidgetRef ref, DownloadItem it
     if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('اتغير الاسم')));
     return true;
   } catch (e) {
-    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(friendlyError(e))));
+    if (context.mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(toolError(e))));
     return false;
   }
 }

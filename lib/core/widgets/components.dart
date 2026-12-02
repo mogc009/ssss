@@ -16,7 +16,7 @@ class PanelHeader extends StatelessWidget {
     final vk = context.vk;
     final top = MediaQuery.of(context).padding.top;
     return Container(
-      height: 56 + top,
+      height: 48 + top,
       padding: EdgeInsets.only(top: top, left: Sp.xs, right: Sp.xs),
       decoration: BoxDecoration(
         color: vk.surface,
@@ -24,7 +24,7 @@ class PanelHeader extends StatelessWidget {
       ),
       child: Row(children: [
         SizedBox(width: 48, child: leading),
-        Expanded(child: Center(child: Text(title, style: context.tt.titleMedium))),
+        Expanded(child: Center(child: Text(title, style: context.tt.titleMedium?.copyWith(fontSize: 16), maxLines: 1, overflow: TextOverflow.ellipsis))),
         SizedBox(width: 48, child: trailing),
       ]),
     );
@@ -133,6 +133,7 @@ class VkButton extends StatelessWidget {
   final VoidCallback? onPressed;
   final VkButtonMode mode;
   final bool expand;
+  final double height;
   const VkButton({
     super.key,
     required this.label,
@@ -140,6 +141,7 @@ class VkButton extends StatelessWidget {
     this.onPressed,
     this.mode = VkButtonMode.primary,
     this.expand = true,
+    this.height = 48,
   });
 
   @override
@@ -167,7 +169,7 @@ class VkButton extends StatelessWidget {
         break;
     }
     final style = FilledButton.styleFrom(
-      minimumSize: Size(expand ? double.infinity : 0, 48),
+      minimumSize: Size(expand ? double.infinity : 0, height),
       padding: const EdgeInsets.symmetric(horizontal: Sp.xl),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(Rd.lg)),
       backgroundColor: bg,

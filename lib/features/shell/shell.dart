@@ -179,24 +179,21 @@ class _Tabbar extends StatelessWidget {
         border: Border(top: BorderSide(color: vk.separator, width: 0.5)),
       ),
       child: SizedBox(
-        height: 68,
+        height: 52,
         child: Stack(children: [
-          // One complete 48 x 32 pill that glides from tab to tab (no splash, no flash, never clipped).
+          // One pill, centered exactly on the active icon; it glides between tabs.
           Positioned.fill(
             child: AnimatedAlign(
-              duration: const Duration(milliseconds: 260),
+              duration: const Duration(milliseconds: 240),
               curve: Curves.easeOutCubic,
-              alignment: AlignmentDirectional(-1 + 2 * index / (n - 1), -1),
+              alignment: AlignmentDirectional(-1 + 2 * index / (n - 1), 0),
               child: FractionallySizedBox(
                 widthFactor: 1 / n,
-                child: Padding(
-                  padding: const EdgeInsets.only(top: 8),
-                  child: Center(
-                    child: Container(
-                      width: 48,
-                      height: 32,
-                      decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(16)),
-                    ),
+                child: Center(
+                  child: Container(
+                    width: 46,
+                    height: 32,
+                    decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(16)),
                   ),
                 ),
               ),
@@ -209,47 +206,37 @@ class _Tabbar extends StatelessWidget {
                   button: true,
                   selected: i == index,
                   label: _items[i].$2,
-                  child: GestureDetector(
-                    behavior: HitTestBehavior.opaque,
-                    onTap: () => onTap(i),
-                    child: Column(mainAxisAlignment: MainAxisAlignment.start, children: [
-                      const SizedBox(height: 8),
-                      SizedBox(
-                        width: 48,
-                        height: 32,
-                        child: Stack(alignment: Alignment.center, clipBehavior: Clip.none, children: [
-                          // Same size and position selected or not; only the colour changes.
-                          TweenAnimationBuilder<Color?>(
-                            tween: ColorTween(end: i == index ? vk.accent : vk.textTertiary),
-                            duration: const Duration(milliseconds: 200),
-                            builder: (_, c, __) => Ico(_items[i].$1, size: IconSz.nav, color: c),
-                          ),
-                          if (i == 2 && badgeOnDownloads > 0)
-                            PositionedDirectional(
-                              top: -3,
-                              end: -2,
-                              child: Container(
-                                constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
-                                padding: const EdgeInsets.symmetric(horizontal: 4),
-                                decoration: BoxDecoration(color: vk.primary, borderRadius: BorderRadius.circular(8), border: Border.all(color: vk.surface, width: 1.5)),
-                                alignment: Alignment.center,
-                                child: Text('$badgeOnDownloads', style: TextStyle(color: vk.onPrimary, fontSize: 9.5, fontWeight: FontWeight.w800, height: 1.1)),
-                              ),
+                  child: Tooltip(
+                    message: _items[i].$2,
+                    child: GestureDetector(
+                      behavior: HitTestBehavior.opaque,
+                      onTap: () => onTap(i),
+                      child: Center(
+                        child: SizedBox(
+                          width: 46,
+                          height: 32,
+                          child: Stack(alignment: Alignment.center, clipBehavior: Clip.none, children: [
+                            TweenAnimationBuilder<Color?>(
+                              tween: ColorTween(end: i == index ? vk.accent : vk.textTertiary),
+                              duration: const Duration(milliseconds: 180),
+                              builder: (_, c, __) => Ico(_items[i].$1, size: IconSz.nav, color: c),
                             ),
-                        ]),
-                      ),
-                      const SizedBox(height: 4),
-                      AnimatedDefaultTextStyle(
-                        duration: const Duration(milliseconds: 200),
-                        style: (context.tt.labelSmall ?? const TextStyle()).copyWith(
-                          fontSize: 10.5,
-                          height: 1.2,
-                          color: i == index ? vk.accent : vk.textTertiary,
-                          fontWeight: i == index ? FontWeight.w700 : FontWeight.w500,
+                            if (i == 2 && badgeOnDownloads > 0)
+                              PositionedDirectional(
+                                top: -2,
+                                end: 0,
+                                child: Container(
+                                  constraints: const BoxConstraints(minWidth: 16, minHeight: 16),
+                                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                                  decoration: BoxDecoration(color: vk.primary, borderRadius: BorderRadius.circular(8), border: Border.all(color: vk.surface, width: 1.5)),
+                                  alignment: Alignment.center,
+                                  child: Text('$badgeOnDownloads', style: TextStyle(color: vk.onPrimary, fontSize: 9.5, fontWeight: FontWeight.w800, height: 1.1)),
+                                ),
+                              ),
+                          ]),
                         ),
-                        child: Text(_items[i].$2, maxLines: 1),
                       ),
-                    ]),
+                    ),
                   ),
                 ),
               ),

@@ -4,7 +4,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 class AppSettings {
   final ThemeMode themeMode;
-  final String palette; // gold | purple
+  final String palette; // purple (default) | gold
   final int maxConcurrent;
   final bool wifiOnly;
   final String quality; // 1080 | 720 | 480 | 360 | audio | best
@@ -15,7 +15,7 @@ class AppSettings {
 
   const AppSettings({
     this.themeMode = ThemeMode.dark,
-    this.palette = 'gold',
+    this.palette = 'purple',
     this.maxConcurrent = 3,
     this.wifiOnly = false,
     this.quality = '720',
@@ -60,7 +60,7 @@ class SettingsNotifier extends StateNotifier<AppSettings> {
     final tm = p.getString('theme_mode');
     state = AppSettings(
       themeMode: ThemeMode.values.firstWhere((m) => m.name == tm, orElse: () => ThemeMode.dark),
-      palette: p.getString('palette') == 'purple' ? 'purple' : 'gold',
+      palette: p.getString('palette') == 'gold' ? 'gold' : 'purple', // saved 'gold' is kept; no saved value => purple default
       maxConcurrent: p.getInt('max_concurrent') ?? 3,
       wifiOnly: p.getBool('wifi_only') ?? false,
       quality: p.getString('quality') ?? '720',

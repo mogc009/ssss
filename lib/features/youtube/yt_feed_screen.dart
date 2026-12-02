@@ -18,6 +18,8 @@ import '../search/search_screen.dart';
 import 'yt_api.dart';
 import 'yt_channel_screen.dart';
 import 'yt_channels_view.dart';
+import 'yt_playlist_widgets.dart';
+import 'yt_shorts_screen.dart';
 import 'yt_watch_screen.dart';
 
 /// The Discover tab: YouTube drawn by the app itself (no website, no YouTube header or tab bar),
@@ -52,6 +54,7 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
   String? _query; // set while showing search results
   List<YtVideo> _videos = const [];
   List<YtChannel> _channels = const [];
+  List<YtPlaylist> _playlists = const [];
   String? _next;
   bool _loading = true;
   bool _more = false;
@@ -143,6 +146,7 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
       setState(() {
         _videos = p.videos;
         _channels = p.channels;
+        _playlists = p.playlists;
         _next = p.next;
       });
     } catch (e) {
@@ -153,8 +157,12 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
         final items = await Engine.searchWeb(q);
         if (!mounted || token != _token) return;
         setState(() {
-          _videos = [for (final i in items) _fromSearch(i)];
+          _videos = [for (final i in items) if (!i.isPlaylist) _fromSearch(i)];
           _channels = const [];
+          _playlists = [
+            for (final i in items)
+              if (i.isPlaylist) YtPlaylist(Uri.tryParse(i.url)?.queryParameters['list'] ?? '', i.title, i.uploader ?? '', i.count ?? '', i.thumbnail ?? ''),
+          ];
           _next = null;
         });
       } catch (_) {
@@ -165,10 +173,7 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
     }
   }
 
-  YtVideo _fromSearch(SearchItem i) {
-    final id = Uri.tryParse(i.url)?.queryParameters['v'] ?? i.url;
-    return YtVideo(id, i.title, i.uploader ?? '', '', '', '', i.duration ?? 0, i.thumbnail ?? 'https://i.ytimg.com/vi/$id/mqdefault.jpg');
-  }
+  YtVideo _fromSearch(SearchItem i) => YtVideo.fromSearch(i);
 
   Future<void> _loadMore() async {
     final token = _token;
@@ -180,6 +185,8 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
       setState(() {
         _videos = [..._videos, ...p.videos.where((v) => !seen.contains(v.id))];
         _channels = [..._channels, ...p.channels];
+        final seenLists = {for (final l in _playlists) l.id};
+        _playlists = [..._playlists, ...p.playlists.where((l) => !seenLists.contains(l.id))];
         _next = p.next;
       });
     } catch (_) {
@@ -198,6 +205,7 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
       _suggest = const [];
       _videos = const [];
       _channels = const [];
+      _playlists = const [];
     });
     if (_scroll.hasClients) _scroll.jumpTo(0);
     _load();
@@ -251,6 +259,7 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
       _suggest = const [];
       _videos = const [];
       _channels = const [];
+      _playlists = const [];
     });
     if (_scroll.hasClients) _scroll.jumpTo(0);
     _load();
@@ -379,6 +388,7 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
               _chip('home', _signed ? 'لك' : 'الرئيسية'),
               if (_signed) _chip('subs', 'اشتراكاتي'),
               if (_signed) _chip('channels', 'قنواتي'),
+              _shortsChip(),
               for (final t in _topics) _chip(t.id, t.label),
             ]),
           ),
@@ -386,6 +396,38 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
       ),
       Expanded(child: _body(vk)),
     ]);
+  }
+
+  /// Opens the Shorts viewer (about the open search / topic when there is one).
+  void _openShorts([YtVideo? from]) {
+    final shorts = [for (final v in _videos) if (v.isShort) v];
+    final start = from == null ? 0 : shorts.indexWhere((v) => v.id == from.id);
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => YtShortsScreen(initial: shorts, start: start < 0 ? 0 : start, topic: _query ?? _topic?.query ?? 'شورتس'),
+      ),
+    );
+  }
+
+  Widget _shortsChip() {
+    final vk = context.vk;
+    return Padding(
+      padding: const EdgeInsetsDirectional.only(end: Sp.sm),
+      child: GestureDetector(
+        onTap: () => _openShorts(),
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(18), border: Border.all(color: vk.accent.withValues(alpha: 0.5), width: 1)),
+          child: Row(children: [
+            Ico(VI.smart_display_rounded, size: 16, color: vk.accent),
+            const SizedBox(width: 6),
+            Text('Shorts', style: context.tt.labelMedium?.copyWith(color: vk.accent, fontWeight: FontWeight.w700)),
+          ]),
+        ),
+      ),
+    );
   }
 
   Widget _chip(String id, String label) {
@@ -421,7 +463,7 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
           ),
       ]);
     }
-    if (_loading && _videos.isEmpty && _channels.isEmpty) {
+    if (_loading && _videos.isEmpty && _channels.isEmpty && _playlists.isEmpty) {
       return ListView.separated(
         physics: const NeverScrollableScrollPhysics(),
         padding: const EdgeInsets.all(Sp.lg),
@@ -436,7 +478,7 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
         ]),
       );
     }
-    if (_err != null && _videos.isEmpty && _channels.isEmpty) {
+    if (_err != null && _videos.isEmpty && _channels.isEmpty && _playlists.isEmpty) {
       return EmptyState(
         icon: VI.wifi_off_rounded,
         title: friendlyError(_err!),
@@ -444,7 +486,7 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
         action: VkButton(label: 'إعادة المحاولة', mode: VkButtonMode.secondary, expand: false, onPressed: _load),
       );
     }
-    if (_videos.isEmpty && _channels.isEmpty) {
+    if (_videos.isEmpty && _channels.isEmpty && _playlists.isEmpty) {
       return const EmptyState(icon: VI.search_off_rounded, title: 'مفيش نتائج', subtitle: 'جرب كلمات تانية.');
     }
     final head = <Widget>[];
@@ -457,7 +499,7 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
         ]),
       ));
     }
-    final total = head.length + (_channels.isEmpty ? 0 : 1) + _videos.length + 1;
+    final total = head.length + (_channels.isEmpty ? 0 : 1) + (_playlists.isEmpty ? 0 : 1) + _videos.length + 1;
     return RefreshIndicator(
       onRefresh: _load,
       child: ListView.builder(
@@ -473,6 +515,10 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
             if (k == 0) return _channelsRow(vk);
             k--;
           }
+          if (_playlists.isNotEmpty) {
+            if (k == 0) return _playlistsRow(vk);
+            k--;
+          }
           if (k >= _videos.length) {
             return _more
                 ? const Padding(padding: EdgeInsets.all(Sp.lg), child: Center(child: SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))))
@@ -483,7 +529,7 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
             padding: const EdgeInsets.fromLTRB(Sp.lg, 0, Sp.lg, Sp.md),
             child: YtVideoCard(
               video: v,
-              onOpen: () => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => YtWatchScreen(video: v))),
+              onOpen: () => v.isShort ? _openShorts(v) : Navigator.push(context, MaterialPageRoute<void>(builder: (_) => YtWatchScreen(video: v))),
               onDownload: () => showFormatSheet(context, v.url, seed: v.toSearchItem()),
               onListen: () => showListenSheet(context, v.url, title: v.title),
               onLater: () => _later(v),
@@ -491,6 +537,29 @@ class _YtFeedScreenState extends ConsumerState<YtFeedScreen> {
           );
         },
       ),
+    );
+  }
+
+  /// Playlists found by the search: tap = full list (contents + download all) or one video.
+  Widget _playlistsRow(VkTokens vk) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: Sp.md),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(Sp.lg, 0, Sp.lg, Sp.sm),
+          child: Text('قوائم تشغيل', style: context.tt.titleSmall),
+        ),
+        SizedBox(
+          height: 150,
+          child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: Sp.lg), children: [
+            for (final l in _playlists)
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: Sp.md),
+                child: YtPlaylistCard(playlist: l, onTap: () => openPlaylist(context, l)),
+              ),
+          ]),
+        ),
+      ]),
     );
   }
 
@@ -540,6 +609,16 @@ class YtVideoCard extends StatelessWidget {
               aspectRatio: 16 / 9,
               child: Stack(fit: StackFit.expand, children: [
                 Image.network(video.thumbnail, fit: BoxFit.cover, errorBuilder: (_, __, ___) => Container(color: vk.surfaceAlt)),
+                if (video.isShort)
+                  PositionedDirectional(
+                    top: 8,
+                    start: 8,
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                      decoration: BoxDecoration(color: vk.primary, borderRadius: BorderRadius.circular(6)),
+                      child: Text('Short', style: TextStyle(color: vk.onPrimary, fontSize: 10.5, fontWeight: FontWeight.w700)),
+                    ),
+                  ),
                 if (d.isNotEmpty)
                   Positioned(
                     left: 8,

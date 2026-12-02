@@ -135,7 +135,7 @@ object YoutubeFeed {
             t
         }
         return video(
-            id, text(v.optJSONObject("title")), text(owner), channelId,
+            id, text(v.optJSONObject("title")).ifEmpty { text(v.optJSONObject("headline")) }, text(owner), channelId,
             text(v.optJSONObject("shortViewCountText")).ifEmpty { text(v.optJSONObject("viewCountText")) },
             text(v.optJSONObject("publishedTimeText")), seconds(lenText), lastThumb(v.optJSONObject("thumbnail"))
         )
@@ -172,6 +172,44 @@ object YoutubeFeed {
         return video(id, title, channel, "", views, published, dur, thumb)
     }
 
+    private fun playlist(id: String, title: String, channel: String, count: String, thumb: String?): JSONObject =
+        JSONObject().put("kind", "playlist").put("id", id).put("title", title).put("channel", channel).put("count", count)
+            .put("thumbnail", thumb ?: "")
+
+    private fun parsePlaylist(p: JSONObject): JSONObject? {
+        val id = p.optString("playlistId")
+        if (id.isEmpty()) return null
+        val thumbs = p.optJSONArray("thumbnails")?.optJSONObject(0) ?: p.optJSONObject("thumbnail")
+        val count = p.optString("videoCount").ifEmpty { text(p.optJSONObject("videoCountText")) }
+        return playlist(id, text(p.optJSONObject("title")), text(p.optJSONObject("shortBylineText")), count, lastThumb(thumbs))
+    }
+
+    private fun parsePlaylistLockup(l: JSONObject): JSONObject? {
+        val id = l.optString("contentId")
+        if (id.isEmpty()) return null
+        val meta = l.optJSONObject("metadata")?.optJSONObject("lockupMetadataViewModel")
+        val thumbVm = l.optJSONObject("contentImage")?.optJSONObject("collectionThumbnailViewModel")?.optJSONObject("primaryThumbnail")?.optJSONObject("thumbnailViewModel")
+        val src = thumbVm?.optJSONObject("image")?.optJSONArray("sources")
+        var count = ""
+        val overlays = thumbVm?.optJSONArray("overlays")
+        if (overlays != null) for (i in 0 until overlays.length()) {
+            val badges = overlays.optJSONObject(i)?.optJSONObject("thumbnailOverlayBadgeViewModel")?.optJSONArray("thumbnailBadges") ?: continue
+            for (k in 0 until badges.length()) {
+                val t = badges.optJSONObject(k)?.optJSONObject("thumbnailBadgeViewModel")?.optString("text") ?: ""
+                if (t.isNotEmpty() && count.isEmpty()) count = t
+            }
+        }
+        return playlist(id, text(meta?.optJSONObject("title")), "", count, src?.optJSONObject(src.length() - 1)?.optString("url"))
+    }
+
+    private fun parseShortLockup(s: JSONObject): JSONObject? {
+        val id = s.optJSONObject("onTap")?.optJSONObject("innertubeCommand")?.optJSONObject("reelWatchEndpoint")?.optString("videoId") ?: ""
+        if (id.isEmpty()) return null
+        val title = text(s.optJSONObject("overlayMetadata")?.optJSONObject("primaryText"))
+        val views = text(s.optJSONObject("overlayMetadata")?.optJSONObject("secondaryText"))
+        return video(id, title, "", "", views, "", 0, null).put("short", true)
+    }
+
     private fun parseChannel(c: JSONObject): JSONObject? {
         val id = c.optString("channelId")
         if (id.isEmpty()) return null
@@ -190,9 +228,18 @@ object YoutubeFeed {
                     val k = keys.next()
                     val v = node.opt(k)
                     if (k in VIDEO_KEYS && v is JSONObject) {
-                        parseVideoRenderer(v)?.let { if (seen.add("v" + it.getString("id"))) out.put(it) }
+                        parseVideoRenderer(v)?.let {
+                            if (k == "reelItemRenderer") it.put("short", true)
+                            if (seen.add("v" + it.getString("id"))) out.put(it)
+                        }
+                    } else if (k == "shortsLockupViewModel" && v is JSONObject) {
+                        parseShortLockup(v)?.let { if (seen.add("v" + it.getString("id"))) out.put(it) }
+                    } else if ((k == "playlistRenderer" || k == "gridPlaylistRenderer") && v is JSONObject) {
+                        parsePlaylist(v)?.let { if (seen.add("p" + it.getString("id"))) out.put(it) }
                     } else if (k == "lockupViewModel" && v is JSONObject) {
-                        parseLockup(v)?.let { if (seen.add("v" + it.getString("id"))) out.put(it) }
+                        if (v.optString("contentType") == "LOCKUP_CONTENT_TYPE_PLAYLIST") {
+                            parsePlaylistLockup(v)?.let { if (seen.add("p" + it.getString("id"))) out.put(it) }
+                        } else parseLockup(v)?.let { if (seen.add("v" + it.getString("id"))) out.put(it) }
                     } else if ((k == "channelRenderer" || k == "gridChannelRenderer") && v is JSONObject) {
                         parseChannel(v)?.let { if (seen.add("c" + it.getString("id"))) out.put(it) }
                     } else if (k == "continuationCommand" && v is JSONObject) {
@@ -216,6 +263,12 @@ object YoutubeFeed {
 
     /** kind: home | subs | channels | channel | search | next. Throws when nothing could be read. */
     fun fetch(ctx: Context, kind: String, query: String?, continuation: String?): String {
+        if (kind == "channelPlaylists") {
+            // a channel's "Playlists" tab. `query` carries the channel id.
+            val body = if (!continuation.isNullOrEmpty()) JSONObject().put("continuation", continuation)
+            else JSONObject().put("browseId", query ?: "").put("params", "EglwbGF5bGlzdHPyBgQKAkIA")
+            return result(call(ctx, "browse", body, signedIn(ctx)), allowEmpty = true)
+        }
         if (kind == "channel") {
             // a channel's "Videos" tab, newest first. `query` carries the channel id.
             val auth = signedIn(ctx)

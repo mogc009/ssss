@@ -75,18 +75,13 @@ object MediaConvert {
         val name = safeName(call.argument<String>("name") ?: "converted")
         val title = call.argument<String>("title") ?: name
         val durationMs = (call.argument<Number>("durationMs") ?: 0).toLong()
-        val ffmpeg = MediaTools.findFfmpeg(ctx) ?: error("أداة التحويل مش موجودة على جهازك، فالتحويل غير متاح")
+        Ffmpeg.tool(ctx) // fails early with a clear message when the tool is missing
 
         val dir = File(ctx.cacheDir, "converts").apply { mkdirs() }
         dir.listFiles()?.forEach { if (System.currentTimeMillis() - it.lastModified() > 3600_000) it.delete() }
         // ffmpeg reads a plain file: copy a document/content source into the cache once
-        val input: File
-        var temp = false
-        if (uri.startsWith("content://") || uri.startsWith("file://")) {
-            input = File(dir, "src-${System.nanoTime()}")
-            requireNotNull(ctx.contentResolver.openInputStream(Uri.parse(uri))).use { i -> input.outputStream().use { i.copyTo(it) } }
-            temp = true
-        } else input = File(uri)
+        val (input, temp) = Ffmpeg.localInput(ctx, uri, dir)
+        require(input.exists()) { "الملف الأصلي مش موجود" }
 
         val scale = if (maxH > 0) listOf("-vf", "scale=-2:min(ih\\,$maxH)") else emptyList()
         val attempts = ArrayList<Attempt>()
@@ -119,44 +114,33 @@ object MediaConvert {
         }
 
         try {
-            var lastError = ""
+            var lastLog = ""
             for (a in attempts) {
                 if (cancelled.contains(job)) error("تم الإلغاء")
                 val out = File(dir, "$name.${a.ext}")
                 if (out.exists()) out.delete()
                 progress[job] = 0.0
-                val cmd = mutableListOf(ffmpeg.path, "-y", "-nostdin", "-progress", "pipe:1", "-nostats", "-i", input.path)
-                cmd.addAll(a.args)
-                cmd.add(out.path)
-                val pb = ProcessBuilder(cmd).redirectErrorStream(true)
-                val libs = listOfNotNull(ffmpeg.parentFile, ffmpeg.parentFile?.parentFile?.let { File(it, "lib") })
-                    .filter { it.exists() }.joinToString(":") { it.path }
-                pb.environment()["LD_LIBRARY_PATH"] = libs + ":" + (System.getenv("LD_LIBRARY_PATH") ?: "")
-                val p = pb.start()
-                procs[job] = p
-                val tail = ArrayDeque<String>()
-                p.inputStream.bufferedReader().useLines { lines ->
-                    for (line in lines) {
-                        if (line.startsWith("out_time_us=") || line.startsWith("out_time_ms=")) {
-                            val us = line.substringAfter('=').trim().toLongOrNull()
-                            if (us != null && durationMs > 0) progress[job] = (us / 1000.0 / durationMs).coerceIn(0.0, 0.99)
-                        } else if (!line.contains('=') || line.contains("rror") || line.contains("nknown") || line.contains("ncoder")) {
-                            tail.addLast(line); if (tail.size > 6) tail.removeFirst()
-                        }
+                val args = mutableListOf("-y", "-nostdin", "-progress", "pipe:1", "-nostats", "-i", input.path)
+                args.addAll(a.args)
+                args.add(out.path)
+                val r = Ffmpeg.run(ctx, args, onStart = { procs[job] = it }, onLine = { line ->
+                    if (line.startsWith("out_time_us=") || line.startsWith("out_time_ms=")) {
+                        val us = line.substringAfter('=').trim().toLongOrNull()
+                        if (us != null && durationMs > 0) progress[job] = (us / 1000.0 / durationMs).coerceIn(0.0, 0.99)
                     }
-                }
-                val code = p.waitFor()
+                })
                 if (cancelled.contains(job)) { out.delete(); error("تم الإلغاء") }
-                if (code == 0 && out.exists() && out.length() > 0) {
+                if (r.ok && out.exists() && out.length() > 0) {
                     progress[job] = 1.0
                     val audio = mode == "audio"
                     val thumb = call.argument<String>("thumbnail")
                     return MediaTools.saveToLibrary(runtime, out, title, audio, thumb, if (audio) "تحويل" else if (mode == "compress") "ضغط" else "تحويل")
                 }
-                lastError = tail.joinToString(" ").takeLast(240)
+                lastLog = r.log
                 out.delete()
+                if (r.log.contains("CANNOT LINK", true)) break
             }
-            error("تعذر التحويل: " + lastError.ifBlank { "الصيغة دي مش مدعومة على جهازك" })
+            error("تعذر التحويل: " + Ffmpeg.explain(lastLog))
         } finally {
             if (temp) input.delete()
         }

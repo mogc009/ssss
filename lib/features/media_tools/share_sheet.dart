@@ -2,6 +2,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../../core/engine/engine.dart';
+import 'media_range.dart';
 import '../../core/icons/vk_icons.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
@@ -87,7 +88,7 @@ class _ShareSheetState extends State<_ShareSheet> {
       if (mounted) Navigator.pop(context);
     } catch (e) {
       if (mounted) setState(() => _busy = null);
-      _toast(friendlyError(e));
+      _toast(toolError(e));
     }
   }
 
@@ -101,7 +102,7 @@ class _ShareSheetState extends State<_ShareSheet> {
       _toast('اتحفظت نسخة في مجلد التنزيلات/ibetoo');
     } catch (e) {
       if (mounted) setState(() => _busy = null);
-      _toast(friendlyError(e));
+      _toast(toolError(e));
     }
   }
 

@@ -185,7 +185,7 @@ class _HomeScreenState extends ConsumerState<HomeScreen> with WidgetsBindingObse
                 },
               ),
               const SizedBox(height: Sp.xs),
-              VkButton(label: 'تحليل الرابط', icon: VI.bolt_rounded, onPressed: () => _analyze(_c.text)),
+              VkButton(height: 42, label: 'تحليل الرابط', icon: VI.bolt_rounded, onPressed: () => _analyze(_c.text)),
             ]),
           ),
         ]),

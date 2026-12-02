@@ -118,10 +118,16 @@ object ShareTools {
         val full = if (ext.isEmpty() || base.endsWith(".$ext", true)) base else "$base.$ext"
         if (full == old) return uriStr
         if (DocumentsContract.isDocumentUri(ctx, uri)) {
-            return DocumentsContract.renameDocument(ctx.contentResolver, uri, full)?.toString()
-                ?: throw IllegalStateException("تعذر تغيير الاسم")
+            val renamed = try { DocumentsContract.renameDocument(ctx.contentResolver, uri, full) } catch (e: Exception) { null }
+            return renamed?.toString() ?: throw IllegalStateException("تعذر تغيير الاسم")
         }
-        val n = ctx.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, full) }, null, null)
+        val n = try {
+            ctx.contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.DISPLAY_NAME, full) }, null, null)
+        } catch (e: SecurityException) {
+            throw IllegalStateException("مفيش صلاحية لتغيير اسم الملف ده")
+        } catch (e: IllegalArgumentException) {
+            throw IllegalStateException("الاسم ده مستخدم أو فيه رموز غير مسموحة")
+        }
         check(n > 0) { "تعذر تغيير الاسم" }
         return uriStr
     }

@@ -11,7 +11,9 @@ import '../../core/widgets/ui_kit.dart';
 import '../browser/browser_screen.dart';
 import '../browser/site_profiles.dart';
 import '../formats/format_sheet.dart';
-import '../player/listen.dart';
+import '../youtube/yt_api.dart';
+import '../youtube/yt_shorts_screen.dart';
+import 'result_tile.dart';
 
 /// Another tab can ask the search page to look something up.
 final ValueNotifier<String?> searchRequest = ValueNotifier<String?>(null);
@@ -146,6 +148,16 @@ class _SearchScreenState extends State<SearchScreen> {
     } finally {
       if (mounted && token == _token) setState(() => _loading = false);
     }
+  }
+
+  /// Opens the Shorts viewer on [it], with every short of the current results.
+  void _openShorts(SearchItem it) {
+    final shorts = [for (final e in _items) if (e.isShort) YtVideo.fromSearch(e)];
+    final start = shorts.indexWhere((v) => v.id == YtVideo.idOf(it.url));
+    Navigator.push(
+      context,
+      MaterialPageRoute<void>(builder: (_) => YtShortsScreen(initial: shorts, start: start < 0 ? 0 : start, topic: _c.text.trim().isEmpty ? 'شورتس' : _c.text.trim())),
+    );
   }
 
   @override
@@ -320,36 +332,7 @@ class _SearchScreenState extends State<SearchScreen> {
       cacheExtent: 600,
       itemBuilder: (context, i) {
         final it = _items[i];
-        final d = fmtDuration(it.duration);
-        final row = InkWell(
-          onTap: () => showFormatSheet(context, it.url, seed: it),
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: Sp.lg, vertical: Sp.sm),
-            child: Row(children: [
-              MediaThumb(url: it.thumbnail, width: 116, height: 66, badge: d.isEmpty ? null : d),
-              const SizedBox(width: Sp.md),
-              Expanded(
-                child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  Text(it.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.bodyLarge),
-                  if (it.uploader != null) ...[
-                    const SizedBox(height: 4),
-                    Text(it.uploader!, maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
-                  ],
-                ]),
-              ),
-              IconButton(
-                tooltip: 'استماع صوت فقط',
-                icon: Ico(VI.headphones_rounded, color: vk.textSecondary),
-                onPressed: () => showListenSheet(context, it.url, title: it.title),
-              ),
-              IconButton(
-                tooltip: 'تحميل',
-                icon: Ico(VI.download_rounded, color: vk.accent),
-                onPressed: () => showFormatSheet(context, it.url, seed: it),
-              ),
-            ]),
-          ),
-        );
+        final row = SearchResultTile(item: it, onOpenShort: it.isShort ? () => _openShorts(it) : null);
         // entrance animation only for the first screenful; later rows scroll with zero extra work
         if (i >= 8) return row;
         return TweenAnimationBuilder<double>(

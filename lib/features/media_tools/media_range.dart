@@ -2,6 +2,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
+import '../../core/diagnostics/logger.dart';
 import '../../core/engine/engine.dart';
 import '../../core/icons/vk_icons.dart';
 import '../../core/theme/vk_tokens.dart';
@@ -16,6 +17,20 @@ const _channel = MethodChannel('vidora/engine');
 /// One call into the native cutting / ringtone helper.
 Future<T?> mediaTools<T>(String op, [Map<String, Object?> args = const {}]) =>
     _channel.invokeMethod<T>('mediaTools', {'op': op, ...args});
+
+/// The real reason a native media operation failed. The native side already words its errors in Arabic
+/// ("تعذر القص: ..."), so those are shown as they are instead of the generic "تعذر تنفيذ العملية".
+String toolError(Object e) {
+  final raw = rawError(e);
+  DiagLog.add('media', raw);
+  final first = raw.split(' <- ').first;
+  final msg = first.replaceFirst(RegExp(r'^[A-Za-z_.]+(Exception|Error): '), '').trim();
+  if (RegExp(r'[\u0600-\u06FF]').hasMatch(msg)) return msg;
+  if (msg.toLowerCase().contains('recoverablesecurity') || msg.toLowerCase().contains('securityexception')) {
+    return 'مفيش صلاحية على الملف ده';
+  }
+  return friendlyError(e);
+}
 
 /// m:ss.t (tenths of a second), always left-to-right.
 String fmtMs(int ms) {
@@ -196,7 +211,7 @@ class _TrimEditorState extends State<TrimEditor> {
     if (_err != null) {
       return Padding(
         padding: const EdgeInsets.all(Sp.lg),
-        child: Text(friendlyError(_err!), style: context.tt.bodyMedium?.copyWith(color: vk.danger)),
+        child: Text(toolError(_err!), style: context.tt.bodyMedium?.copyWith(color: vk.danger)),
       );
     }
     if (!_ready) {

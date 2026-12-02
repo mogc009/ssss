@@ -10,6 +10,7 @@ import '../player/listen.dart';
 import 'yt_api.dart';
 import 'yt_channel_widgets.dart';
 import 'yt_login_screen.dart';
+import 'yt_playlist_widgets.dart';
 import 'yt_time.dart';
 import 'yt_watch_screen.dart';
 
@@ -39,6 +40,40 @@ class _YtChannelScreenState extends State<YtChannelScreen> {
   bool _more = false;
   Object? _err;
   int _token = 0;
+
+  // "Playlists" tab
+  int _tab = 0; // 0 videos, 1 playlists
+  final _lists = <YtPlaylist>[];
+  String? _listsNext;
+  bool _listsLoading = false;
+  bool _listsLoaded = false;
+  Object? _listsErr;
+
+  Future<void> _loadLists({bool more = false}) async {
+    if (_listsLoading) return;
+    setState(() {
+      _listsLoading = true;
+      _listsErr = null;
+    });
+    try {
+      final p = await YtApi.fetchChannelPlaylists(widget.channel.id, continuation: more ? _listsNext : null);
+      if (!mounted) return;
+      final seen = {for (final l in _lists) l.id};
+      _lists.addAll(p.playlists.where((l) => !seen.contains(l.id)));
+      _listsNext = p.next;
+      _listsLoaded = true;
+    } catch (e) {
+      if (mounted) _listsErr = e;
+    } finally {
+      if (mounted) setState(() => _listsLoading = false);
+    }
+  }
+
+  void _selectTab(int t) {
+    if (t == _tab) return;
+    setState(() => _tab = t);
+    if (t == 1 && !_listsLoaded && !_listsLoading) _loadLists();
+  }
 
   @override
   void initState() {
@@ -172,7 +207,66 @@ class _YtChannelScreenState extends State<YtChannelScreen> {
           ),
         ],
       ),
-      body: _body(vk),
+      body: Column(children: [
+        _tabs(vk),
+        Expanded(child: _tab == 1 ? _playlistsBody(vk) : _body(vk)),
+      ]),
+    );
+  }
+
+  Widget _tabs(VkTokens vk) {
+    Widget chip(int i, String label) {
+      final sel = _tab == i;
+      return Padding(
+        padding: const EdgeInsetsDirectional.only(end: Sp.sm),
+        child: GestureDetector(
+          onTap: () => _selectTab(i),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            height: 34,
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            alignment: Alignment.center,
+            decoration: BoxDecoration(color: sel ? vk.primary : vk.surfaceAlt, borderRadius: BorderRadius.circular(17)),
+            child: Text(label, style: context.tt.labelMedium?.copyWith(color: sel ? vk.onPrimary : vk.text, fontWeight: FontWeight.w600)),
+          ),
+        ),
+      );
+    }
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Sp.lg, 0, Sp.lg, Sp.sm),
+      child: Row(children: [chip(0, 'الفيديوهات'), chip(1, 'قوائم التشغيل')]),
+    );
+  }
+
+  Widget _playlistsBody(VkTokens vk) {
+    if (_listsLoading && _lists.isEmpty) {
+      return const Center(child: CircularProgressIndicator(strokeWidth: 2.5));
+    }
+    if (_listsErr != null && _lists.isEmpty) {
+      return EmptyState(
+        icon: VI.wifi_off_rounded,
+        title: friendlyError(_listsErr!),
+        subtitle: 'مقدرناش نحمّل قوائم التشغيل.',
+        action: VkButton(label: 'إعادة المحاولة', mode: VkButtonMode.secondary, expand: false, onPressed: _loadLists),
+      );
+    }
+    if (_lists.isEmpty) {
+      return const EmptyState(icon: VI.playlist_play_rounded, title: 'مفيش قوائم تشغيل', subtitle: 'القناة دي ماعملتش قوائم تشغيل.');
+    }
+    return SingleChildScrollView(
+      padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.xs, Sp.lg, Sp.xl),
+      child: Column(children: [
+        Wrap(spacing: Sp.md, runSpacing: Sp.lg, children: [
+          for (final l in _lists) YtPlaylistCard(playlist: l, onTap: () => openPlaylist(context, l)),
+        ]),
+        if (_listsNext != null) ...[
+          const SizedBox(height: Sp.lg),
+          _listsLoading
+              ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(strokeWidth: 2))
+              : TextButton(onPressed: () => _loadLists(more: true), child: const Text('عرض المزيد')),
+        ],
+      ]),
     );
   }
 

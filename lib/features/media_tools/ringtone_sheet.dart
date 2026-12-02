@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import '../../core/engine/engine.dart';
 import '../../core/icons/vk_icons.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
@@ -100,7 +99,7 @@ class _RingtoneSheetState extends State<_RingtoneSheet> {
     try {
       await job();
     } catch (e) {
-      _error = friendlyError(e);
+      _error = toolError(e);
     }
     if (mounted) setState(() => _busy = false);
   }

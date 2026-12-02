@@ -187,6 +187,7 @@ object MediaTools {
             }
             if (picked.isEmpty()) return null
             val hasVideo = mimes.any { it.startsWith("video/") }
+            if (!hasVideo && mimes.size == 1 && mimes[0] == "audio/mpeg") return copyMp3(ex, picked[0], startMs, endMs, dir, base)
             val (format, ext) = when {
                 mimes.all { it in MP4_OK } -> MediaMuxer.OutputFormat.MUXER_OUTPUT_MPEG_4 to (if (hasVideo) "mp4" else "m4a")
                 mimes.all { it in WEBM_OK } -> MediaMuxer.OutputFormat.MUXER_OUTPUT_WEBM to "webm"
@@ -243,28 +244,35 @@ object MediaTools {
         }
     }
 
-    fun findFfmpeg(ctx: Context): File? {
-        val roots = listOf(File(ctx.noBackupFilesDir, "youtubedl-android"), File(ctx.applicationInfo.nativeLibraryDir))
-        for (root in roots) {
-            if (!root.exists()) continue
-            val hit = root.walkTopDown().maxDepth(8).firstOrNull { it.isFile && it.name == "libffmpeg.so" }
-            if (hit != null) return hit
+    /** MP3 frames are self-contained, so a cut is just the frames in range written one after another. */
+    private fun copyMp3(ex: MediaExtractor, track: Int, startMs: Long, endMs: Long, dir: File, base: String): File? {
+        val out = File(dir, "$base.mp3")
+        if (out.exists()) out.delete()
+        ex.selectTrack(track)
+        ex.seekTo(startMs * 1000, MediaExtractor.SEEK_TO_CLOSEST_SYNC)
+        val buf = ByteBuffer.allocate(1 shl 16)
+        var wrote = 0
+        out.outputStream().use { o ->
+            while (true) {
+                val size = ex.readSampleData(buf, 0)
+                if (size < 0) break
+                val t = ex.sampleTime
+                if (t < 0 || t > endMs * 1000) break
+                o.write(buf.array(), 0, size)
+                wrote++
+                ex.advance()
+            }
         }
-        return null
+        if (wrote == 0) { out.delete(); return null }
+        return out
     }
 
     private fun ts(ms: Long) = String.format(java.util.Locale.US, "%.3f", ms / 1000.0)
 
     private fun viaFfmpeg(ctx: Context, uri: String, startMs: Long, endMs: Long, audioOnly: Boolean, fadeIn: Long, fadeOut: Long, dir: File, base: String): File {
-        val ffmpeg = findFfmpeg(ctx) ?: error("الصيغة دي مش مدعومة للقص على جهازك")
         // ffmpeg reads a plain file, so a document/content source is copied once into the cache
-        val input: File
-        var temp = false
-        if (uri.startsWith("content://") || uri.startsWith("file://")) {
-            input = File(dir, "src-${System.nanoTime()}")
-            requireNotNull(ctx.contentResolver.openInputStream(Uri.parse(uri))).use { i -> input.outputStream().use { i.copyTo(it) } }
-            temp = true
-        } else input = File(uri)
+        val (input, temp) = Ffmpeg.localInput(ctx, uri, dir)
+        require(input.exists()) { "الملف الأصلي مش موجود" }
         val duration = (endMs - startMs)
         val fades = mutableListOf<String>()
         if (fadeIn > 0) fades.add("afade=t=in:st=0:d=${ts(minOf(fadeIn, duration))}")
@@ -277,6 +285,7 @@ object MediaTools {
                 if (needAudioEncode) args += listOf("-af", fades.joinToString(","))
                 args += listOf("-c:a", "aac", "-b:a", "192k")
                 attempts.add("m4a" to args)
+                attempts.add("mp3" to (listOf("-vn") + (if (needAudioEncode) listOf("-af", fades.joinToString(",")) else emptyList()) + listOf("-c:a", "libmp3lame", "-b:a", "192k")))
             } else {
                 val copyArgs = mutableListOf<String>()
                 if (needAudioEncode) copyArgs += listOf("-c:v", "copy", "-af", fades.joinToString(","), "-c:a", "aac", "-b:a", "192k")
@@ -287,25 +296,20 @@ object MediaTools {
                 enc += listOf("-c:a", "aac", "-b:a", "192k")
                 attempts.add("mp4" to enc)
             }
-            var lastError = ""
+            var lastLog = ""
             for ((ext, extra) in attempts) {
                 val out = File(dir, "$base.$ext")
                 if (out.exists()) out.delete()
-                val cmd = mutableListOf(ffmpeg.path, "-y", "-ss", ts(startMs), "-to", ts(endMs), "-i", input.path)
-                cmd.addAll(extra)
-                cmd.add(out.path)
-                val pb = ProcessBuilder(cmd).redirectErrorStream(true)
-                val libs = listOfNotNull(ffmpeg.parentFile, ffmpeg.parentFile?.parentFile?.let { File(it, "lib") })
-                    .filter { it.exists() }.joinToString(":") { it.path }
-                pb.environment()["LD_LIBRARY_PATH"] = libs + ":" + (System.getenv("LD_LIBRARY_PATH") ?: "")
-                val p = pb.start()
-                val log = p.inputStream.bufferedReader().use { it.readText() }
-                val code = p.waitFor()
-                if (code == 0 && out.exists() && out.length() > 0) return out
-                lastError = log.takeLast(300)
+                val args = mutableListOf("-y", "-nostdin", "-ss", ts(startMs), "-to", ts(endMs), "-i", input.path)
+                args.addAll(extra)
+                args.add(out.path)
+                val r = Ffmpeg.run(ctx, args)
+                if (r.ok && out.exists() && out.length() > 0) return out
+                lastLog = r.log
                 out.delete()
+                if (r.log.contains("CANNOT LINK", true)) break
             }
-            error("تعذر القص: " + lastError.ifBlank { "المحرك فشل" })
+            error("تعذر القص: " + Ffmpeg.explain(lastLog))
         } finally {
             if (temp) input.delete()
         }
@@ -323,7 +327,8 @@ object MediaTools {
             .put("audio", audio).put("createdAt", System.currentTimeMillis()).put("path", uri)
             .put("status", "done").put("progress", 1.0).put("afmt", "m4a").put("abr", 0).put("item", 0).put("bytes", size)
         if (!thumbnail.isNullOrEmpty()) row.put("thumbnail", thumbnail)
-        runtime.insert(listOf(row.toString()), true)
+        // the rows and their event sink belong to the main thread: this runs on a pool thread
+        MainThread.call { runtime.insert(listOf(row.toString()), true) }
         return mapOf("id" to id, "path" to uri)
     }
 

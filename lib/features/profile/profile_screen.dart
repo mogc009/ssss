@@ -9,6 +9,7 @@ import '../../core/widgets/brand_mark.dart';
 import '../../core/widgets/components.dart';
 import '../collections/collections_screen.dart';
 import '../downloads/downloads_provider.dart';
+import '../media_manager/media_manager_screen.dart';
 import '../settings/settings_screen.dart';
 import '../subscriptions/auto_download_screen.dart';
 import '../vault/vault_screen.dart';
@@ -286,6 +287,7 @@ class _ProfileScreenState extends ConsumerState<ProfileScreen> with WidgetsBindi
             ),
           const SizedBox(height: Sp.lg),
           VkGroup(children: [
+            VkCell(leading: _icon(VI.smartphone_rounded), title: 'ملفات الجهاز', subtitle: 'كل الصوت والفيديو على موبايلك: تسمية وقص وضغط وتحويل', trailing: _chev(), onTap: () => _push(const MediaManagerScreen())),
             VkCell(leading: _icon(VI.settings_rounded), title: 'الإعدادات', subtitle: 'التحميل والتشغيل والمظهر والأمان', trailing: _chev(), onTap: () => _push(const SettingsHost())),
             VkCell(leading: _icon(VI.schedule_rounded), title: 'التحميل التلقائي', subtitle: 'قنوات وقوائم بتتحمّل جديدها لوحدها', trailing: _chev(), onTap: () => _push(const AutoDownloadScreen())),
             VkCell(leading: _icon(VI.video_library_rounded), title: 'مجموعاتي', trailing: _chev(), onTap: () => _push(const CollectionsScreen())),

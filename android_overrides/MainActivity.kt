@@ -48,6 +48,7 @@ class MainActivity : FlutterActivity() {
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
         if(MediaTools.onActivityResult(this,requestCode,resultCode,data)) return
+        if(DeviceMedia.onActivityResult(requestCode,resultCode)) return
         if(requestCode !in 5701..5704) return
         val result=picker ?: return
         picker=null
@@ -83,6 +84,7 @@ class MainActivity : FlutterActivity() {
     override fun onRequestPermissionsResult(requestCode:Int,permissions:Array<out String>,grantResults:IntArray) {
         super.onRequestPermissionsResult(requestCode,permissions,grantResults)
         MediaTools.onRequestPermissionsResult(requestCode,grantResults)
+        DeviceMedia.onRequestPermissionsResult(requestCode,grantResults)
     }
     override fun cleanUpFlutterEngine(flutterEngine:FlutterEngine) {
         runtime.sink=null
@@ -299,7 +301,7 @@ class MainActivity : FlutterActivity() {
                 "renameFile" -> runtime.background(result) {
                     val id=call.argument<String>("id")
                     val uri=ShareTools.rename(this,call.argument<String>("uri")!!,call.argument<String>("name")!!)
-                    if(id!=null) runtime.renameRow(id,uri,call.argument<String>("name")!!)
+                    if(id!=null) MainThread.call { runtime.renameRow(id,uri,call.argument<String>("name")!!) }
                     uri
                 }
                 "saveCopy" -> runtime.background(result) { ShareTools.saveCopy(this,call.argument<String>("uri")!!,call.argument<Boolean>("audio")==true) }
@@ -322,6 +324,7 @@ class MainActivity : FlutterActivity() {
                 }
                 "mediaTools" -> MediaTools.handle(this,runtime,call,result)
                 "mediaConvert" -> MediaConvert.handle(this,runtime,call,result)
+                "deviceMedia" -> DeviceMedia.handle(this,runtime,call,result)
                 "updateEngine" -> runtime.background(result) { runtime.ensureInit(); runtime.updateNow() }
                 else -> result.notImplemented()
             }
