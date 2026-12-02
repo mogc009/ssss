@@ -9,8 +9,8 @@ on:
         type: boolean
         default: false
 concurrency:
-  group: ibetoo-android-release
-  cancel-in-progress: false
+  group: ibetoo-android-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 permissions:
   contents: write
 jobs:
