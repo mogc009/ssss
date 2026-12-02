@@ -504,8 +504,21 @@ class Engine {
     return compute(_parseJson, s);
   }
 
+  /// YouTube "mix" lists (list=RDMM<id> / RD<id>) cannot be opened as a /playlist page ("unviewable"); they open
+  /// from one of their videos instead.
+  static String mixUrl(String url) {
+    final u = Uri.tryParse(url);
+    if (u == null || !(u.host.endsWith('youtube.com') || u.host == 'youtu.be')) return url;
+    final list = u.queryParameters['list'] ?? '';
+    if (!list.startsWith('RD')) return url;
+    final m = RegExp(r'^RD(?:MM)?([A-Za-z0-9_-]{11})$').firstMatch(list);
+    final v = u.queryParameters['v'] ?? m?.group(1);
+    if (v == null) return url;
+    return 'https://www.youtube.com/watch?v=$v&list=$list';
+  }
+
   static Future<MediaInfo> _fetchInfo(String url) async {
-    final s = await _m.invokeMethod<String>('info', {'url': url});
+    final s = await _m.invokeMethod<String>('info', {'url': mixUrl(url)});
     final j = await _decode(s!);
     // The page itself may be adult even when its address looked innocent (mirrors, embeds).
     if (AdultGuard.isAdultInfo(j)) {
@@ -604,7 +617,7 @@ class Engine {
 
   static Future<PlaylistInfo> playlist(String url) async {
     _blockAdultUrl(url);
-    final s = await _m.invokeMethod<String>('search', {'query': url});
+    final s = await _m.invokeMethod<String>('search', {'query': mixUrl(url)});
     final j = await _decode(s!);
     // Deleted/private entries cannot be downloaded, so they are not offered.
     final entries = _entries(j).where((e) => e.title != '[Private video]' && e.title != '[Deleted video]').toList();
@@ -684,6 +697,12 @@ class Engine {
   static Future<bool> openFile(String uri) async => (await _m.invokeMethod<bool>('open', {'uri': uri})) ?? true;
 
   // ---- direct file downloads (anything the browser or a link points to: pdf, zip, apk, docx, images...)
+  static const _web = EventChannel('ibetoo/webdl');
+
+  /// Files the in-app browser pages try to download: {url, userAgent, contentDisposition, mimeType, contentLength, referer}.
+  static Stream<Map<dynamic, dynamic>> get webDownloadEvents =>
+      _web.receiveBroadcastStream().where((e) => e is Map).map((e) => Map<dynamic, dynamic>.from(e as Map));
+
   /// Queues a direct download with resume, retries and progress in the normal downloads list. Returns the row id.
   /// The file name comes from the server (Content-Disposition), then [filename], then the address; a name in the
   /// list is replaced by the real one as soon as the server answers.

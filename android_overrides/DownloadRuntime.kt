@@ -401,8 +401,8 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         try {
             val prefs = getSharedPreferences("vidora", Context.MODE_PRIVATE)
             val last = prefs.getLong("last_update", 0L)
-            if (System.currentTimeMillis() - last <= 12L * 3600 * 1000) return
-            Thread.sleep(60_000)
+            if (System.currentTimeMillis() - last <= 6L * 3600 * 1000) return
+            Thread.sleep(8_000)
             var waits = 0
             while ((active.get() > 0 || inflight.get() > 0) && waits < 20) { Thread.sleep(30_000); waits++ }
             if (active.get() == 0 && inflight.get() == 0) updateNow()
@@ -596,7 +596,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
             // Media captured in the built-in browser: present the same identity and session the page used.
             req.addOption("--referer",referer)
             req.addOption("--user-agent",row.optString("ua").ifEmpty { BROWSER_UA })
-            val cookie=runCatching { GeckoExtensions.cookieHeaderBlocking(url) }.getOrNull()
+            val cookie=runCatching { android.webkit.CookieManager.getInstance().getCookie(url) }.getOrNull()
             if(!cookie.isNullOrBlank()) req.addOption("--add-header","Cookie:$cookie")
         }
         if(itemIndex>0) { req.addOption("--yes-playlist"); req.addOption("--playlist-items",itemIndex.toString()) }
@@ -868,7 +868,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
                 connectTimeout=15000; readTimeout=30000; instanceFollowRedirects=false
                 setRequestProperty("User-Agent",BROWSER_UA)
                 if(referer.startsWith("http")) setRequestProperty("Referer",referer)
-                runCatching { GeckoExtensions.cookieHeaderBlocking(url.toString()) }.getOrNull()?.takeIf { it.isNotBlank() }?.let { setRequestProperty("Cookie",it) }
+                runCatching { android.webkit.CookieManager.getInstance().getCookie(url.toString()) }.getOrNull()?.let { setRequestProperty("Cookie",it) }
             }
             if(conn.responseCode !in 300..399) break
             val next=requireNotNull(conn.getHeaderField("Location"))

@@ -32,6 +32,7 @@ class MainActivity : FlutterActivity() {
     private val prefs by lazy { getSharedPreferences("queue",MODE_PRIVATE) }
     override fun onCreate(savedInstanceState:android.os.Bundle?) {
         super.onCreate(savedInstanceState)
+        WebHooks.start(this)
         preferSmoothDisplay()
         UpdateWatch.schedule(this)
     }
@@ -47,8 +48,8 @@ class MainActivity : FlutterActivity() {
         }
     }
     override fun onResume() { super.onResume(); Updater.foreground = true }
-    override fun onPause() { Updater.foreground = false; super.onPause() }
-    override fun onStop() { super.onStop() }
+    override fun onPause() { Updater.foreground = false; WebHooks.flush(); super.onPause() }
+    override fun onStop() { WebHooks.flush(); super.onStop() }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
         if(MediaTools.onActivityResult(this,requestCode,resultCode,data)) return
@@ -92,6 +93,7 @@ class MainActivity : FlutterActivity() {
     }
     override fun cleanUpFlutterEngine(flutterEngine:FlutterEngine) {
         runtime.sink=null
+        WebHooks.sink=null
         share?.setMethodCallHandler(null)
         super.cleanUpFlutterEngine(flutterEngine)
     }
@@ -102,9 +104,8 @@ class MainActivity : FlutterActivity() {
         super.configureFlutterEngine(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         SecurityTools.register(this,messenger)
+        WebHooks.register(messenger)
         PasswordStore.register(this,messenger)
-        // K: GeckoView (Firefox engine) bridge
-        GeckoPlugin.register(flutterEngine, this)
         SecurityTools.applySavedSecure(this)
 
         share=MethodChannel(messenger,"ibetoo/share").also { channel -> channel.setMethodCallHandler { _,res ->
@@ -268,7 +269,7 @@ class MainActivity : FlutterActivity() {
                         result.success(true)
                     } catch (e: Exception) { result.success(false) }
                 }
-                "ytSaveCookieHeader" -> result.success(YoutubeFeed.saveCookieHeader(this, call.argument<String>("cookie") ?: ""))
+                "ytSaveCookies" -> result.success(YoutubeFeed.saveCookies(this))
                 "ytSignedIn" -> result.success(YoutubeFeed.signedIn(this))
                 "ytSignOut" -> { YoutubeFeed.signOut(this); result.success(null) }
                 "fastSearch" -> runtime.background(result) { runtime.fastSearch(call.argument<String>("query")!!) }

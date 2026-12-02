@@ -10,10 +10,9 @@ class _Tab {
   final int id;
   final GlobalKey<BrowserScreenState> key = GlobalKey<BrowserScreenState>();
   final String? initial;
-  final bool isPrivate;
   String title = '';
   String? url;
-  _Tab(this.id, this.initial, {this.isPrivate = false}) : url = initial;
+  _Tab(this.id, this.initial) : url = initial;
 }
 
 /// Several browser tabs: every tab keeps its own page alive, so switching is instant.
@@ -54,21 +53,21 @@ class BrowserHostState extends State<BrowserHost> {
       current.key.currentState?.openUrl(r.url);
       if (current.key.currentState == null) {
         // The tab is not mounted yet: it will open the address as soon as it is.
-        setState(() => _tabs[_active] = _Tab(current.id, r.url, isPrivate: current.isPrivate));
+        setState(() => _tabs[_active] = _Tab(current.id, r.url));
       }
     } else {
       _newTab(r.url);
     }
   }
 
-  void _newTab([String? url, bool isPrivate = false]) {
+  void _newTab([String? url]) {
     if (_tabs.length >= _maxTabs) {
       ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('وصلت للحد الأقصى من التبويبات. اقفل واحد الأول')));
       return;
     }
     chromeHidden.value = false;
     setState(() {
-      _tabs.add(_Tab(_seq++, url, isPrivate: isPrivate));
+      _tabs.add(_Tab(_seq++, url));
       _active = _tabs.length - 1;
       _switcher = false;
     });
@@ -122,14 +121,13 @@ class BrowserHostState extends State<BrowserHost> {
             key: tab.key,
             active: current && !_switcher,
             initialUrl: tab.initial,
-            isPrivate: tab.isPrivate,
             tabCount: _tabs.length,
             onClose: widget.onClose,
             onTabs: () {
               FocusScope.of(context).unfocus();
               setState(() => _switcher = true);
             },
-            onNewTab: (u, {bool isPrivate = false}) => _newTab(u, isPrivate),
+            onNewTab: _newTab,
             onInfo: (title, url) {
               final changed = tab.title != title || tab.url != url;
               tab.title = title;
@@ -198,18 +196,13 @@ class BrowserHostState extends State<BrowserHost> {
                   duration: const Duration(milliseconds: 160),
                   padding: const EdgeInsets.all(Sp.md),
                   decoration: BoxDecoration(
-                    color: t.isPrivate ? vk.primaryTint : vk.surface,
+                    color: vk.surface,
                     borderRadius: BorderRadius.circular(Rd.dialog),
                     border: Border.all(color: on ? vk.primary : vk.separator, width: on ? 2 : 1),
                   ),
                   child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Row(children: [
-                      if (t.isPrivate)
-                        Ico(VI.lock_outline_rounded, color: vk.accent)
-                      else if (site.isNotEmpty)
-                        SiteLogo(site, size: 28)
-                      else
-                        Ico(t.url == null ? VI.home_rounded : VI.public_rounded, color: vk.accent),
+                      if (site.isNotEmpty) SiteLogo(site, size: 28) else Ico(t.url == null ? VI.home_rounded : VI.public_rounded, color: vk.accent),
                       const Spacer(),
                       InkResponse(
                         onTap: () => _close(i),
@@ -218,7 +211,7 @@ class BrowserHostState extends State<BrowserHost> {
                       ),
                     ]),
                     const Spacer(),
-                    Text(t.url == null ? (t.isPrivate ? 'تبويب خفي' : 'صفحة البداية') : (t.title.isEmpty ? host : t.title),
+                    Text(t.url == null ? 'صفحة البداية' : (t.title.isEmpty ? host : t.title),
                         maxLines: 3, overflow: TextOverflow.ellipsis, style: context.tt.titleSmall),
                     const SizedBox(height: 4),
                     Text(t.url == null ? 'ابحث أو اختار موقع' : host,
@@ -232,11 +225,7 @@ class BrowserHostState extends State<BrowserHost> {
         Container(
           color: vk.surface,
           padding: EdgeInsets.fromLTRB(Sp.lg, Sp.md, Sp.lg, Sp.md + MediaQuery.of(context).viewPadding.bottom),
-          child: Row(children: [
-            Expanded(child: VkButton(label: 'تبويب خفي', icon: VI.lock_outline_rounded, mode: VkButtonMode.secondary, onPressed: () => _newTab(null, true))),
-            const SizedBox(width: Sp.sm),
-            Expanded(child: VkButton(label: 'تبويب جديد', icon: VI.add_rounded, onPressed: _newTab)),
-          ]),
+          child: VkButton(label: 'تبويب جديد', icon: VI.add_rounded, onPressed: _newTab),
         ),
       ]),
     );

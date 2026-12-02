@@ -4,6 +4,7 @@ import '../../core/engine/engine.dart';
 import '../../core/icons/vk_icons.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
+import 'blob_script.dart';
 import 'file_detect.dart';
 
 /// The compact "تحميل ملف" sheet. Returns the file name to save under, or null when cancelled.
@@ -97,6 +98,38 @@ class _FileSheetState extends State<_FileSheet> {
       ),
     );
   }
+}
+
+/// Receives the pieces of a blob from the page, in order, and hands them to the engine one by one.
+class BlobReceiver {
+  BlobReceiver({required this.onDone, required this.onError});
+  final void Function(String name) onDone;
+  final void Function(String message) onError;
+  Future<void> _chain = Future<void>.value();
+  bool _failed = false;
+
+  void handle(String raw) {
+    final m = BlobMessage.tryParse(raw);
+    if (m == null) return;
+    if (m.type == 'err') {
+      _failed = true;
+      onError(m.msg.isEmpty ? 'تعذر قراءة الملف من الصفحة' : m.msg);
+      return;
+    }
+    _chain = _chain.then((_) async {
+      if (_failed) return;
+      try {
+        await Engine.saveBytes(name: m.name, mime: m.mime, base64: m.b64, append: m.index > 0, done: m.last);
+        if (m.last) onDone(m.name);
+      } catch (e) {
+        _failed = true;
+        onError(rawError(e).split('<-').first);
+      }
+    });
+  }
+
+  /// A new transfer starts clean.
+  void reset() => _failed = false;
 }
 
 /// Sends a "data:" file straight to the engine in pieces.

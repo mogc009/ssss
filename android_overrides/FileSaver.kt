@@ -2,6 +2,7 @@ package com.vidora.vidora
 
 import android.content.Context
 import android.os.SystemClock
+import android.webkit.CookieManager
 import android.webkit.MimeTypeMap
 import org.json.JSONObject
 import java.io.File
@@ -175,7 +176,7 @@ object FileSaver {
 
     private fun cookieHeader(url: String, jar: Map<String, String>): String? {
         val merged = LinkedHashMap<String, String>()
-        runCatching { GeckoExtensions.cookieHeaderBlocking(url) }.getOrNull()?.split(";")?.forEach { part ->
+        runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()?.split(";")?.forEach { part ->
             val p = part.trim()
             val i = p.indexOf('=')
             if (i > 0) merged[p.substring(0, i)] = p.substring(i + 1)

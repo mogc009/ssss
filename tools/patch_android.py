@@ -5,7 +5,6 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 ANDROID = ROOT / "android"
 PKG = "com.vidora.vidora"
 YTDL = "0.18.1"
-GECKO = "140.0.20250707120347"
 # The release ships one APK for both ARM families (IBETOO_ABIS env var).
 
 # 1) Kotlin sources
@@ -251,50 +250,10 @@ android {
     }
 }
 '''
-    # K: GeckoView (Firefox engine, arm64 only) from Mozilla's maven + helper extension assets
-    if "geckoview-arm64-v8a" not in s:
-        extra += """
-dependencies {
-    implementation("org.mozilla.geckoview:geckoview-arm64-v8a:%s")
-}
-// Newer androidx.core needs compileSdk 37 / AGP 9: keep the versions this project builds with.
-configurations.all {
-    resolutionStrategy {
-        force("androidx.core:core:1.16.0")
-        force("androidx.core:core-ktx:1.16.0")
-    }
-}
-""" % GECKO
     g.write_text(s + extra, encoding="utf-8")
     print("patched", g)
     break
 else:
     raise SystemExit("app/build.gradle(.kts) not found")
 
-# K) Mozilla maven repository in the root Gradle file(s)
-MOZ = 'maven { url = uri("https://maven.mozilla.org/maven2/") }'
-for rn in ("build.gradle.kts",):
-    rg = ANDROID / rn
-    if rg.exists():
-        rs = rg.read_text(encoding="utf-8")
-        if "maven.mozilla.org" not in rs:
-            if re.search(r"allprojects\s*\{\s*repositories\s*\{", rs):
-                rs = re.sub(r"(allprojects\s*\{\s*repositories\s*\{)", lambda m: m.group(1) + "\n        " + MOZ, rs, count=1)
-            else:
-                rs += "\nallprojects {\n    repositories {\n        " + MOZ + "\n    }\n}\n"
-            rg.write_text(rs, encoding="utf-8")
-        print("mozilla maven added", rg)
-# K) helper extension assets (WebExtension folder, loaded via resource://android/assets/ibetoo_helper/)
-_ha = ROOT / "android_overrides/assets"
-if _ha.exists():
-    _dst = ANDROID / "app/src/main/assets"
-    if _dst.exists():
-        for _old in _dst.glob("ibetoo_helper"):
-            shutil.rmtree(_old)
-    shutil.copytree(_ha, _dst, dirs_exist_ok=True)
-# K) keep rules for GeckoView JNI/reflection
-_pg = ANDROID / "app/proguard-rules.pro"
-_pgold = _pg.read_text(encoding="utf-8") if _pg.exists() else ""
-if "org.mozilla.geckoview" not in _pgold:
-    _pg.write_text(_pgold + "\n-keep class org.mozilla.geckoview.** { *; }\n-keep class org.mozilla.gecko.** { *; }\n-dontwarn org.mozilla.**\n", encoding="utf-8")
 print("OK")

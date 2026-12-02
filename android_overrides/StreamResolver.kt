@@ -156,17 +156,36 @@ object StreamResolver {
         )
     }
 
+    /** True when [url] answers a one-byte range request (googlevideo refuses links that do not suit the client). */
+    private fun reachable(url: String, ua: String): Boolean {
+        val conn = try { URL(url).openConnection() as HttpURLConnection } catch (_: Throwable) { return false }
+        return try {
+            conn.connectTimeout = 4000; conn.readTimeout = 4000
+            conn.setRequestProperty("User-Agent", ua)
+            conn.setRequestProperty("Range", "bytes=0-1")
+            conn.responseCode in 200..206
+        } catch (_: Throwable) { false } finally { conn.disconnect() }
+    }
+
     /**
      * Resolves [id] (cached). [force] ignores the cache; clients named in [skip] are not tried
-     * (used after a client's link was refused).
+     * (used after a client's link was refused). [pick] says which format the caller will play: a client is only
+     * accepted when it offers one and that link really answers, otherwise the next client is asked
+     * (the VR client has no muxed audio+video stream, for example).
      */
-    fun resolve(id: String, force: Boolean = false, skip: Set<String> = emptySet()): Resolved {
-        if (!force) cache[id]?.let { if (it.expiresAt > System.currentTimeMillis() && it.client !in skip) return it }
+    fun resolve(id: String, force: Boolean = false, skip: Set<String> = emptySet(), pick: ((Resolved) -> Fmt?)? = null): Resolved {
+        if (!force) cache[id]?.let {
+            if (it.expiresAt > System.currentTimeMillis() && it.client !in skip && (pick == null || pick(it) != null)) return it
+        }
         var last: Throwable? = null
         for (c in CLIENTS) {
             if (c.name in skip) continue
             try {
                 val r = fetch(id, c)
+                if (pick != null) {
+                    val f = pick(r) ?: throw IllegalStateException("no suitable stream")
+                    if (!reachable(f.url, c.ua)) throw IllegalStateException("link refused")
+                }
                 cache[id] = r
                 return r
             } catch (e: Throwable) {
@@ -242,7 +261,7 @@ object StreamResolver {
 
     /** Same shape as the yt-dlp based audio lookup, plus the client and the language tracks. */
     fun audioMap(page: String, id: String, saver: Boolean, trackId: String?, force: Boolean = false, skip: Set<String> = emptySet()): Map<String, Any?> {
-        val r = resolve(id, force, skip)
+        val r = resolve(id, force, skip) { pickAudio(it, saver, trackId) }
         val f = pickAudio(r, saver, trackId) ?: throw IllegalStateException("no audio")
         return mapOf(
             "page" to page, "stream" to f.url, "title" to r.title, "artist" to r.author, "thumbnail" to r.thumb,
@@ -252,7 +271,7 @@ object StreamResolver {
 
     /** A playable muxed stream (at most [maxHeight], default 720) for the watch page and the previews. */
     fun videoMap(page: String, id: String, maxHeight: Int, force: Boolean = false, skip: Set<String> = emptySet()): Map<String, Any?> {
-        val r = resolve(id, force, skip)
+        val r = resolve(id, force, skip) { pickMuxed(it, maxHeight) }
         val f = pickMuxed(r, maxHeight) ?: throw IllegalStateException("no muxed stream")
         return mapOf(
             "page" to page, "stream" to f.url, "title" to r.title, "artist" to r.author, "thumbnail" to r.thumb,

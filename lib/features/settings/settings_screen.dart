@@ -1,12 +1,12 @@
 import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
+import 'package:webview_flutter/webview_flutter.dart';
 import 'engine_check_sheet.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
 import '../../core/settings/settings_provider.dart';
 import '../../core/theme/vk_tokens.dart';
-import '../browser/gecko/gecko_engine.dart';
-import '../browser/gecko/gecko_prefs.dart';
+import '../browser/adblock/ad_block.dart';
 import 'appearance_screen.dart';
 import '../../core/widgets/components.dart';
 import '../vault/vault_screen.dart';
@@ -46,13 +46,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
     WidgetsBinding.instance.addObserver(this);
     _loadOpts();
     _loadPerms();
-    GeckoPrefs.load().then((_) {
+    AdBlock.init().then((_) {
       if (mounted) setState(() {});
     });
   }
 
   Future<void> _setAdBlock(bool v) async {
-    await GeckoPrefs.setTracking(v);
+    await AdBlock.setMaster(v);
     await ref.read(settingsProvider.notifier).setAdBlock(v);
     if (mounted) setState(() {});
   }
@@ -189,7 +189,10 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
     );
     if (ok != true) return;
     try {
-      await GeckoEngine.I.clearData(cookies: true, cache: true, history: true, passwords: false);
+      await WebViewCookieManager().clearCookies();
+      final c = WebViewController();
+      await c.clearCache();
+      await c.clearLocalStorage();
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('اتمسحت بيانات التصفح ✅')));
     } catch (e) {
       if (mounted) ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('تعذر المسح: ${rawError(e)}')));
@@ -296,57 +299,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
             VkCell(
               leading: _icon(VI.shield_outlined),
               title: 'حظر الإعلانات والتتبع',
-              subtitle: 'إضافة AdGuard وحماية فايرفوكس من التتبع',
-              trailing: Switch(value: GeckoPrefs.trackingProtection.value, onChanged: _setAdBlock),
-              onTap: () => _setAdBlock(!GeckoPrefs.trackingProtection.value),
-            ),
-            VkCell(
-              leading: _icon(VI.lock_rounded),
-              title: 'مواقع HTTPS فقط',
-              subtitle: 'يمنع فتح الصفحات غير المشفرة',
-              trailing: Switch(
-                value: GeckoPrefs.httpsOnly.value,
-                onChanged: (v) async {
-                  await GeckoPrefs.setHttpsOnly(v);
-                  if (mounted) setState(() {});
-                },
-              ),
-              onTap: () async {
-                await GeckoPrefs.setHttpsOnly(!GeckoPrefs.httpsOnly.value);
-                if (mounted) setState(() {});
-              },
-            ),
-            VkCell(
-              leading: _icon(VI.smart_display_rounded),
-              title: 'فتح روابط يوتيوب بالصفحات الداخلية',
-              subtitle: 'الفيديوهات والقوائم والقنوات تفتح في صفحات التطبيق',
-              trailing: Switch(
-                value: GeckoPrefs.ytInternal.value,
-                onChanged: (v) async {
-                  await GeckoPrefs.setYtInternal(v);
-                  if (mounted) setState(() {});
-                },
-              ),
-              onTap: () async {
-                await GeckoPrefs.setYtInternal(!GeckoPrefs.ytInternal.value);
-                if (mounted) setState(() {});
-              },
-            ),
-            VkCell(
-              leading: _icon(VI.cleaning_services_rounded),
-              title: 'تنظيف واجهة يوتيوب',
-              subtitle: 'يخفي الشريط العلوي والتبويبات في موقع يوتيوب داخل المتصفح',
-              trailing: Switch(
-                value: GeckoPrefs.ytClean.value,
-                onChanged: (v) async {
-                  await GeckoPrefs.setYtClean(v);
-                  if (mounted) setState(() {});
-                },
-              ),
-              onTap: () async {
-                await GeckoPrefs.setYtClean(!GeckoPrefs.ytClean.value);
-                if (mounted) setState(() {});
-              },
+              subtitle: 'نوافذ منبثقة وإعادة توجيه وبانرات في مواقع الفيديو والتحميل',
+              trailing: Switch(value: AdBlock.master, onChanged: _setAdBlock),
+              onTap: () => _setAdBlock(!AdBlock.master),
             ),
           ]),
           VkGroup(header: 'التحميل السريع من المشاركة', children: [

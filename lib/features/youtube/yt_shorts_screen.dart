@@ -158,7 +158,9 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
       }
       return Engine.previewStream(v.url).timeout(const Duration(seconds: 45));
     });
-    f.then((_) {}, onError: (_) => _streams.remove(v.id));
+    f.then((_) {}, onError: (Object _) {
+      _streams.remove(v.id);
+    });
     return f;
   }
 
