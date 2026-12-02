@@ -447,6 +447,7 @@ class _YtSearchResultsState extends State<YtSearchResults> {
       return EmptyState(
         icon: VI.wifi_off_rounded,
         title: friendlyError(tab.error!),
+        subtitle: '',
         action: VkButton(label: 'إعادة المحاولة', mode: VkButtonMode.secondary, expand: false, onPressed: () => _loadMore(YtSearchType.shorts)),
       );
     }
