@@ -181,7 +181,7 @@ object StreamResolver {
             }
         } else {
             val done = java.util.concurrent.ExecutorCompletionService<Resolved>(race)
-            val futures = clients.map { c -> done.submit<Resolved> { attempt(id, c, pick) } }
+            val futures = clients.map { c -> done.submit(java.util.concurrent.Callable { attempt(id, c, pick) }) }
             try {
                 repeat(clients.size) {
                     try {
