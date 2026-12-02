@@ -57,6 +57,7 @@ class _ShellState extends ConsumerState<Shell> with SingleTickerProviderStateMix
       _visited.add(v);
     });
     _fade.forward(from: 0);
+    SharedPreferences.getInstance().then((p) => p.setInt('last_tab', v)).catchError((Object _) => true);
   }
 
   @override
@@ -91,6 +92,11 @@ class _ShellState extends ConsumerState<Shell> with SingleTickerProviderStateMix
     browserRequest.addListener(_onBrowserRequest);
     tabRequest.addListener(_onTabRequest);
     UpdateService.available.addListener(_promptUpdate);
+    // Back where the person was (after the system closed the app, or an update): the last tab opens again.
+    SharedPreferences.getInstance().then((p) {
+      final t = p.getInt('last_tab') ?? 0;
+      if (mounted && t > 0 && t < 5 && _i == 0) _go(t);
+    }).catchError((Object _) => null);
     Future<void>.delayed(const Duration(seconds: 5), _promptUpdate);
     // Heavy start-up work waits until the opening animation has finished, so it plays smoothly.
     Future<void>.delayed(const Duration(milliseconds: 900), () {

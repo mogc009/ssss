@@ -3,8 +3,6 @@ package com.vidora.vidora
 import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.security.MessageDigest
 
 /**
@@ -43,35 +41,27 @@ object YoutubeChannelNative {
     }
 
     private fun send(ctx: Context, endpoint: String, body: JSONObject, auth: Boolean, ua: String, clientId: String, clientVersion: String, readMs: Int): String {
-        val conn = (URL("$ORIGIN/youtubei/v1/$endpoint?prettyPrint=false").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"; connectTimeout = 8000; readTimeout = readMs; doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("User-Agent", ua)
-            setRequestProperty("Accept-Language", "ar,en;q=0.8")
-            setRequestProperty("Origin", ORIGIN)
-            setRequestProperty("X-Youtube-Client-Name", clientId)
-            setRequestProperty("X-Youtube-Client-Version", clientVersion)
-            if (auth) {
-                val c = cookies(ctx)
-                if (!c.isNullOrEmpty()) {
-                    setRequestProperty("Cookie", c)
-                    sapisidHash(c)?.let {
-                        setRequestProperty("Authorization", it)
-                        setRequestProperty("X-Origin", ORIGIN)
-                        setRequestProperty("X-Goog-AuthUser", "0")
-                    }
+        val h = LinkedHashMap<String, String>()
+        h["User-Agent"] = ua
+        h["Accept-Language"] = "ar,en;q=0.8"
+        h["Origin"] = ORIGIN
+        h["X-Youtube-Client-Name"] = clientId
+        h["X-Youtube-Client-Version"] = clientVersion
+        if (auth) {
+            val c = cookies(ctx)
+            if (!c.isNullOrEmpty()) {
+                h["Cookie"] = c
+                sapisidHash(c)?.let {
+                    h["Authorization"] = it
+                    h["X-Origin"] = ORIGIN
+                    h["X-Goog-AuthUser"] = "0"
                 }
             }
         }
-        try {
-            conn.outputStream.use { it.write(body.toString().toByteArray()) }
-            val code = conn.responseCode
-            if (auth && (code == 401 || code == 403)) throw IllegalStateException("AUTH $code")
-            check(code == 200) { "HTTP $code" }
-            return conn.inputStream.bufferedReader().use { it.readText() }
-        } finally {
-            conn.disconnect()
-        }
+        val r = Net.postJson("$ORIGIN/youtubei/v1/$endpoint?prettyPrint=false", body.toString(), h, readMs)
+        if (auth && (r.code == 401 || r.code == 403)) throw IllegalStateException("AUTH ${r.code}")
+        check(r.code == 200) { "HTTP ${r.code}" }
+        return r.body
     }
 
     /**

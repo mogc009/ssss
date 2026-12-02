@@ -1,3 +1,4 @@
+import 'copy_link_guide.dart';
 import 'package:flutter/material.dart';
 import '../../core/icons/vk_icons.dart';
 import '../../core/theme/vk_tokens.dart';
@@ -48,6 +49,7 @@ class BrowserHostState extends State<BrowserHost> {
     final r = browserRequest.value;
     if (r == null || !mounted) return;
     browserRequest.value = null;
+    if (handleGuidedUrl(context, r.url)) return;
     final current = _tabs[_active];
     if (!_switcher && (current.key.currentState?.atHome ?? true)) {
       current.key.currentState?.openUrl(r.url);

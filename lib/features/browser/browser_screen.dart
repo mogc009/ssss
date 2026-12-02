@@ -1,4 +1,5 @@
 import '../formats/format_sheet.dart';
+import 'copy_link_guide.dart';
 import '../../core/safety/adult_shield_script.dart';
 import '../../core/safety/adult_guard.dart';
 import '../../core/icons/vk_icons.dart';
@@ -232,6 +233,14 @@ class BrowserScreenState extends State<BrowserScreen> {
           }
           if (_guard.shouldBlock(r.url, _url, mainFrame: r.isMainFrame)) {
             if (r.isMainFrame) _announceBlocked();
+            return NavigationDecision.prevent;
+          }
+          if (r.isMainFrame && classifyCopyLink(r.url) != CopyLinkRoute.browser) {
+            // Social / video platforms are never loaded here (also when a redirect lands on one): copy-link guide instead.
+            final target = r.url;
+            WidgetsBinding.instance.addPostFrameCallback((_) {
+              if (mounted) handleGuidedUrl(context, target);
+            });
             return NavigationDecision.prevent;
           }
           if (r.isMainFrame && r.url != _url) {
@@ -554,6 +563,7 @@ class BrowserScreenState extends State<BrowserScreen> {
       return;
     }
     FocusScope.of(context).unfocus();
+    if (handleGuidedUrl(context, target.toString())) return;
     _guard.userAction();
     chromeHidden.value = false;
     _progress.value = 0;

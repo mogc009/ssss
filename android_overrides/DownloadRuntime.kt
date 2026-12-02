@@ -352,8 +352,11 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         ui.postDelayed({ if(holding.remove(id)) pump() },5000L*(tries+1))
         return true
     }
-    fun <T> background(result: MethodChannel.Result, block: () -> T) {
-        pool.execute {
+    /** Quick calls (YouTube's JSON API, stream links, status checks) run here, so slow yt-dlp jobs on [pool] never delay them. */
+    private val fastPool = Executors.newCachedThreadPool()
+
+    fun <T> background(result: MethodChannel.Result, fast: Boolean = false, block: () -> T) {
+        (if (fast) fastPool else pool).execute {
             try {
                 val v = block()
                 ui.post { result.success(v) }
@@ -471,6 +474,8 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         cookieOption(req)
         req.addOption("-J")
         req.addOption("--no-warnings")
+        req.addOption("--force-ipv4")
+        req.addOption("--extractor-retries","3")
         req.addOption("--skip-download")
         req.addOption("--socket-timeout","15")
         if (!flat) req.addOption("--extractor-args","youtube:skip=translated_subs")
@@ -603,6 +608,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         else req.addOption("--no-playlist")
         req.addOption("--no-mtime")
         req.addOption("--newline")
+        req.addOption("--force-ipv4")
         req.addOption("--retries", "10")
         req.addOption("--fragment-retries", "10")
         req.addOption("--socket-timeout", "20")
@@ -1043,17 +1049,12 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     fun fastSearch(query:String):String {
         val client=JSONObject().put("clientName","WEB").put("clientVersion","2.20250101.01.00").put("hl","ar").put("gl","EG")
         val body=JSONObject().put("query",query).put("context",JSONObject().put("client",client))
-        val conn=(java.net.URL("https://www.youtube.com/youtubei/v1/search?prettyPrint=false").openConnection() as java.net.HttpURLConnection).apply {
-            requestMethod="POST"; connectTimeout=6000; readTimeout=8000; doOutput=true
-            setRequestProperty("Content-Type","application/json")
-            setRequestProperty("User-Agent","Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36")
-            setRequestProperty("Accept-Language","ar,en;q=0.8")
-            setRequestProperty("Origin","https://www.youtube.com")
-        }
-        try {
-            conn.outputStream.use { it.write(body.toString().toByteArray()) }
-            check(conn.responseCode==200) { "HTTP "+conn.responseCode }
-            val root=JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
+        val reply=Net.postJson("https://www.youtube.com/youtubei/v1/search?prettyPrint=false",body.toString(),mapOf(
+            "User-Agent" to "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
+            "Accept-Language" to "ar,en;q=0.8","Origin" to "https://www.youtube.com"),9000)
+        check(reply.code==200) { "HTTP "+reply.code }
+        run {
+            val root=JSONObject(reply.body)
             val sections=root.getJSONObject("contents").getJSONObject("twoColumnSearchResultsRenderer")
                 .getJSONObject("primaryContents").getJSONObject("sectionListRenderer").getJSONArray("contents")
             val out=JSONArray()
@@ -1063,7 +1064,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
             }
             check(out.length()>0) { "empty" }
             return out.toString()
-        } finally { conn.disconnect() }
+        }
     }
 
     // ------------------------------------------------------------------ WhatsApp statuses

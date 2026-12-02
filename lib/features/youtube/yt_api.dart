@@ -111,7 +111,13 @@ class YtPage {
   static const empty = YtPage([], [], null);
 
   /// Reads the JSON the native feed returns (`items` + `continuation`); adult results are dropped here.
-  factory YtPage.parse(String raw) => YtPage._fromJson(jsonDecode(raw) as Map);
+  factory YtPage.parse(String raw) {
+    final page = YtPage._fromJson(jsonDecode(raw) as Map);
+    // the first results are looked up in the background, so tapping one starts playing at once
+    final firsts = [for (final v in page.videos.take(4)) v.url];
+    if (firsts.isNotEmpty) Engine.prefetch(firsts).ignore();
+    return page;
+  }
 
   factory YtPage._fromJson(Map j) {
     final videos = <YtVideo>[];

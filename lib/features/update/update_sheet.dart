@@ -18,7 +18,7 @@ Future<void> showUpdateSheet(BuildContext context, UpdateInfo info) {
   );
 }
 
-enum _Phase { idle, downloading, installing, confirm, needPermission, failed }
+enum _Phase { idle, downloading, ready, installing, confirm, needPermission, failed }
 
 class _UpdateSheet extends StatefulWidget {
   final UpdateInfo info;
@@ -36,6 +36,10 @@ class _UpdateSheetState extends State<_UpdateSheet> with WidgetsBindingObserver 
   bool _installAsked = false;
   bool _fallbackTried = false;
 
+  /// Set once the person left the app while the update was coming down: it then waits for a tap instead of
+  /// restarting the app under them.
+  bool _away = false;
+
   @override
   void initState() {
     super.initState();
@@ -52,6 +56,7 @@ class _UpdateSheetState extends State<_UpdateSheet> with WidgetsBindingObserver 
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState s) {
+    if (s != AppLifecycleState.resumed) _away = true;
     // back from the "install unknown apps" settings page: try again
     if (s == AppLifecycleState.resumed && _phase == _Phase.needPermission) _install();
   }
@@ -65,8 +70,8 @@ class _UpdateSheetState extends State<_UpdateSheet> with WidgetsBindingObserver 
         setState(() => _phase = _Phase.downloading);
         _poll();
       } else if (st.state == 'ready') {
-        setState(() => _phase = _Phase.installing);
-        _install();
+        // downloaded earlier: never install behind the person's back, wait for the button
+        setState(() => _phase = _Phase.ready);
       } else if (st.state == 'installing' || st.state == 'stalled' || st.state == 'confirm') {
         _installAsked = true;
         setState(() => _phase = st.state == 'confirm' ? _Phase.confirm : _Phase.installing);
@@ -82,6 +87,7 @@ class _UpdateSheetState extends State<_UpdateSheet> with WidgetsBindingObserver 
       _progress = null;
       _installAsked = false;
       _fallbackTried = false;
+      _away = false;
     });
     try {
       await UpdateService.start(widget.info);
@@ -115,8 +121,13 @@ class _UpdateSheetState extends State<_UpdateSheet> with WidgetsBindingObserver 
         break;
       case 'ready':
         if (!_installAsked) {
-          setState(() => _phase = _Phase.installing);
-          _install();
+          if (_away) {
+            _timer?.cancel();
+            setState(() => _phase = _Phase.ready);
+          } else {
+            setState(() => _phase = _Phase.installing);
+            _install();
+          }
         } else if (st.error != null && _phase == _Phase.installing) {
           // the person cancelled the system install screen
           _timer?.cancel();
@@ -268,6 +279,8 @@ class _UpdateSheetState extends State<_UpdateSheet> with WidgetsBindingObserver 
           const SizedBox(height: Sp.sm),
           Text('جارٍ التنزيل… $pct  $bytes', style: context.tt.bodySmall?.copyWith(color: vk.textSecondary)),
         ]);
+      case _Phase.ready:
+        return Text('التحديث نزل وجاهز. هيتثبت لما تضغط «ثبّت الآن»، مش هيتثبت لوحده ومش هتتغير الشاشة اللي إنت فيها.', style: context.tt.bodySmall?.copyWith(color: vk.textSecondary, height: 1.6));
       case _Phase.installing:
         return Row(children: [
           const SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2)),
@@ -301,6 +314,16 @@ class _UpdateSheetState extends State<_UpdateSheet> with WidgetsBindingObserver 
         ]);
       case _Phase.downloading:
         return VkButton(label: 'إلغاء التنزيل', mode: VkButtonMode.secondary, onPressed: _cancel);
+      case _Phase.ready:
+        return Row(children: [
+          Expanded(child: VkButton(label: 'لاحقًا', mode: VkButtonMode.secondary, onPressed: () => Navigator.pop(context))),
+          const SizedBox(width: Sp.sm),
+          Expanded(flex: 2, child: VkButton(label: 'ثبّت الآن', icon: VI.system_update_rounded, onPressed: () {
+            _away = false;
+            setState(() => _phase = _Phase.installing);
+            _install();
+          })),
+        ]);
       case _Phase.installing:
         return VkButton(label: 'إغلاق (التثبيت مكمّل)', mode: VkButtonMode.secondary, onPressed: () => Navigator.pop(context));
       case _Phase.confirm:

@@ -168,7 +168,7 @@ class MainActivity : FlutterActivity() {
                         call.argument<Number>("start")?.toLong() ?: -1L)
                     result.success(null)
                 }
-                "streamInfo" -> runtime.background(result) { runtime.streamInfo(call.argument<String>("url")!!,call.argument<Boolean>("saver")==true) }
+                "streamInfo" -> runtime.background(result, true) { runtime.streamInfo(call.argument<String>("url")!!,call.argument<Boolean>("saver")==true) }
                 "scheduleList" -> result.success(Scheduler.list(this))
                 "scheduleAdd" -> {
                     val ids=call.argument<List<String>>("ids")!!
@@ -260,9 +260,9 @@ class MainActivity : FlutterActivity() {
                         startActivityForResult(pick,if(folder)5701 else 5702)
                     }
                 }
-                "ytFeed" -> runtime.background(result) { YoutubeFeed.fetch(this, call.argument<String>("kind") ?: "home", call.argument<String>("query"), call.argument<String>("continuation")) }
-                "ytRaw" -> runtime.background(result) { YoutubeChannelNative.post(this, call.argument<String>("endpoint") ?: "browse", call.argument<String>("body") ?: "{}", call.argument<Boolean>("auth") == true) }
-                "ytPlayer" -> runtime.background(result) { YoutubeChannelNative.playerStream(this, call.argument<String>("id") ?: "") }
+                "ytFeed" -> runtime.background(result, true) { YoutubeFeed.fetch(this, call.argument<String>("kind") ?: "home", call.argument<String>("query"), call.argument<String>("continuation")) }
+                "ytRaw" -> runtime.background(result, true) { YoutubeChannelNative.post(this, call.argument<String>("endpoint") ?: "browse", call.argument<String>("body") ?: "{}", call.argument<Boolean>("auth") == true) }
+                "ytPlayer" -> runtime.background(result, true) { YoutubeChannelNative.playerStream(this, call.argument<String>("id") ?: "") }
                 "ytOpenLink" -> {
                     try {
                         startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(call.argument<String>("url") ?: "")).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
@@ -272,12 +272,12 @@ class MainActivity : FlutterActivity() {
                 "ytSaveCookies" -> result.success(YoutubeFeed.saveCookies(this))
                 "ytSignedIn" -> result.success(YoutubeFeed.signedIn(this))
                 "ytSignOut" -> { YoutubeFeed.signOut(this); result.success(null) }
-                "fastSearch" -> runtime.background(result) { runtime.fastSearch(call.argument<String>("query")!!) }
+                "fastSearch" -> runtime.background(result, true) { runtime.fastSearch(call.argument<String>("query")!!) }
                 "retitle" -> { runtime.retitle(call.argument<String>("id")!!,call.argument<String>("title") ?: "",call.argument<String>("thumbnail")); result.success(null) }
                 "statusInfo" -> result.success(runtime.statusInfo(call.argument<Boolean>("business")==true))
                 "statusReset" -> { runtime.statusReset(call.argument<Boolean>("business")==true); result.success(null) }
-                "statusList" -> runtime.background(result) { runtime.statusList(call.argument<Boolean>("business")==true) }
-                "statusThumb" -> runtime.background(result) { runtime.statusThumb(call.argument<String>("uri")!!,call.argument<Boolean>("video")==true) }
+                "statusList" -> runtime.background(result, true) { runtime.statusList(call.argument<Boolean>("business")==true) }
+                "statusThumb" -> runtime.background(result, true) { runtime.statusThumb(call.argument<String>("uri")!!,call.argument<Boolean>("video")==true) }
                 "statusBytes" -> runtime.background(result) { runtime.statusBytes(call.argument<String>("uri")!!) }
                 "statusSave" -> runtime.background(result) { runtime.statusSave(call.argument<String>("uri")!!,call.argument<String>("name") ?: "status",call.argument<String>("mime") ?: "image/jpeg") }
                 "statusPick" -> {

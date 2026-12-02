@@ -94,7 +94,7 @@ class PlaybackService: MediaSessionService() {
         super.onCreate()
         // No fixed User-Agent on the factory: the resolver below sends the one that matches each stream link
         // (a link resolved by the Android/iOS client is refused when fetched with a desktop identity).
-        val http=DefaultHttpDataSource.Factory().setAllowCrossProtocolRedirects(true).setConnectTimeoutMs(10000).setReadTimeoutMs(15000)
+        val http=androidx.media3.datasource.okhttp.OkHttpDataSource.Factory(Net.stream)
         val resolver=ResolvingDataSource.Resolver { spec:DataSpec ->
             val scheme=spec.uri.scheme
             if(scheme=="http" || scheme=="https") spec.withAdditionalHeaders(StreamResolver.headersFor(spec.uri.toString())) else spec

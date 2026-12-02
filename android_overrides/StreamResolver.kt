@@ -7,8 +7,6 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import org.json.JSONArray
 import org.json.JSONObject
-import java.net.HttpURLConnection
-import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
 
@@ -103,19 +101,12 @@ object StreamResolver {
         c.extra(client)
         val body = JSONObject().put("videoId", id).put("contentCheckOk", true).put("racyCheckOk", true)
             .put("context", JSONObject().put("client", client))
-        val conn = (URL(ENDPOINT).openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"; connectTimeout = 6000; readTimeout = 9000; doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("User-Agent", c.ua)
-            setRequestProperty("Origin", "https://www.youtube.com")
-            setRequestProperty("X-Youtube-Client-Name", c.id)
-            setRequestProperty("X-Youtube-Client-Version", c.version)
-        }
-        val text = try {
-            conn.outputStream.use { it.write(body.toString().toByteArray()) }
-            check(conn.responseCode == 200) { "HTTP ${conn.responseCode}" }
-            conn.inputStream.bufferedReader().use { it.readText() }
-        } finally { conn.disconnect() }
+        val reply = Net.postJson(ENDPOINT, body.toString(), mapOf(
+            "User-Agent" to c.ua, "Origin" to "https://www.youtube.com",
+            "X-Youtube-Client-Name" to c.id, "X-Youtube-Client-Version" to c.version,
+        ), 9000)
+        check(reply.code == 200) { "HTTP ${reply.code}" }
+        val text = reply.body
         val root = JSONObject(text)
         val status = root.optJSONObject("playabilityStatus")?.optString("status")
         check(status == "OK") { "playability $status" }
@@ -156,41 +147,50 @@ object StreamResolver {
         )
     }
 
-    /** True when [url] answers a one-byte range request (googlevideo refuses links that do not suit the client). */
-    private fun reachable(url: String, ua: String): Boolean {
-        val conn = try { URL(url).openConnection() as HttpURLConnection } catch (_: Throwable) { return false }
-        return try {
-            conn.connectTimeout = 4000; conn.readTimeout = 4000
-            conn.setRequestProperty("User-Agent", ua)
-            conn.setRequestProperty("Range", "bytes=0-1")
-            conn.responseCode in 200..206
-        } catch (_: Throwable) { false } finally { conn.disconnect() }
+    private val race = Executors.newCachedThreadPool()
+
+    private fun attempt(id: String, c: Client, pick: ((Resolved) -> Fmt?)?): Resolved {
+        val r = fetch(id, c)
+        if (pick != null) {
+            val f = pick(r) ?: throw IllegalStateException("no suitable stream")
+            if (!Net.reachable(f.url, c.ua)) throw IllegalStateException("link refused")
+        }
+        return r
     }
 
     /**
      * Resolves [id] (cached). [force] ignores the cache; clients named in [skip] are not tried
      * (used after a client's link was refused). [pick] says which format the caller will play: a client is only
-     * accepted when it offers one and that link really answers, otherwise the next client is asked
-     * (the VR client has no muxed audio+video stream, for example).
+     * accepted when it offers one and that link really answers (the VR client has no muxed audio+video stream,
+     * for example). With a [pick] every client is asked at once and the first good answer wins, so one slow or
+     * refused client costs nothing; without it they are asked in order (the VR one has the richest format list).
      */
     fun resolve(id: String, force: Boolean = false, skip: Set<String> = emptySet(), pick: ((Resolved) -> Fmt?)? = null): Resolved {
         if (!force) cache[id]?.let {
             if (it.expiresAt > System.currentTimeMillis() && it.client !in skip && (pick == null || pick(it) != null)) return it
         }
+        val clients = CLIENTS.filter { it.name !in skip }
         var last: Throwable? = null
-        for (c in CLIENTS) {
-            if (c.name in skip) continue
-            try {
-                val r = fetch(id, c)
-                if (pick != null) {
-                    val f = pick(r) ?: throw IllegalStateException("no suitable stream")
-                    if (!reachable(f.url, c.ua)) throw IllegalStateException("link refused")
-                }
-                cache[id] = r
-                return r
-            } catch (e: Throwable) {
-                last = e
+        if (pick == null) {
+            for (c in clients) {
+                try {
+                    val r = attempt(id, c, null)
+                    cache[id] = r
+                    return r
+                } catch (e: Throwable) { last = e }
             }
+        } else {
+            val done = java.util.concurrent.ExecutorCompletionService<Resolved>(race)
+            val futures = clients.map { c -> done.submit<Resolved> { attempt(id, c, pick) } }
+            try {
+                repeat(clients.size) {
+                    try {
+                        val r = done.take().get()
+                        cache[id] = r
+                        return r
+                    } catch (e: java.util.concurrent.ExecutionException) { last = e.cause }
+                }
+            } finally { futures.forEach { it.cancel(true) } }
         }
         throw IllegalStateException(last?.message ?: "no stream")
     }
@@ -203,7 +203,7 @@ object StreamResolver {
             val cached = cache[id]
             if (cached != null && cached.expiresAt > System.currentTimeMillis()) continue
             if (inflight.putIfAbsent(id, true) != null) continue
-            pool.execute { try { resolve(id) } catch (_: Throwable) { } finally { inflight.remove(id) } }
+            pool.execute { try { resolve(id, false, emptySet()) { pickMuxed(it, 0) } } catch (_: Throwable) { } finally { inflight.remove(id) } }
         }
     }
 

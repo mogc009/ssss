@@ -61,36 +61,28 @@ object YoutubeFeed {
     private fun call(ctx: Context, endpoint: String, body: JSONObject, auth: Boolean): JSONObject {
         val client = JSONObject().put("clientName", "WEB").put("clientVersion", "2.20250101.01.00").put("hl", "ar").put("gl", "EG")
         body.put("context", JSONObject().put("client", client))
-        val conn = (URL("$ORIGIN/youtubei/v1/$endpoint?prettyPrint=false").openConnection() as HttpURLConnection).apply {
-            requestMethod = "POST"; connectTimeout = 8000; readTimeout = 12000; doOutput = true
-            setRequestProperty("Content-Type", "application/json")
-            setRequestProperty("User-Agent", UA)
-            setRequestProperty("Accept-Language", "ar,en;q=0.8")
-            setRequestProperty("Origin", ORIGIN)
-            setRequestProperty("X-Youtube-Client-Name", "1")
-            setRequestProperty("X-Youtube-Client-Version", "2.20250101.01.00")
-            if (auth) {
-                val cookies = prefs(ctx).getString("cookies", null)
-                if (!cookies.isNullOrEmpty()) {
-                    setRequestProperty("Cookie", cookies)
-                    sapisidHash(cookies)?.let {
-                        setRequestProperty("Authorization", it)
-                        setRequestProperty("X-Origin", ORIGIN)
-                        setRequestProperty("X-Goog-AuthUser", "0")
-                    }
+        val h = LinkedHashMap<String, String>()
+        h["User-Agent"] = UA
+        h["Accept-Language"] = "ar,en;q=0.8"
+        h["Origin"] = ORIGIN
+        h["X-Youtube-Client-Name"] = "1"
+        h["X-Youtube-Client-Version"] = "2.20250101.01.00"
+        if (auth) {
+            val cookies = prefs(ctx).getString("cookies", null)
+            if (!cookies.isNullOrEmpty()) {
+                h["Cookie"] = cookies
+                sapisidHash(cookies)?.let {
+                    h["Authorization"] = it
+                    h["X-Origin"] = ORIGIN
+                    h["X-Goog-AuthUser"] = "0"
                 }
             }
         }
-        try {
-            conn.outputStream.use { it.write(body.toString().toByteArray()) }
-            val code = conn.responseCode
-            // an expired session answers 401/403 (or bounces to a login page): the app asks for a new sign-in
-            if (auth && (code == 401 || code == 403)) throw IllegalStateException("AUTH " + code)
-            check(code == 200) { "HTTP " + code }
-            return JSONObject(conn.inputStream.bufferedReader().use { it.readText() })
-        } finally {
-            conn.disconnect()
-        }
+        val r = Net.postJson("$ORIGIN/youtubei/v1/$endpoint?prettyPrint=false", body.toString(), h, 12000)
+        // an expired session answers 401/403 (or bounces to a login page): the app asks for a new sign-in
+        if (auth && (r.code == 401 || r.code == 403)) throw IllegalStateException("AUTH " + r.code)
+        check(r.code == 200) { "HTTP " + r.code }
+        return JSONObject(r.body)
     }
 
     // ------------------------------------------------------------------ parsing (defensive)

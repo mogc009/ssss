@@ -59,6 +59,11 @@ FailKind failKind(String? raw) {
     return FailKind.login;
   }
   if (l.contains('unable to resolve host') ||
+      l.contains('no address associated') ||
+      l.contains('errno 7') ||
+      l.contains('unknownhostexception') ||
+      l.contains('name or service not known') ||
+      l.contains('name resolution') ||
       l.contains('network is unreachable') ||
       l.contains('failed to resolve') ||
       l.contains('timed out') ||
@@ -92,6 +97,7 @@ String friendlyError(Object e) {
     case FailKind.other:
       break;
   }
+  if (l.contains('unviewable')) return 'القائمة دي (ميكس يوتيوب) مش بتتفتح كقائمة. افتح أي فيديو منها';
   if (l.contains('unsupported url')) return 'الرابط ده مش شغال معانا أو مفيهوش فيديو';
   if (l.contains('http error 404') || l.contains('does not exist')) return 'الرابط ده مش موجود (اتمسح أو اتكتب غلط)';
   if (l.contains('drm')) return 'المحتوى ده محمي ومينفعش يتحمل';

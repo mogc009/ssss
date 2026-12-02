@@ -189,6 +189,9 @@ object Updater {
     /** The person already pressed «تحديث»: start the install as soon as the APK is verified, with no second tap. */
     private fun autoStart(ctx: Context) {
         if (!autoInstall) return
+        // The app must never replace itself while the person is elsewhere: away from the app the update only waits (the
+        // notification says it is ready) and installs when they come back and press the button.
+        if (!foreground) return
         val app = ctx.applicationContext
         Thread {
             try {
