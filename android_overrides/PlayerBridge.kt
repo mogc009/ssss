@@ -208,7 +208,7 @@ object PlayerBridge {
         })
         val item = MediaItem.Builder().setMediaId(page).setUri(stream).setMediaMetadata(meta.build()).build()
         val saved = appContext?.getSharedPreferences("playback", Context.MODE_PRIVATE)?.getLong(page, 0) ?: 0L
-        c.setMediaItem(item, saved)
+        c.setMediaItem(item, call.argument<Number>("start")?.toLong() ?: saved)
         c.prepare()
         c.play()
     }

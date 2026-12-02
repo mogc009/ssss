@@ -1,4 +1,5 @@
 import 'dart:async';
+import '../../core/player/watch_player.dart';
 import '../../core/widgets/preparation_progress.dart';
 import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
@@ -185,7 +186,9 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
     VideoPlayerController? pending;
     if (mounted) setState(() {});
     try {
-      final stream = await lookup.resolve(_items[i].url, 480, fallback: slot.refresh);
+      final height = await WatchPlayer.channel.invokeMethod<int>('preferred') ?? 0;
+      if (!current()) return;
+      final stream = await lookup.resolve(_items[i].url, height == 0 ? 480 : height, fallback: slot.refresh);
       if (!current()) return;
       final c = VideoPlayerController.networkUrl(Uri.parse(stream.url), httpHeaders: stream.headers);
       setState(() => slot.opening = true);

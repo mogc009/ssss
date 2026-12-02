@@ -338,7 +338,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     private fun transient(message:String):Boolean {
         val l=message.lowercase()
         return listOf("timed out","connection reset","connection aborted","connection abort","unable to resolve host","failed to resolve",
-            "temporary failure","network is unreachable","remote end closed","incompleteread","http error 5","read error").any { it in l }
+            "temporary failure","network is unreachable","remote end closed","incompleteread","http error 5","read error","no address associated","unknownhostexception","network is unreachable").any { it in l }
     }
     /** Returns true when the failure was turned into a delayed automatic retry. */
     private fun scheduleRetry(row:JSONObject,message:String):Boolean {
@@ -669,6 +669,8 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         }
         if(itemIndex>0) { req.addOption("--yes-playlist"); req.addOption("--playlist-items",itemIndex.toString()) }
         else req.addOption("--no-playlist")
+        req.addOption("--continue")
+        req.addOption("--part")
         req.addOption("--no-mtime")
         req.addOption("--newline")
         req.addOption("--force-ipv4")
@@ -770,7 +772,18 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
                             cached.delete() // expired media links: analyse again below
                         }
                     }
-                    if(!finished) { check(!stopped.contains(id)); runEngine(id,process,buildRequest(id,job,dir,null)) }
+                    if(!finished) {
+                        check(!stopped.contains(id))
+                        try { runEngine(id,process,buildRequest(id,job,dir,null)) }
+                        catch(e:Exception) {
+                            val message = describe(e).lowercase()
+                            if (stopped.contains(id) || StreamResolver.videoId(url) == null ||
+                                listOf("http error 403","http error 410","url has expired").none { it in message }) throw e
+                            // Keep this job's .part and fragment state, refresh signed media URLs from the page.
+                            infoFile(url).delete()
+                            runEngine(id,process,buildRequest(id,job,dir,null))
+                        }
+                    }
                     Unit
                 }
                 val out = dir.listFiles()

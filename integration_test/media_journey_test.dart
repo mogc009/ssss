@@ -1,0 +1,76 @@
+import 'dart:convert';
+import 'dart:io';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:integration_test/integration_test.dart';
+import 'package:video_player/video_player.dart';
+import 'package:vidora/core/player/watch_player.dart';
+import 'package:vidora/core/theme/vk_tokens.dart';
+import 'package:vidora/features/youtube/yt_api.dart';
+import 'package:vidora/features/youtube/yt_shorts_screen.dart';
+
+void main() {
+  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  const engine = MethodChannel('vidora/engine');
+  testWidgets('first frame, quality switch, audio mode, ten Shorts, converted audio', (tester) async {
+    final dir = await Directory.systemTemp.createTemp('media-journey');
+    addTearDown(() => dir.delete(recursive: true));
+    Future<File> fixture(String name, String value) =>
+        File('${dir.path}/$name.mp4').writeAsBytes(base64Decode(value));
+    final low = await fixture('low', const String.fromEnvironment('LOW'));
+    final high = await fixture('high', const String.fromEnvironment('HIGH'));
+    Future<void> until(bool Function() check) async {
+      final clock = Stopwatch()..start();
+      while (!check() && clock.elapsed < const Duration(seconds: 20)) {
+        await tester.pump(const Duration(milliseconds: 100));
+      }
+      expect(check(), isTrue);
+    }
+
+    final player = WatchPlayer();
+    final clock = Stopwatch()..start();
+    await player.open(low.uri.toString(), {});
+    await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: Texture(textureId: player.texture!)));
+    await player.play();
+    await until(() => player.firstFrame && player.value.position > Duration.zero);
+    debugPrint('Media journey first frame observed in ${clock.elapsedMilliseconds} ms');
+    final pos = player.value.position;
+    await player.open(high.uri.toString(), {}, start: pos);
+    await until(() => player.firstFrame && player.value.size.height == 180 && player.value.position >= pos);
+    await player.audio(true);
+    final start = player.value.position;
+    await until(() => player.value.position > start);
+    await player.audio(false);
+    player.dispose();
+
+    final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+    messenger.setMockMethodCallHandler(engine, (call) async {
+      if (call.method == 'playbackLookup') return {'stream': low.uri.toString()};
+      return null;
+    });
+    addTearDown(() => messenger.setMockMethodCallHandler(engine, null));
+    final items = List.generate(13, (i) => YtVideo('video${i.toString().padLeft(6, '0')}', 'Short $i', 'Channel', '', '', '', 4, 'https://example.invalid/cover', isShort: true));
+    await tester.pumpWidget(MaterialApp(theme: ThemeData(extensions: const [VkTokens.dark]),
+        home: YtShortsScreen(initial: items)));
+    for (var i = 0; i < 10; i++) {
+      if (i > 0) {
+        await tester.fling(find.byType(PageView), const Offset(0,-450), 1400);
+        await tester.pump(const Duration(milliseconds: 600));
+      }
+      await until(() => find.text('Short $i').hitTestable().evaluate().isNotEmpty &&
+          tester.widgetList<VideoPlayer>(find.byType(VideoPlayer)).any((w) => w.controller.value.isPlaying));
+    }
+    await tester.pumpWidget(const SizedBox());
+    await tester.pump(const Duration(milliseconds: 300));
+    messenger.setMockMethodCallHandler(engine, null);
+    final out = await engine.invokeMapMethod<String,dynamic>('mediaConvert', {
+      'op':'start','job':'journey','uri':low.path,'mode':'audio','fmt':'m4a','name':'journey-audio','durationMs':4000,
+    });
+    final audio = WatchPlayer();
+    await audio.open(out!['path'] as String, {});
+    await audio.play();
+    await until(() => audio.value.position.inMilliseconds > 100);
+    audio.dispose();
+  }, timeout: const Timeout(Duration(minutes: 5)));
+}

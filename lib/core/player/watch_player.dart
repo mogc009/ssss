@@ -1,0 +1,65 @@
+import 'dart:async';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:video_player/video_player.dart' show VideoPlayerValue;
+
+class WatchPlayer extends ValueNotifier<VideoPlayerValue> {
+  static const channel = MethodChannel('ibetoo/watch');
+  WatchPlayer() : super(VideoPlayerValue(duration: Duration.zero));
+  int? texture;
+  bool firstFrame = false;
+  bool _closed = false;
+  Timer? _timer;
+  bool _reading = false;
+
+  Future<void> open(String url, Map<String, String> headers, {String audio = '', Duration? start}) async {
+    final id = texture ?? await channel.invokeMethod<int>('create');
+    if (id == null) throw StateError('تعذر إنشاء المشغّل');
+    if (_closed) {
+      await channel.invokeMethod<void>('dispose', {'id': id});
+      throw StateError('تم إغلاق المشغّل');
+    }
+    texture = id;
+    await channel.invokeMethod<void>('source', {'id': id, 'url': url, 'audio': audio, 'headers': headers, 'position': start?.inMilliseconds ?? 0});
+    final clock = Stopwatch()..start();
+    while (!_closed && clock.elapsed < const Duration(seconds: 12)) {
+      await _read();
+      if (value.isInitialized) break;
+      await Future<void>.delayed(const Duration(milliseconds: 100));
+    }
+    if (_closed || !value.isInitialized) throw TimeoutException('فتح المشغّل');
+    _timer ??= Timer.periodic(const Duration(milliseconds: 250), (_) async {
+      if (_closed || _reading) return;
+      try { await _read(); } catch (e) {
+        if (!_closed) value = value.copyWith(errorDescription: e.toString());
+        _timer?.cancel();
+      }
+    });
+  }
+
+  Future<void> _read() async {
+    _reading = true;
+    try {
+      final s = await channel.invokeMapMethod<String, dynamic>('state', {'id': texture});
+      if (_closed || s == null) return;
+      firstFrame = s['frame'] == true;
+      value = VideoPlayerValue(duration: Duration(milliseconds: s['duration'] as int),
+          position: Duration(milliseconds: s['position'] as int), isPlaying: s['playing'] == true,
+          size: Size((s['width'] as int).toDouble(), (s['height'] as int).toDouble()),
+          isInitialized: s['ready'] == true || value.isInitialized, isBuffering: s['buffering'] == true);
+    } finally { _reading = false; }
+  }
+
+  Future<void> play() => channel.invokeMethod('play', {'id': texture});
+  Future<void> pause() => channel.invokeMethod('pause', {'id': texture});
+  Future<void> seekTo(Duration t) => channel.invokeMethod('seek', {'id': texture, 'position': t.inMilliseconds});
+  Future<void> audio(bool on) => channel.invokeMethod('audio', {'id': texture, 'enabled': on});
+
+  @override
+  void dispose() {
+    _closed = true;
+    _timer?.cancel();
+    if (texture != null) unawaited(channel.invokeMethod<void>('dispose', {'id': texture}));
+    super.dispose();
+  }
+}

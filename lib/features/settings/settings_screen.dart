@@ -2,6 +2,7 @@ import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'engine_check_sheet.dart';
+import '../../core/player/watch_player.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
 import '../../core/settings/settings_provider.dart';
@@ -26,6 +27,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
 class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBindingObserver {
   bool _updating = false;
   bool _testing = false;
+  Map<String,int> _watch = {};
   bool _appUpdating = false;
   Map<dynamic, dynamic> _opts = {};
   Map<String, bool> _perms = {};
@@ -90,6 +92,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
   Future<void> _loadOpts() async {
     try {
       final r = await NativeOptions.load();
+      final watch = await WatchPlayer.channel.invokeMapMethod<String,int>('preferences');
+      if (mounted) _watch = watch ?? {};
       if (mounted) setState(() => _opts = r);
     } catch (_) {}
   }
@@ -217,6 +221,19 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
       ),
       Expanded(
         child: ListView(padding: const EdgeInsets.only(top: Sp.md, bottom: Sp.xl), children: [
+          VkGroup(header: 'جودة المشاهدة', children: [
+            for (final network in ['wifi', 'mobile'])
+              VkCell(leading: _icon(network == 'wifi' ? VI.wifi_rounded : VI.signal_cellular_alt_rounded),
+                title: network == 'wifi' ? 'على الواي فاي' : 'على الباقة',
+                subtitle: (_watch[network] ?? 0) == 0 ? 'تلقائي' : '${_watch[network]}p',
+                trailing: _chev(), onTap: () async {
+                  final choice = await _pick('جودة المشاهدة', {'0': 'تلقائي', for (final h in [144,240,360,480,720,1080,1440,2160]) '$h': '${h}p'}, '${_watch[network] ?? 0}');
+                  if (choice == null) return;
+                  final height = int.parse(choice);
+                  await WatchPlayer.channel.invokeMethod<void>('save', {'network': network, 'height': height});
+                  if (mounted) setState(() => _watch[network] = height);
+                }),
+          ]),
           VkGroup(header: 'التحميل', children: [
             VkCell(
               leading: _icon(VI.high_quality_rounded),

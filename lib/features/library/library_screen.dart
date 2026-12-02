@@ -2,6 +2,11 @@ import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/player/play.dart';
+import '../../core/player/listen_history.dart';
+import '../../core/player/watch_history.dart';
+import '../player/listen.dart';
+import '../youtube/yt_api.dart';
+import '../youtube/yt_watch_screen.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../collections/collections_screen.dart';
@@ -63,6 +68,41 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
         if (x.audio == d.audio) {'uri': x.path!, 'title': x.title},
     ];
     return playMedia(uri: d.path!, audio: d.audio, queue: queue);
+  }
+
+  Future<void> _continue(List<DownloadItem> files) async {
+    final w = await WatchHistory.read();
+    await ListenHistory.init();
+    if (!mounted) return;
+    final listens = ListenHistory.items.value;
+    final conversions = files.where((d) => d.status == DlStatus.done && d.path != null &&
+        (d.label == 'تحويل' || d.label == 'ضغط')).toList()..sort((a,b) => b.createdAt.compareTo(a.createdAt));
+    await showModalBottomSheet<void>(context: context, showDragHandle: true, builder: (sheet) => SafeArea(
+      child: ListView(shrinkWrap: true, children: [
+        const ListTile(title: Text('كمّل من مكانك')),
+        if (w != null && w['id'] is String) ListTile(leading: const Icon(Icons.ondemand_video),
+          title: Text(w['title']?.toString() ?? ''), subtitle: const Text('آخر فيديو'),
+          onTap: () {
+            Navigator.pop(sheet);
+            final video = YtVideo(w['id'] as String, w['title']?.toString() ?? '', '', '', '', '', 0, '');
+            Navigator.push(context, MaterialPageRoute(builder: (_) => YtWatchScreen(video: video, start: Duration(milliseconds: w['ms'] as int? ?? 0))));
+          }),
+        if (listens.isNotEmpty) ListTile(leading: const Icon(Icons.headphones), title: Text(listens.first.title),
+          subtitle: const Text('آخر استماع'), onTap: () async {
+            Navigator.pop(sheet);
+            try {
+              final entry = listens.first;
+              final info = await startListening(entry.url, startMs: entry.positionMs);
+              if (info != null) await showMusicPlayerWhenReady(entry.url);
+            } catch (_) {
+              if (mounted) ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذّر استكمال الصوت')));
+            }
+          }),
+        for (final d in conversions.take(5)) ListTile(leading: Icon(d.audio ? Icons.audiotrack : Icons.movie),
+          title: Text(d.title), subtitle: const Text('ملف محوّل'), onTap: () { Navigator.pop(sheet); _play(d, [d]); }),
+        if (w == null && listens.isEmpty && conversions.isEmpty) const ListTile(subtitle: Text('الفيديوهات والصوت والتحويلات الأخيرة هتظهر هنا')),
+      ]),
+    ));
   }
 
   void _toggle(String id) => setState(() => _sel.contains(id) ? _sel.remove(id) : _sel.add(id));
@@ -247,6 +287,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       SizedBox(
         height: 52,
         child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: Sp.lg, vertical: Sp.sm), children: [
+          VkChip(label: 'كمّل من مكانك', icon: VI.play_circle_fill_rounded, onTap: () => _continue(all)),
+          const SizedBox(width: Sp.sm),
           VkChip(label: 'ملفات الجهاز', icon: VI.smartphone_rounded, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const MediaManagerScreen()))),
           const SizedBox(width: Sp.sm),
           VkChip(label: 'مجموعاتي', icon: VI.video_library_rounded, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const CollectionsScreen()))),

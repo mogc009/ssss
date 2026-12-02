@@ -15,7 +15,7 @@ const _engine = MethodChannel('vidora/engine');
 /// Looks up the audio stream of [url], starts it in the music player service and remembers it in the listening
 /// history. [stillWanted] is asked after the (slow) lookup: when it says no, nothing is started.
 /// Returns the stream info with the cleaned address under `page` (the id the player reports), or null when cancelled.
-Future<Map<String, dynamic>?> startListening(String url, {bool saver = false, bool Function()? stillWanted}) async {
+Future<Map<String, dynamic>?> startListening(String url, {bool saver = false, int startMs = 0, bool Function()? stillWanted}) async {
   final clean = cleanMediaUrl(url);
   if (isYoutubeBrowsePage(clean)) {
     throw Exception('ده مش فيديو واحد (صفحة نتائج أو قناة). افتح الفيديو نفسه الأول وبعدين اختار الاستماع');
@@ -23,7 +23,7 @@ Future<Map<String, dynamic>?> startListening(String url, {bool saver = false, bo
   final info = await Engine.streamInfo(clean, saver: saver).timeout(const Duration(seconds: 90),
       onTimeout: () => throw Exception('التجهيز أخذ وقت طويل. اتأكد من النت وجرب تاني'));
   if (stillWanted != null && !stillWanted()) return null;
-  await _engine.invokeMethod('player', {'op': 'playStream', ...info, 'page': clean, 'saver': saver});
+  await _engine.invokeMethod('player', {'op': 'playStream', ...info, 'page': clean, 'saver': saver, if (startMs > 0) 'start': startMs});
   ListenHistory.record(
     url: clean,
     title: info['title']?.toString() ?? '',

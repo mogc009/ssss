@@ -91,10 +91,12 @@ class MainActivity : FlutterActivity() {
         MediaTools.onRequestPermissionsResult(requestCode,grantResults)
         DeviceMedia.onRequestPermissionsResult(requestCode,grantResults)
     }
+    private var watch: WatchPlayer? = null
     override fun cleanUpFlutterEngine(flutterEngine:FlutterEngine) {
         runtime.sink=null
         WebHooks.sink=null
         share?.setMethodCallHandler(null)
+        watch?.close(); watch = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
     private var share:MethodChannel?=null
@@ -102,6 +104,7 @@ class MainActivity : FlutterActivity() {
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         PlayerBridge.connect(this)
         super.configureFlutterEngine(flutterEngine)
+        watch = WatchPlayer(this, flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         SecurityTools.register(this,messenger)
         WebHooks.register(messenger)

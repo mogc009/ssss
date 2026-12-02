@@ -122,6 +122,13 @@ class ListenHistory {
     await _save();
   }
 
+  static Future<void> checkpoint(String url, Duration position) async {
+    final id = ListenEntry.idOf(url);
+    if (!items.value.any((e) => e.id == id)) return;
+    items.value = [for (final e in items.value) if (e.id == id) e.copyWith(positionMs: position.inMilliseconds) else e];
+    await _save();
+  }
+
   static Future<void> remove(String id) async {
     await init();
     items.value = [for (final x in items.value) if (x.id != id) x];
