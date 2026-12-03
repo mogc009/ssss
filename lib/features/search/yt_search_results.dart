@@ -1,3 +1,4 @@
+import '../../core/engine/media_search_request.dart';
 import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../core/engine/engine.dart';
@@ -19,6 +20,7 @@ class _Tab<T> {
   bool loading = false;
   bool loaded = false;
   Object? error;
+  MediaSearchRequest? request;
 }
 
 /// Search results laid out like YouTube: chips (all / videos / playlists / shorts / channels).
@@ -29,7 +31,8 @@ class YtSearchResults extends StatefulWidget {
 
   /// The first page of the "all" search (already fetched by the search screen).
   final YtPage initial;
-  const YtSearchResults({super.key, required this.query, required this.initial});
+  final bool refreshing;
+  const YtSearchResults({super.key, required this.query, required this.initial, this.refreshing = false});
 
   @override
   State<YtSearchResults> createState() => _YtSearchResultsState();
@@ -60,7 +63,7 @@ class _YtSearchResultsState extends State<YtSearchResults> {
   final _rowLists = <YtPlaylist>[];
   final _rowShorts = <YtVideo>[];
   final _rowChannels = <YtChannel>[];
-  int _gen = 0;
+
 
   @override
   void initState() {
@@ -70,15 +73,44 @@ class _YtSearchResultsState extends State<YtSearchResults> {
     }
     _absorb(widget.initial);
     _all.loaded = true;
-    // the rows are filled in the background, in parallel, so they appear without waiting for each other
-    unawaited(_prefetch(YtSearchType.playlists));
-    unawaited(_prefetch(YtSearchType.channels));
-    unawaited(_prefetch(YtSearchType.shorts));
+    if (!widget.refreshing) _fillMissingRows();
+  }
+
+  @override
+  void didUpdateWidget(covariant YtSearchResults oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(oldWidget.initial, widget.initial)) {
+      _all.request?.cancel();
+      _all.request = null;
+      _all.loading = false;
+      _all.error = null;
+      _all.items.clear();
+      _rowLists.clear();
+      _rowShorts.clear();
+      _rowChannels.clear();
+      _absorb(widget.initial);
+      _mergeRows(_rowLists, _lists.items);
+      _mergeRows(_rowShorts, _shorts.items);
+      _mergeRows(_rowChannels, _channels.items);
+    }
+    if (oldWidget.refreshing && !widget.refreshing) _fillMissingRows();
+  }
+
+  void _fillMissingRows() {
+    // The first page can be used immediately. Fetch missing sections only after it paints.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || widget.refreshing) return;
+      if (_rowLists.isEmpty) unawaited(_loadMore(YtSearchType.playlists, prefetch: true));
+      if (_rowChannels.isEmpty) unawaited(_loadMore(YtSearchType.channels, prefetch: true));
+      if (_rowShorts.isEmpty) unawaited(_loadMore(YtSearchType.shorts, prefetch: true));
+    });
   }
 
   @override
   void dispose() {
-    _gen++;
+    for (final t in YtSearchType.values) {
+      _tabOf(t).request?.cancel();
+    }
     for (final c in _ctl.values) {
       c.dispose();
     }
@@ -102,47 +134,9 @@ class _YtSearchResultsState extends State<YtSearchResults> {
     _all.next = p.next;
   }
 
-  /// Reads the first page of a typed tab; the "all" rows take what it found.
-  Future<void> _prefetch(YtSearchType t) async {
-    final gen = _gen;
-    try {
-      final p = await YtApi.search(widget.query, type: t);
-      if (!mounted || gen != _gen) return;
-      setState(() {
-        switch (t) {
-          case YtSearchType.playlists:
-            _fill(_lists, p.playlists, p.next);
-            for (final l in p.playlists) {
-              if (!_rowLists.any((e) => e.id == l.id)) _rowLists.add(l);
-            }
-          case YtSearchType.channels:
-            _fill(_channels, p.channels, p.next);
-            for (final c in p.channels) {
-              if (!_rowChannels.any((e) => e.id == c.id)) _rowChannels.add(c);
-            }
-          case YtSearchType.shorts:
-            _fill(_shorts, p.shorts, p.next);
-            for (final v in p.shorts) {
-              if (!_rowShorts.any((e) => e.id == v.id)) _rowShorts.add(v);
-            }
-          case YtSearchType.videos:
-            _fill(_videos, p.longVideos, p.next);
-          case YtSearchType.all:
-            break;
-        }
-      });
-    } catch (_) {
-      // a failed prefetch only leaves its row out; the tab itself offers a retry when opened
-    }
-  }
-
-  void _fill<T>(_Tab<T> tab, List<T> items, String? next) {
-    tab.items
-      ..clear()
-      ..addAll(items);
-    tab.next = next;
-    tab.loaded = true;
-    tab.error = null;
+  void _mergeRows<T>(List<T> rows, List<T> items) {
+    final ids = rows.map(_key).toSet();
+    rows.addAll(items.where((item) => ids.add(_key(item))));
   }
 
   _Tab<Object?> _tabOf(YtSearchType t) {
@@ -181,45 +175,48 @@ class _YtSearchResultsState extends State<YtSearchResults> {
   }
 
   /// Reads the next page of [t] (the first page when the tab was never opened).
-  Future<void> _loadMore(YtSearchType t) async {
-    final gen = _gen;
-    final first = !_tabOf(t).loaded;
-    switch (t) {
-      case YtSearchType.all:
-        return _page(_all, gen, t, _absorb, first: false);
-      case YtSearchType.videos:
-        return _page(_videos, gen, t, (p) => _append(_videos, p.longVideos, p.next), first: first);
-      case YtSearchType.playlists:
-        return _page(_lists, gen, t, (p) => _append(_lists, p.playlists, p.next), first: first);
-      case YtSearchType.shorts:
-        return _page(_shorts, gen, t, (p) => _append(_shorts, p.shorts, p.next), first: first);
-      case YtSearchType.channels:
-        return _page(_channels, gen, t, (p) => _append(_channels, p.channels, p.next), first: first);
-    }
-  }
-
-  Future<void> _page(_Tab<Object?> tab, int gen, YtSearchType t, void Function(YtPage) apply, {required bool first}) async {
-    if (tab.loading) return;
-    if (!first && tab.next == null) return;
+  Future<void> _loadMore(YtSearchType t, {bool prefetch = false}) async {
+    final tab = _tabOf(t);
+    if (tab.request != null || (prefetch && tab.loaded)) return;
+    final next = tab.next;
+    if (tab.loaded && next == null) return;
+    final request = tab.request = MediaSearchRequest();
     setState(() {
       tab.loading = true;
       tab.error = null;
     });
     try {
-      final p = await YtApi.search(widget.query, type: t, continuation: first ? null : tab.next);
-      if (!mounted || gen != _gen) return;
+      final p = await YtApi.search(widget.query, type: t, continuation: next, request: request);
+      if (!mounted || !identical(tab.request, request)) return;
       setState(() {
-        apply(p);
+        switch (t) {
+          case YtSearchType.all:
+            _absorb(p);
+          case YtSearchType.videos:
+            _append(_videos, p.longVideos, p.next);
+          case YtSearchType.playlists:
+            _append(_lists, p.playlists, p.next);
+            if (next == null) _mergeRows(_rowLists, p.playlists);
+          case YtSearchType.shorts:
+            _append(_shorts, p.shorts, p.next);
+            if (next == null) _mergeRows(_rowShorts, p.shorts);
+          case YtSearchType.channels:
+            _append(_channels, p.channels, p.next);
+            if (next == null) _mergeRows(_rowChannels, p.channels);
+        }
         tab.loaded = true;
-        tab.loading = false;
       });
     } catch (e) {
-      if (!mounted || gen != _gen) return;
-      setState(() {
-        tab.loading = false;
-        tab.loaded = true;
-        tab.error = e;
-      });
+      if (mounted && identical(tab.request, request) && (!prefetch || t == _type)) {
+        setState(() => tab.error = e);
+      }
+    } finally {
+      if (mounted && identical(tab.request, request)) {
+        setState(() {
+          tab.request = null;
+          tab.loading = false;
+        });
+      }
     }
   }
 
@@ -420,7 +417,7 @@ class _YtSearchResultsState extends State<YtSearchResults> {
       );
 
   Widget _listBody<T>(BuildContext context, _Tab<T> tab, YtSearchType t, Widget Function(T) row, {required String emptyText}) {
-    if (!tab.loaded || (tab.loading && tab.items.isEmpty)) return _skeleton();
+    if ((!tab.loaded && tab.error == null) || (tab.loading && tab.items.isEmpty)) return _skeleton();
     if (tab.error != null && tab.items.isEmpty) {
       final raw = rawError(tab.error!);
       return EmptyState(
@@ -442,7 +439,7 @@ class _YtSearchResultsState extends State<YtSearchResults> {
 
   Widget _shortsBody(BuildContext context) {
     final tab = _shorts;
-    if (!tab.loaded || (tab.loading && tab.items.isEmpty)) return _skeleton();
+    if ((!tab.loaded && tab.error == null) || (tab.loading && tab.items.isEmpty)) return _skeleton();
     if (tab.error != null && tab.items.isEmpty) {
       return EmptyState(
         icon: VI.wifi_off_rounded,

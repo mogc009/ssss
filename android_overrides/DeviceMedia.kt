@@ -10,11 +10,19 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Size
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.security.MessageDigest
+import java.util.concurrent.ArrayBlockingQueue
+import java.util.concurrent.RejectedExecutionException
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * On-device media manager: lists every audio/video file the phone has (MediaStore), makes thumbnails,
@@ -26,6 +34,11 @@ object DeviceMedia {
     private const val REQ_PERM = 5721
     private const val REQ_GRANT = 5731
     private var pendingPerm: MethodChannel.Result? = null
+    private const val MAX_THUMBNAILS = 240
+    private const val THUMBNAIL_TTL_MS = 86_400_000L
+    private val thumbnailWorkers = ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(48))
+    private val thumbnailRequests = mutableMapOf<Pair<String, Boolean>, MutableList<MethodChannel.Result>>()
+    private val thumbnailWrites = AtomicInteger()
 
     private class Grant(val result: MethodChannel.Result, val deleteDirect: Boolean, val retry: () -> Any?)
     private var pendingGrant: Grant? = null
@@ -50,9 +63,8 @@ object DeviceMedia {
                 val video = call.argument<String>("kind") == "video"
                 runtime.background(result) { list(activity, video) }
             }
-            "thumb" -> runtime.background(result) {
-                thumb(activity, call.argument<String>("uri")!!, call.argument<Boolean>("video") == true)
-            }
+            "thumb" -> requestThumbnail(activity.applicationContext, call.argument<String>("uri")!!,
+                call.argument<Boolean>("video") == true, result)
             "rename" -> {
                 val uri = Uri.parse(call.argument<String>("uri")!!)
                 val name = call.argument<String>("name") ?: ""
@@ -168,21 +180,82 @@ object DeviceMedia {
         return out
     }
 
-    private fun thumb(ctx: Context, uri: String, video: Boolean): ByteArray? {
-        val u = Uri.parse(uri)
+    private fun requestThumbnail(ctx: Context, uri: String, video: Boolean, result: MethodChannel.Result) {
+        // MethodChannel handlers and callbacks both use the main thread. Workers only decode and read/write files.
+        val request = uri to video
+        thumbnailRequests[request]?.let { it.add(result); return }
+        thumbnailRequests[request] = mutableListOf(result)
+        try {
+            thumbnailWorkers.execute {
+                val bytes = runCatching { thumbnail(ctx, uri, video) }.getOrNull()
+                MainThread.post { thumbnailRequests.remove(request)?.forEach { it.success(bytes) } }
+            }
+        } catch (_: RejectedExecutionException) {
+            thumbnailRequests.remove(request)
+            result.success(null)
+        }
+    }
+
+    private fun mediaUri(uri: String): Uri = if (uri.startsWith("/")) Uri.fromFile(File(uri)) else Uri.parse(uri)
+
+    private fun sourceStamp(ctx: Context, uri: Uri): String {
+        if (uri.scheme == "file") {
+            val path = uri.path ?: return ""
+            val file = File(path)
+            return "${file.length()}:${file.lastModified()}"
+        }
+        val columns = if (uri.authority == "media") {
+            arrayOf(MediaStore.MediaColumns.SIZE, MediaStore.MediaColumns.DATE_MODIFIED)
+        } else {
+            arrayOf(DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED)
+        }
+        return runCatching {
+            ctx.contentResolver.query(uri, columns, null, null, null)?.use { cursor ->
+                if (cursor.moveToFirst()) columns.joinToString(":") { column ->
+                    val index = cursor.getColumnIndex(column)
+                    if (index < 0 || cursor.isNull(index)) "" else cursor.getString(index)
+                } else ""
+            }
+        }.getOrNull().orEmpty()
+    }
+
+    private fun thumbnail(ctx: Context, uri: String, video: Boolean): ByteArray? {
+        val source = mediaUri(uri)
+        if (!video) return decodeThumb(ctx, source, false)
+        val identity = "$uri\n${sourceStamp(ctx, source)}"
+        val key = MessageDigest.getInstance("SHA-256").digest(identity.toByteArray()).joinToString("") { "%02x".format(it) }
+        val folder = File(ctx.cacheDir, "video-thumbnails").apply { mkdirs() }
+        val cached = File(folder, "$key.jpg")
+        if (cached.isFile && System.currentTimeMillis() - cached.lastModified() in 0L until THUMBNAIL_TTL_MS) {
+            runCatching { cached.readBytes() }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { return it }
+        }
+        val image = decodeThumb(ctx, source, true) ?: return null
+        runCatching {
+            val temp = File.createTempFile(key, ".tmp", folder)
+            try { temp.writeBytes(image); temp.renameTo(cached) } finally { temp.delete() }
+            if (thumbnailWrites.getAndIncrement() % 16 == 0) {
+                folder.listFiles()?.filter { it.extension == "jpg" }?.sortedByDescending { it.lastModified() }
+                    ?.drop(MAX_THUMBNAILS)?.forEach { it.delete() }
+            }
+        }
+        return image
+    }
+
+    private fun decodeThumb(ctx: Context, u: Uri, video: Boolean): ByteArray? {
         var bmp: Bitmap? = null
         if (Build.VERSION.SDK_INT >= 29) bmp = runCatching { ctx.contentResolver.loadThumbnail(u, Size(256, 256), null) }.getOrNull()
         if (bmp == null && video) {
             val r = MediaMetadataRetriever()
             try {
                 r.setDataSource(ctx, u)
-                bmp = r.getFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC)?.let { Bitmap.createScaledBitmap(it, 256, (256f * it.height / it.width).toInt().coerceAtLeast(1), true) }
+                bmp = r.getScaledFrameAtTime(0, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, 256, 256)
             } catch (_: Throwable) {
             } finally { runCatching { r.release() } }
         }
         val b = bmp ?: return null
         val o = ByteArrayOutputStream()
         b.compress(Bitmap.CompressFormat.JPEG, 80, o)
+        b.recycle()
         return o.toByteArray()
     }
 

@@ -47,8 +47,8 @@ class MainActivity : FlutterActivity() {
             window.attributes=window.attributes.apply { preferredDisplayModeId=best.modeId }
         }
     }
-    override fun onResume() { super.onResume(); Updater.foreground = true }
-    override fun onPause() { Updater.foreground = false; WebHooks.flush(); super.onPause() }
+    override fun onResume() { super.onResume(); Updater.foreground = true; miniVideo?.setForeground(true) }
+    override fun onPause() { miniVideo?.setForeground(false); Updater.foreground = false; WebHooks.flush(); super.onPause() }
     override fun onStop() { WebHooks.flush(); super.onStop() }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
         super.onActivityResult(requestCode,resultCode,data)
@@ -92,11 +92,13 @@ class MainActivity : FlutterActivity() {
         DeviceMedia.onRequestPermissionsResult(requestCode,grantResults)
     }
     private var watch: WatchPlayer? = null
+    private var miniVideo: MiniVideo? = null
     override fun cleanUpFlutterEngine(flutterEngine:FlutterEngine) {
         runtime.sink=null
         WebHooks.sink=null
         share?.setMethodCallHandler(null)
         watch?.close(); watch = null
+        miniVideo?.close(); miniVideo = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
     private var share:MethodChannel?=null
@@ -105,6 +107,7 @@ class MainActivity : FlutterActivity() {
         PlayerBridge.connect(this)
         super.configureFlutterEngine(flutterEngine)
         watch = WatchPlayer(this, flutterEngine)
+        miniVideo = MiniVideo(flutterEngine)
         val messenger = flutterEngine.dartExecutor.binaryMessenger
         SecurityTools.register(this,messenger)
         WebHooks.register(messenger)
@@ -129,7 +132,10 @@ class MainActivity : FlutterActivity() {
                     true
                 }
                 "info" -> runtime.background(result) { runtime.ensureInit(); runtime.dumpJson(call.argument<String>("url")!!, false) }
-                "search" -> runtime.background(result) { runtime.ensureInit(); runtime.dumpJson(call.argument<String>("query")!!, true) }
+                "search" -> runtime.searchBackground(call.argument<String>("searchId"), result, fast = false) {
+                    runtime.searchJson(call.argument<String>("query")!!, it)
+                }
+                "cancelSearch" -> { runtime.cancelSearch(call.arguments as String); result.success(null) }
                 "secure" -> { val flag=android.view.WindowManager.LayoutParams.FLAG_SECURE
                     if(call.arguments==true) window.addFlags(flag) else window.clearFlags(flag)
                     result.success(null)
@@ -158,11 +164,13 @@ class MainActivity : FlutterActivity() {
                 "play" -> {
                     val uri=Uri.parse(call.argument<String>("uri")!!)
                     val intent=Intent(this,PlaybackActivity::class.java).setData(uri).putExtra("audio",call.argument<Boolean>("audio")==true)
+                    intent.putExtra("resumePlayer", call.argument<Boolean>("resumePlayer") == true)
                     call.argument<Number>("start")?.let { intent.putExtra("start",it.toLong()) }
                     call.argument<List<Map<String,Any?>>>("queue")?.let { q ->
                         intent.putExtra("uris",q.map { it["uri"].toString() }.toTypedArray())
                         intent.putExtra("titles",q.map { (it["title"] ?: "").toString() }.toTypedArray())
                     }
+                    miniVideo?.setForeground(false)
                     startActivity(intent); result.success(null)
                 }
                 "player" -> result.success(PlayerBridge.handle(call.argument<String>("op")!!,call))
@@ -266,7 +274,9 @@ class MainActivity : FlutterActivity() {
                         startActivityForResult(pick,if(folder)5701 else 5702)
                     }
                 }
-                "ytFeed" -> runtime.background(result, true) { YoutubeFeed.fetch(this, call.argument<String>("kind") ?: "home", call.argument<String>("query"), call.argument<String>("continuation")) }
+                "ytFeed" -> runtime.searchBackground(call.argument<String>("searchId"), result) {
+                    YoutubeFeed.fetch(this, call.argument<String>("kind") ?: "home", call.argument<String>("query"), call.argument<String>("continuation"), it)
+                }
                 "ytRaw" -> runtime.background(result, true) { YoutubeChannelNative.post(this, call.argument<String>("endpoint") ?: "browse", call.argument<String>("body") ?: "{}", call.argument<Boolean>("auth") == true) }
                 "ytPlayer" -> runtime.background(result, true) { YoutubeChannelNative.playerStream(this, call.argument<String>("id") ?: "") }
                 "ytOpenLink" -> {
@@ -278,7 +288,9 @@ class MainActivity : FlutterActivity() {
                 "ytSaveCookies" -> result.success(YoutubeFeed.saveCookies(this))
                 "ytSignedIn" -> result.success(YoutubeFeed.signedIn(this))
                 "ytSignOut" -> { YoutubeFeed.signOut(this); result.success(null) }
-                "fastSearch" -> runtime.background(result, true) { runtime.fastSearch(call.argument<String>("query")!!) }
+                "fastSearch" -> runtime.searchBackground(call.argument<String>("searchId"), result) {
+                    runtime.fastSearch(call.argument<String>("query")!!, it)
+                }
                 "retitle" -> { runtime.retitle(call.argument<String>("id")!!,call.argument<String>("title") ?: "",call.argument<String>("thumbnail")); result.success(null) }
                 "statusInfo" -> result.success(runtime.statusInfo(call.argument<Boolean>("business")==true))
                 "statusReset" -> { runtime.statusReset(call.argument<Boolean>("business")==true); result.success(null) }
@@ -353,7 +365,7 @@ class MainActivity : FlutterActivity() {
                     u
                 }
                 "vaultDelete" -> runtime.background(result) { check(VaultFiles.migrate(VaultFiles.file(this,call.argument<String>("path")!!)).delete()); true }
-                "isWifi" -> result.success(runtime.isWifi())
+                "isWifi" -> result.success(runtime.isWifi(call.argument<Boolean>("unmetered") == true))
                 "requestNotif" -> {
                     if (Build.VERSION.SDK_INT >= 33 &&
                         checkSelfPermission("android.permission.POST_NOTIFICATIONS") != PackageManager.PERMISSION_GRANTED
@@ -363,6 +375,7 @@ class MainActivity : FlutterActivity() {
                     result.success(true)
                 }
                 "mediaTools" -> MediaTools.handle(this,runtime,call,result)
+                "mediaMarkers" -> result.success(PlaybackMarkers.handle(this,call))
                 "mediaConvert" -> MediaConvert.handle(this,runtime,call,result)
                 "deviceMedia" -> DeviceMedia.handle(this,runtime,call,result)
                 "updateEngine" -> runtime.background(result) { runtime.ensureInit(); runtime.updateNow() }

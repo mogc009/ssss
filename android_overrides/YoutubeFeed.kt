@@ -58,7 +58,7 @@ object YoutubeFeed {
     }
 
     // ------------------------------------------------------------------ requests
-    private fun call(ctx: Context, endpoint: String, body: JSONObject, auth: Boolean): JSONObject {
+    private fun call(ctx: Context, endpoint: String, body: JSONObject, auth: Boolean, search: SearchJob? = null): JSONObject {
         val client = JSONObject().put("clientName", "WEB").put("clientVersion", "2.20250101.01.00").put("hl", "ar").put("gl", "EG")
         body.put("context", JSONObject().put("client", client))
         val h = LinkedHashMap<String, String>()
@@ -78,7 +78,7 @@ object YoutubeFeed {
                 }
             }
         }
-        val r = Net.postJson("$ORIGIN/youtubei/v1/$endpoint?prettyPrint=false", body.toString(), h, 12000)
+        val r = Net.postJson("$ORIGIN/youtubei/v1/$endpoint?prettyPrint=false", body.toString(), h, 12000, search)
         // an expired session answers 401/403 (or bounces to a login page): the app asks for a new sign-in
         if (auth && (r.code == 401 || r.code == 403)) throw IllegalStateException("AUTH " + r.code)
         check(r.code == 200) { "HTTP " + r.code }
@@ -400,7 +400,8 @@ object YoutubeFeed {
     }
 
     /** kind: home | subs | channels | channel | search | next. Throws when nothing could be read. */
-    fun fetch(ctx: Context, kind: String, query: String?, continuation: String?): String {
+    internal fun fetch(ctx: Context, kind: String, query: String?, continuation: String?, search: SearchJob? = null): String {
+        search?.checkActive()
         if (kind == "channelPlaylists") {
             // a channel's "Playlists" tab. `query` carries the channel id.
             val body = if (!continuation.isNullOrEmpty()) JSONObject().put("continuation", continuation)
@@ -418,15 +419,15 @@ object YoutubeFeed {
         if (kind == "watch" && continuation.isNullOrEmpty()) return watchResult(call(ctx, "next", JSONObject().put("videoId", query ?: ""), signedIn(ctx)))
         if (!continuation.isNullOrEmpty()) {
             val endpoint = if (kind.startsWith("search")) "search" else if (kind == "watch") "next" else "browse"
-            val res = call(ctx, endpoint, JSONObject().put("continuation", continuation), (kind != "search" && !kind.startsWith("search")) || signedIn(ctx))
+            val res = call(ctx, endpoint, JSONObject().put("continuation", continuation), (kind != "search" && !kind.startsWith("search")) || signedIn(ctx), search)
             return result(res, allowEmpty = kind == "watch" || kind.startsWith("search"))
         }
         return when (kind) {
-            "search" -> result(call(ctx, "search", JSONObject().put("query", query ?: ""), signedIn(ctx)))
+            "search" -> result(call(ctx, "search", JSONObject().put("query", query ?: ""), signedIn(ctx), search))
             // typed searches (the YouTube result tabs): videos / playlists / channels
-            "searchVideos" -> result(call(ctx, "search", JSONObject().put("query", query ?: "").put("params", "EgIQAQ=="), signedIn(ctx)), allowEmpty = true)
-            "searchPlaylists" -> result(call(ctx, "search", JSONObject().put("query", query ?: "").put("params", "EgIQAw=="), signedIn(ctx)), allowEmpty = true)
-            "searchChannels" -> result(call(ctx, "search", JSONObject().put("query", query ?: "").put("params", "EgIQAg=="), signedIn(ctx)), allowEmpty = true)
+            "searchVideos" -> result(call(ctx, "search", JSONObject().put("query", query ?: "").put("params", "EgIQAQ=="), signedIn(ctx), search), allowEmpty = true)
+            "searchPlaylists" -> result(call(ctx, "search", JSONObject().put("query", query ?: "").put("params", "EgIQAw=="), signedIn(ctx), search), allowEmpty = true)
+            "searchChannels" -> result(call(ctx, "search", JSONObject().put("query", query ?: "").put("params", "EgIQAg=="), signedIn(ctx), search), allowEmpty = true)
             "subs" -> result(call(ctx, "browse", JSONObject().put("browseId", "FEsubscriptions"), true))
             "channels" -> result(call(ctx, "browse", JSONObject().put("browseId", "FEchannels"), true))
             else -> {

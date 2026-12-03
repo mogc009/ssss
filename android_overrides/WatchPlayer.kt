@@ -16,6 +16,7 @@ import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import io.flutter.view.TextureRegistry
+import kotlin.math.abs
 
 /** Inline video and listening share the same timeline, surface and transport controls. */
 class WatchPlayer(private val context: Context, engine: FlutterEngine) {
@@ -79,8 +80,30 @@ class WatchPlayer(private val context: Context, engine: FlutterEngine) {
                 p.setMediaSource(if (audio.isEmpty()) video else MergingMediaSource(video, source(audio)), call.argument<Number>("position")?.toLong() ?: 0)
                 p.prepare()
             }
-            "audio" -> p.trackSelectionParameters = p.trackSelectionParameters.buildUpon()
-                .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, call.argument<Boolean>("enabled") == true).build()
+            "align" -> {
+                val previous = previousPlayer(call)
+                if (abs(p.currentPosition - previous.currentPosition) > 350) {
+                    p.seekTo(previous.currentPosition)
+                }
+            }
+            "handoff" -> {
+                val previous = previousPlayer(call)
+                check(p.playbackState == Player.STATE_READY && p.playerError == null && s.firstFrame) {
+                    "Quality change was not ready"
+                }
+                val resume = previous.playWhenReady && previous.playbackState != Player.STATE_ENDED
+                val position = previous.currentPosition
+                setAudioOnly(p, call.argument<Boolean>("audioOnly") == true)
+                if (abs(p.currentPosition - position) > 80) p.seekTo(position)
+                previous.pause()
+                try {
+                    p.playWhenReady = resume
+                } catch (error: Exception) {
+                    previous.playWhenReady = resume
+                    throw error
+                }
+            }
+            "audio" -> setAudioOnly(p, call.argument<Boolean>("enabled") == true)
             "play" -> p.play()
             "pause" -> p.pause()
             "seek" -> p.seekTo(call.argument<Number>("position")!!.toLong())
@@ -94,5 +117,15 @@ class WatchPlayer(private val context: Context, engine: FlutterEngine) {
             }
         }
         return null
+    }
+
+    private fun previousPlayer(call: MethodCall): ExoPlayer {
+        val id = requireNotNull(call.argument<Number>("previous")).toLong()
+        return checkNotNull(sessions[id]?.player) { "Previous player was released" }
+    }
+
+    private fun setAudioOnly(player: ExoPlayer, enabled: Boolean) {
+        player.trackSelectionParameters = player.trackSelectionParameters.buildUpon()
+            .setTrackTypeDisabled(C.TRACK_TYPE_VIDEO, enabled).build()
     }
 }

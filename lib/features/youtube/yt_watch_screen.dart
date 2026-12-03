@@ -15,6 +15,7 @@ import '../browser/browser_screen.dart';
 import '../formats/format_sheet.dart';
 import '../../core/player/play.dart';
 import '../player/listen.dart';
+import '../player/markers_sheet.dart';
 import '../search/search_screen.dart' show openSearch;
 import 'yt_api.dart';
 import 'yt_channel_widgets.dart';
@@ -46,6 +47,10 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
   bool _opening = false;
   String? _streamErr;
   PlaybackLookup? _lookup;
+  PlaybackLookup? _qualityLookup;
+  WatchPlayer? _incomingQuality;
+  int? _switchingHeight;
+  bool _committingQuality = false;
   bool _retryCached = false;
   bool _refreshLink = false;
   int _token = 0;
@@ -63,6 +68,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
   bool _autoNext = true;
   bool _ended = false;
   PreviewStream? _ps;
+  String _psAudioUrl = '';
   int _maxH = 0;
   bool _manual = false;
   bool _audioOnly = false;
@@ -92,6 +98,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
 
   // ------------------------------------------------------------------ loading
   void _releasePlayer() {
+    _cancelQualityChange();
     final c = _vc;
     if (c != null && c.value.isInitialized) {
       unawaited(WatchHistory.save(_cur.id, _title, _ended ? Duration.zero : c.value.position));
@@ -101,6 +108,15 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
     c?.dispose();
   }
 
+  void _cancelQualityChange() {
+    _qualityLookup?.cancel();
+    _qualityLookup = null;
+    _incomingQuality?.dispose();
+    _incomingQuality = null;
+    _switchingHeight = null;
+    _committingQuality = false;
+  }
+
   /// Starts [v]: the stream (to play) and the page data (details + related) are read in parallel.
   void _start(YtVideo v) {
     _releasePlayer();
@@ -108,6 +124,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
     final tok = ++_token;
     setState(() {
       _ps = null;
+      _psAudioUrl = '';
       _retryCached = _refreshLink = false;
       _manual = false;
       _checkpoint = -1;
@@ -135,11 +152,12 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
     _start(v);
   }
 
-  Future<void> _loadStream(YtVideo v, int tok, {Duration? resume, PreviewStream? selected, String audioUrl = '', bool autoplay = true}) async {
+  Future<void> _loadStream(YtVideo v, int tok, {Duration? resume}) async {
     _lookup?.cancel();
     final lookup = _lookup = PlaybackLookup();
     _opening = false;
-    final cached = selected ?? (_retryCached ? _ps : null);
+    final cached = _retryCached ? _ps : null;
+    var audioUrl = cached == null ? '' : _psAudioUrl;
     final refresh = _refreshLink;
     _retryCached = false;
     final timer = Stopwatch()..start();
@@ -166,6 +184,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
       }
       resolvedMs = timer.elapsedMilliseconds;
       _ps = stream;
+      _psAudioUrl = audioUrl;
       opening = true;
       setState(() => _opening = true);
       final c = WatchPlayer();
@@ -174,7 +193,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
       if (!current()) return;
       if (_audioOnly) await c.audio(true);
       if (!current()) return;
-      if (autoplay) await c.play();
+      await c.play();
       if (!current()) return;
       c.addListener(_tick);
       pending = null;
@@ -272,6 +291,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
     if (c == null || !mounted) return;
     final v = c.value;
     if (v.hasError) {
+      _cancelQualityChange();
       c.removeListener(_tick);
       _vc = null;
       scheduleMicrotask(c.dispose);
@@ -460,6 +480,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
   void _download() => showFormatSheet(context, _cur.url, seed: _cur.toSearchItem());
 
   Future<void> _listen() async {
+    if (_committingQuality) return;
     final c = _vc;
     if (c == null) return;
     final on = !_audioOnly;
@@ -625,6 +646,14 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
           opacity: _controls ? 1 : 0,
           child: IgnorePointer(ignoring: !_controls, child: _overlay(context, vk, ready, full)),
         ),
+        if (_switchingHeight case final int height)
+          PositionedDirectional(
+            bottom: 46,
+            start: 10,
+            child: IgnorePointer(
+              child: PreparationProgress(height == 0 ? 'تجهيز الجودة التلقائية' : 'تجهيز ${height}p'),
+            ),
+          ),
       ]),
     );
   }
@@ -683,29 +712,100 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
     );
   }
 
-  void _setHeight(int h, [StreamQuality? quality]) {
-    if (h == _maxH && (h == 0 || _ps?.height == h)) return;
-    _manual = true;
-    final playing = _vc?.value.isPlaying ?? true;
-    final pos = _vc?.value.position;
-    _maxH = h;
-    _retryCached = _refreshLink = false;
-    final tok = _token;
-    _releasePlayer();
-    setState(() {
-      _streamLoading = true;
-      _streamErr = null;
-    });
-    final previous = _ps;
-    final selected = quality != null && quality.url.isNotEmpty && previous != null
-        ? PreviewStream(quality.url, quality.headers, height: h, qualities: previous.qualities, audioTracks: previous.audioTracks)
-        : null;
-    unawaited(_loadStream(_cur, tok, resume: pos, selected: selected, audioUrl: quality?.audioUrl ?? '', autoplay: playing));
+  Future<void> _setHeight(int height, [StreamQuality? choice]) async {
+    final previous = _vc;
+    final previousStream = _ps;
+    if (previous == null || previousStream == null) return;
+    if (_switchingHeight == height || _committingQuality) return;
+    _cancelQualityChange();
+    if (height == _maxH && (height == 0 || previousStream.height == height)) {
+      setState(() {});
+      return;
+    }
+
+    final lookup = _qualityLookup = PlaybackLookup();
+    final candidate = _incomingQuality = WatchPlayer();
+    final video = _cur;
+    bool current() => mounted && identical(_vc, previous) && identical(_incomingQuality, candidate);
+    setState(() => _switchingHeight = height);
+    try {
+      var catalog = previousStream;
+      if (height == 0 || choice == null || choice.url.isEmpty) {
+        catalog = await lookup.resolve(video.url, height);
+        choice = height == 0 ? null : _exactQuality(catalog, height);
+      }
+      if (!current()) return;
+      final selection = _qualityStream(catalog, height, choice);
+      await candidate.open(
+        selection.url, selection.headers,
+        audio: choice?.audioUrl ?? '', start: previous.value.position,
+        waitForFirstFrame: true,
+      );
+      if (!current()) return;
+      await candidate.alignWith(previous);
+      if (!current()) return;
+      _committingQuality = true;
+      await candidate.takeOver(previous, audioOnly: _audioOnly);
+      if (!current()) return;
+
+      previous.removeListener(_tick);
+      candidate.addListener(_tick);
+      setState(() {
+        _vc = candidate;
+        _incomingQuality = null;
+        _switchingHeight = null;
+        _committingQuality = false;
+        _qualityLookup = null;
+        _ps = selection;
+        _psAudioUrl = choice?.audioUrl ?? '';
+        _maxH = height;
+        _manual = true;
+        _retryCached = _refreshLink = false;
+      });
+      // Keep the old texture alive through the frame that inserts its replacement.
+      WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
+      _poke();
+    } catch (error) {
+      if (!current()) return;
+      DiagLog.add('playback', 'stage=quality height=$height error=$error');
+      setState(_cancelQualityChange);
+      _snack('الجودة دي ما اشتغلتش. الفيديو مكمل بالجودة الحالية.');
+    }
+  }
+
+  StreamQuality? _exactQuality(PreviewStream catalog, int height) {
+    for (final quality in catalog.qualities) {
+      if (quality.height == height && quality.url.isNotEmpty && (quality.muxed || quality.audioUrl.isNotEmpty)) {
+        return quality;
+      }
+    }
+    return null;
+  }
+
+  PreviewStream _qualityStream(PreviewStream catalog, int height, StreamQuality? choice) {
+    if (choice == null) {
+      if (height != 0 && catalog.height != height) throw StateError('الجودة المطلوبة غير متاحة');
+      return catalog;
+    }
+    return PreviewStream(choice.url, choice.headers, height: choice.height, qualities: catalog.qualities, audioTracks: catalog.audioTracks);
   }
 
   void _openNative([StreamQuality? quality]) {
     _vc?.pause();
     unawaited(playVideoQueue([QueueVideo(uri: _cur.url, title: _title, thumb: _cur.thumbnail, lazy: quality == null, quality: quality)], start: _vc?.value.position.inMilliseconds));
+  }
+
+  void _showMarkers() {
+    final controller = _vc;
+    final video = _cur;
+    if (controller == null) return;
+    unawaited(showPlaybackMarkers(
+      context, uri: video.url, position: controller.value.position.inMilliseconds,
+      seek: (position) async {
+        if (!mounted || !identical(_vc, controller) || _cur.id != video.id) return;
+        await controller.seekTo(Duration(milliseconds: position));
+      },
+    ));
   }
 
   Widget _circle(VIcon icon, VoidCallback tap, {double size = 30, double glyph = 15}) => GestureDetector(
@@ -740,6 +840,10 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
           }),
           const SizedBox(width: Sp.sm),
           if (full) Expanded(child: Text(_title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13.5))) else const Spacer(),
+          if (ready) ...[
+            Tooltip(message: 'علامات التشغيل', child: _circle(VI.bookmark_add_outlined, _showMarkers)),
+            const SizedBox(width: Sp.xs),
+          ],
           if (ready) _circle(VI.settings_rounded, _showQuality, size: 30, glyph: 15),
         ]),
       ),

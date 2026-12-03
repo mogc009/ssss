@@ -20,6 +20,7 @@ import '../media_tools/convert_sheet.dart';
 import '../player/listen_history_view.dart';
 import '../vault/vault_screen.dart';
 import '../whatsapp/status_screen.dart';
+import 'library_thumbnail.dart';
 
 /// Library of everything downloaded: search, sort, list/grid, multi-select, delete, info, open elsewhere.
 class LibraryScreen extends ConsumerStatefulWidget {
@@ -43,7 +44,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
     super.dispose();
   }
 
+  List<DownloadItem>? _lastSource;
+  List<DownloadItem> _visible = const [];
+  (int, int, String)? _lastFilter;
+
   List<DownloadItem> _files(List<DownloadItem> all) {
+    final filter = (_tab, _sort, _query);
+    if (identical(_lastSource, all) && _lastFilter == filter) return _visible;
+    _lastSource = all;
+    _lastFilter = filter;
     var l = all.where((d) => !d.isFile && d.status == DlStatus.done && d.path != null).toList();
     if (_tab == 1) l = l.where((d) => !d.audio).toList();
     if (_tab == 2) l = l.where((d) => d.audio).toList();
@@ -59,7 +68,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
       default:
         l.sort((a, b) => b.createdAt.compareTo(a.createdAt));
     }
-    return l;
+    return _visible = l;
   }
 
   Future<void> _play(DownloadItem d, List<DownloadItem> shown) {
@@ -334,7 +343,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                             child: ClipRRect(
                               borderRadius: BorderRadius.circular(Rd.md),
                               child: Stack(fit: StackFit.expand, children: [
-                                MediaThumb(url: d.thumbnail, width: double.infinity, height: double.infinity, audio: d.audio),
+                                LibraryThumbnail(file: d, width: double.infinity, height: double.infinity),
                                 if (on) Container(color: vk.primary.withAlpha(110)),
                                 if (on) Center(child: Ico(VI.check_circle_rounded, color: vk.onPrimary, size: 22)),
                                 if (!selecting)
@@ -372,7 +381,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                           color: on ? vk.primaryTint : Colors.transparent,
                           padding: const EdgeInsets.symmetric(horizontal: Sp.lg, vertical: Sp.sm),
                           child: Row(children: [
-                            MediaThumb(url: d.thumbnail, width: 96, height: 54, audio: d.audio),
+                            LibraryThumbnail(file: d, width: 96, height: 54),
                             const SizedBox(width: Sp.md),
                             Expanded(
                               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [

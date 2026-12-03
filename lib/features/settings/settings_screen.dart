@@ -105,6 +105,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
   Future<void> _opt(String name, [Object? value]) async {
     try {
       await NativeOptions.set(name, value);
+      if (name == 'clearCookies' || name == 'cookies') PlaybackLookup.clearCache();
       await _loadOpts();
     } catch (e) {
       _snack(rawError(e));
@@ -233,6 +234,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
                   await WatchPlayer.channel.invokeMethod<void>('save', {'network': network, 'height': height});
                   if (mounted) setState(() => _watch[network] = height);
                 }),
+            VkCell(
+              leading: _icon(VI.data_saver_on_rounded),
+              title: 'توفير الباقة في Shorts',
+              subtitle: 'تجهيز صورة المقطع التالي على الباقة',
+              trailing: Switch(value: s.shortsDataSaver, onChanged: n.setShortsDataSaver),
+              onTap: () => n.setShortsDataSaver(!s.shortsDataSaver),
+            ),
           ]),
           VkGroup(header: 'التحميل', children: [
             VkCell(

@@ -18,6 +18,7 @@ import android.graphics.PixelFormat
 import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.Drawable
 import android.media.MediaMetadataRetriever
+import android.net.Uri
 import android.view.ViewGroup
 import android.view.ViewOutlineProvider
 import android.widget.BaseAdapter
@@ -62,6 +63,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.TrackSelectionOverride
 import androidx.media3.common.Tracks
+import androidx.media3.common.VideoSize
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
 import androidx.media3.session.SessionToken
@@ -130,6 +132,47 @@ private class GlyphDrawable(private val kind: Int) : Drawable() {
  * horizontal swipe = seek, vertical swipe left/right = brightness/volume.
  */
 class PlaybackActivity : Activity() {
+    private data class LocalTheme(val background: Int, val surface: Int, val text: Int, val secondary: Int,
+        val border: Int, val primary: Int, val onPrimary: Int)
+
+    private val localTheme by lazy {
+        val theme = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE).getString("flutter.theme_mode", "dark")
+        val dark = theme == "dark" || theme == "system" &&
+            (resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+        val gold = accent == BRAND
+        when {
+            gold && dark -> LocalTheme(0xFF181A20.toInt(), 0xFF1E2329.toInt(), 0xFFEAECEF.toInt(),
+                0xFFB7BDC6.toInt(), 0xFF363C45.toInt(), BRAND, INK)
+            gold -> LocalTheme(Color.WHITE, 0xFFFAFAFA.toInt(), INK, 0xFF474D57.toInt(), 0xFFE6E8EA.toInt(), BRAND, INK)
+            dark -> LocalTheme(0xFF0D0E13.toInt(), 0xFF171821.toInt(), 0xFFF2F3F8.toInt(),
+                0xFFBDC0D0.toInt(), 0xFF262836.toInt(), ACCENT_PURPLE, 0xFF0D0E13.toInt())
+            else -> LocalTheme(0xFFF6F6F9.toInt(), Color.WHITE, 0xFF12131A.toInt(),
+                0xFF4A4D5C.toInt(), 0xFFE6E7EE.toInt(), 0xFF5B4BFF.toInt(), Color.WHITE)
+        }
+    }
+    private val playerFont by lazy { playerFont("Regular") }
+    private val playerBold by lazy { playerFont("Bold") }
+    private lateinit var localHeader: LinearLayout
+    private lateinit var localFooter: LinearLayout
+    private lateinit var localCover: FrameLayout
+    private lateinit var localThumb: ImageView
+    private lateinit var localError: TextView
+    private lateinit var localTitle: TextView
+    private lateinit var localDetails: TextView
+    private lateinit var localPosition: TextView
+    private lateinit var localDuration: TextView
+    private lateinit var localSeek: SeekBar
+    private lateinit var localPlay: ImageView
+    private lateinit var localPrevious: ImageView
+    private lateinit var localNext: ImageView
+    private lateinit var localMore: View
+    private lateinit var localSpeed: LinearLayout
+    private lateinit var queueScrim: View
+    private var wideScreen = false
+    private var videoRatio = 0f
+    private var firstFrame = false
+    private var playbackError: String? = null
+    private var currentCover: String? = null
     private lateinit var view: PlayerView
     private lateinit var binding: ListenableFuture<MediaController>
     private lateinit var controls: FrameLayout
@@ -165,7 +208,9 @@ class PlaybackActivity : Activity() {
     private var statusInset = 0
     private var navInset = 0
     private val resolving = HashSet<String>()
-    private val thumbCache = android.util.LruCache<String, Bitmap>(60)
+    private val thumbCache = object : android.util.LruCache<String, Bitmap>(12 * 1024 * 1024) {
+        override fun sizeOf(key: String, value: Bitmap) = value.allocationByteCount
+    }
     private val thumbPool = java.util.concurrent.Executors.newFixedThreadPool(3)
     private val accent: Int by lazy {
         val p = getSharedPreferences("FlutterSharedPreferences", MODE_PRIVATE)
@@ -223,20 +268,63 @@ class PlaybackActivity : Activity() {
         lockHint.visibility = View.GONE
     }
 
+    private val coverFallback = Runnable {
+        val player = controller ?: return@Runnable
+        if (player.playbackState == Player.STATE_READY && player.videoSize.width > 0) {
+            firstFrame = true
+            localCover.visibility = View.GONE
+        }
+    }
+
     private val listener = object : Player.Listener {
+        override fun onRenderedFirstFrame() {
+            firstFrame = true
+            localCover.visibility = View.GONE
+        }
+        override fun onVideoSizeChanged(size: VideoSize) {
+            if (size.width <= 0 || size.height <= 0) return
+            videoRatio = size.width * size.pixelWidthHeightRatio / size.height
+            if (localPortrait()) applyLayout()
+        }
         override fun onEvents(player: Player, events: Player.Events) { refreshState() }
         override fun onTracksChanged(tracks: Tracks) { autoPickSubtitle(); refreshCc() }
         override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+            if (currentCover != mediaItem?.mediaId) {
+                videoRatio = 0f
+                firstFrame = false
+                playbackError = null
+                handler.removeCallbacks(coverFallback)
+                val uri = mediaItem?.mediaId
+                currentCover = uri
+                bindThumb(localThumb, uri?.takeIf(::isLocal), null)
+                if (localPortrait()) applyLayout()
+            }
             resolveIfLazy(mediaItem)
             if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO && !autoNext()) controller?.pause()
-            queueAdapter.notifyDataSetChanged()
-            scrollQueueToCurrent()
+            if (!localPortrait() || queuePanelOpen) {
+                queueAdapter.notifyDataSetChanged()
+                scrollQueueToCurrent()
+            }
         }
-        override fun onTimelineChanged(timeline: Timeline, reason: Int) { queueAdapter.notifyDataSetChanged() }
+        override fun onTimelineChanged(timeline: Timeline, reason: Int) {
+            if (!localPortrait() || queuePanelOpen) queueAdapter.notifyDataSetChanged()
+        }
         override fun onPlayerError(error: PlaybackException) {
             // An item whose stream is still being looked up fails first; the lookup then replaces it.
             if (resolving.isNotEmpty() || isLazy(controller?.currentMediaItem)) return
-            Toast.makeText(this@PlaybackActivity, "تعذر تشغيل الفيديو (" + error.errorCodeName + ")", Toast.LENGTH_LONG).show()
+            if (localPortrait()) {
+                playbackError = when (error.errorCode) {
+                    PlaybackException.ERROR_CODE_IO_FILE_NOT_FOUND -> "الملف مش موجود"
+                    PlaybackException.ERROR_CODE_IO_NO_PERMISSION -> "مفيش صلاحية لفتح الملف"
+                    else -> "تعذّر تشغيل الفيديو"
+                }
+                firstFrame = false
+                handler.removeCallbacks(coverFallback)
+                localError.text = playbackError + " · إعادة المحاولة"
+                renderLocalVisibility()
+            } else {
+                Toast.makeText(this@PlaybackActivity, "تعذر تشغيل الفيديو (" + error.errorCodeName + ")", Toast.LENGTH_LONG).show()
+            }
             if (!locked) showControls(true)
         }
     }
@@ -273,6 +361,230 @@ class PlaybackActivity : Activity() {
         )
     }
 
+    private fun isLocal(uri: String?) = uri != null &&
+        (uri.startsWith("/") || uri.startsWith("file:") || uri.startsWith("content:"))
+
+    private fun localPortrait() = isPortrait() && !inPip && !wideScreen && isLocal(intent.dataString)
+
+    private fun rounded(color: Int, radius: Int, stroke: Int? = null) = GradientDrawable().apply {
+        setColor(color)
+        cornerRadius = dp(radius).toFloat()
+        if (stroke != null) setStroke(dp(1), stroke)
+    }
+
+    private fun localLabel(size: Float, bold: Boolean = false) = label(size).apply {
+        setTextColor(localTheme.text)
+        typeface = if (bold) playerBold else playerFont
+        textDirection = View.TEXT_DIRECTION_FIRST_STRONG
+    }
+
+    private fun playerFont(weight: String) = runCatching {
+        Typeface.createFromAsset(assets, "flutter_assets/assets/fonts/IBMPlexSansArabic-$weight.ttf")
+    }.getOrDefault(if (weight == "Bold") Typeface.DEFAULT_BOLD else Typeface.DEFAULT)
+
+    private fun localButton(res: Int, description: String, handler: () -> Unit) =
+        icon(res, description, 44, 11, handler).apply {
+            imageTintList = ColorStateList.valueOf(localTheme.text)
+            background = RippleDrawable(ColorStateList.valueOf(localTheme.border), null, circle(Color.WHITE))
+        }
+
+    private fun localTool(res: Int, title: String, action: () -> Unit) =
+        LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER
+            isClickable = true
+            isFocusable = true
+            contentDescription = title
+            setOnClickListener { action() }
+            background = RippleDrawable(ColorStateList.valueOf(localTheme.border), null, rounded(Color.WHITE, 12))
+            addView(ImageView(context).apply {
+                setImageResource(res)
+                imageTintList = ColorStateList.valueOf(localTheme.text)
+            }, LinearLayout.LayoutParams(dp(20), dp(20)))
+            addView(localLabel(11f).apply {
+                text = title
+                setTextColor(localTheme.secondary)
+                gravity = Gravity.CENTER
+                maxLines = 1
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(3) })
+        }
+
+    private fun buildLocalPlayer() {
+        localHeader = LinearLayout(this).apply {
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+            gravity = Gravity.CENTER_VERTICAL
+            addView(localButton(R.drawable.ib_collapse, "تصغير") { finish() })
+            addView(localLabel(13f).apply {
+                text = "قيد التشغيل"
+                gravity = Gravity.CENTER
+                setTextColor(localTheme.secondary)
+            }, LinearLayout.LayoutParams(0, -2, 1f))
+            addView(localButton(R.drawable.ib_queue_music, "قائمة التشغيل") { toggleQueuePanel() })
+        }
+        localFooter = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutDirection = View.LAYOUT_DIRECTION_RTL
+
+            localTitle = localLabel(19f, true).apply {
+                maxLines = 2
+                ellipsize = TextUtils.TruncateAt.END
+                gravity = Gravity.START
+            }
+            addView(localTitle, LinearLayout.LayoutParams(-1, -2))
+            localDetails = localLabel(12f).apply {
+                setTextColor(localTheme.secondary)
+                gravity = Gravity.START
+                maxLines = 1
+            }
+            addView(localDetails, LinearLayout.LayoutParams(-1, -2))
+
+            localPosition = localLabel(11f).apply { setTextColor(localTheme.secondary); text = "00:00" }
+            localDuration = localLabel(11f).apply { setTextColor(localTheme.secondary); text = "00:00" }
+            localSeek = timeline(localPosition, localTheme.primary)
+            addView(localSeek, LinearLayout.LayoutParams(-1, dp(26)).apply { topMargin = dp(6) })
+            addView(LinearLayout(context).apply {
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                setPadding(dp(4), 0, dp(4), 0)
+                addView(localPosition)
+                addView(View(context), LinearLayout.LayoutParams(0, 1, 1f))
+                addView(localDuration)
+            }, LinearLayout.LayoutParams(-1, -2))
+
+            localPrevious = localButton(R.drawable.ib_prev, "السابق") { controller?.seekToPrevious() }
+            localNext = localButton(R.drawable.ib_next, "التالي") { controller?.seekToNextMediaItem() }
+            localPlay = icon(R.drawable.ib_play, "تشغيل", 56, 15) { togglePlay() }.apply {
+                imageTintList = ColorStateList.valueOf(localTheme.onPrimary)
+                background = RippleDrawable(ColorStateList.valueOf(0x33000000), circle(localTheme.primary), null)
+            }
+            addView(LinearLayout(context).apply {
+                gravity = Gravity.CENTER
+                layoutDirection = View.LAYOUT_DIRECTION_LTR
+                addView(localButton(R.drawable.ib_replay, "رجوع 10 ثواني") { seekBy(-10000) })
+                addView(localPrevious)
+                addView(gap(localPlay, 5, 5))
+                addView(localNext)
+                addView(localButton(R.drawable.ib_forward, "تقدم 10 ثواني") { seekBy(10000) })
+            }, LinearLayout.LayoutParams(-1, dp(60)).apply { topMargin = dp(6) })
+
+            addView(LinearLayout(context).apply {
+                layoutDirection = View.LAYOUT_DIRECTION_RTL
+                setPadding(dp(4), 0, dp(4), 0)
+                background = rounded(localTheme.surface, 17, localTheme.border)
+                addView(localTool(R.drawable.ib_queue_music, "القائمة") { toggleQueuePanel() }, LinearLayout.LayoutParams(0, -1, 1f))
+                localSpeed = localTool(R.drawable.ib_speed, "السرعة") { chooseSpeed() }
+                addView(localSpeed, LinearLayout.LayoutParams(0, -1, 1f))
+                addView(localTool(R.drawable.ib_aspect, "ملء الشاشة") { toggleWideScreen() }, LinearLayout.LayoutParams(0, -1, 1f))
+                localMore = localTool(0, "المزيد") { showMore(localMore) }
+                (localMore as LinearLayout).getChildAt(0).let { (it as ImageView).setImageDrawable(GlyphDrawable(0)) }
+                addView(localMore, LinearLayout.LayoutParams(0, -1, 1f))
+            }, LinearLayout.LayoutParams(-1, dp(58)).apply { topMargin = dp(14) })
+        }
+    }
+
+    private fun chooseSpeed() {
+        val player = controller ?: return
+        val selected = speeds.indexOf(player.playbackParameters.speed)
+        android.app.AlertDialog.Builder(this).setTitle("سرعة التشغيل")
+            .setSingleChoiceItems(speeds.map(::speedLabel).toTypedArray(), selected) { dialog, index ->
+                player.setPlaybackSpeed(speeds[index])
+                dialog.dismiss()
+            }.show()
+    }
+
+    private fun toggleWideScreen() {
+        wideScreen = isPortrait() && !wideScreen
+        requestedOrientation = if (wideScreen) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE
+            else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
+        applyLayout()
+        showControls(true)
+    }
+
+    private fun showMarkers() {
+        val player = controller ?: return
+        val uri = player.currentMediaItem?.mediaId ?: return
+        val markers = PlaybackMarkers.read(this, uri)
+        val items = markers.map { clock(it.position) + "  ·  " + it.label }.toTypedArray()
+        android.app.AlertDialog.Builder(this).setTitle("علامات التشغيل")
+            .setItems(items) { _, index ->
+                if (player.currentMediaItem?.mediaId == uri) player.seekTo(markers[index].position)
+            }
+            .setPositiveButton("حفظ الثانية الحالية") { _, _ ->
+                val at = player.currentPosition
+                val name = android.widget.EditText(this).apply {
+                    hint = "اسم العلامة"
+                    setSingleLine(true)
+                    maxLines = 1
+                }
+                android.app.AlertDialog.Builder(this).setTitle(clock(at)).setView(name)
+                    .setPositiveButton("حفظ") { _, _ ->
+                        if (player.currentMediaItem?.mediaId == uri) {
+                            PlaybackMarkers.add(this, uri, at, name.text.toString().trim().ifEmpty { clock(at) })
+                        }
+                    }.setNegativeButton("إلغاء", null).show()
+            }.setNeutralButton("إغلاق", null)
+            .apply {
+                if (markers.isNotEmpty()) setNegativeButton("حذف علامة") { _, _ ->
+                    android.app.AlertDialog.Builder(this@PlaybackActivity).setTitle("حذف علامة")
+                        .setItems(items) { _, index ->
+                            PlaybackMarkers.remove(this@PlaybackActivity, uri, markers[index].position)
+                        }.show()
+                }
+            }.show()
+    }
+
+    private fun layoutLocalStage(sp: FrameLayout.LayoutParams) {
+        val dm = resources.displayMetrics
+        val width = rootView.width.takeIf { it > 0 } ?: dm.widthPixels
+        val height = rootView.height.takeIf { it > 0 } ?: dm.heightPixels
+        val edge = dp(24)
+        val headerBottom = statusInset + dp(48)
+        val footerTop = height - navInset - dp(16) - localFooter.measuredHeight.coerceAtLeast(dp(204))
+        val availableWidth = (width - edge * 2).coerceAtLeast(1)
+        val availableHeight = (footerTop - headerBottom - dp(16)).coerceAtLeast(1)
+        val aspect = videoRatio.takeIf { it > 0f } ?: (16f / 9f)
+        sp.height = minOf(availableHeight, (availableWidth / aspect).toInt()).coerceAtLeast(1)
+        sp.width = minOf(availableWidth, (sp.height * aspect).toInt()).coerceAtLeast(1)
+        sp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
+        sp.topMargin = headerBottom + (availableHeight - sp.height) / 2
+    }
+
+    private fun renderLocalVisibility() {
+        val portrait = localPortrait()
+        val show = portrait && !locked
+        localHeader.visibility = if (show) View.VISIBLE else View.GONE
+        localFooter.visibility = if (show) View.VISIBLE else View.GONE
+        val fullscreenControls = !portrait && !locked && controlsShown && !inPip
+        controls.visibility = if (fullscreenControls) View.VISIBLE else View.GONE
+        controls.alpha = if (fullscreenControls) 1f else 0f
+        val bg = if (portrait) localTheme.background else Color.BLACK
+        rootView.setBackgroundColor(bg)
+        window.statusBarColor = bg
+        window.navigationBarColor = bg
+        stage.clipToOutline = portrait
+        if (portrait) stage.background = rounded(Color.BLACK, 20)
+        else stage.setBackgroundColor(Color.BLACK)
+        localCover.visibility = if (portrait && !firstFrame) View.VISIBLE else View.GONE
+        localError.visibility = if (portrait && playbackError != null) View.VISIBLE else View.GONE
+    }
+
+    private fun timeline(position: TextView, color: Int) = styledSeek(1000, color).apply {
+        setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+            override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
+                val duration = controller?.duration ?: return
+                if (fromUser && duration > 0) {
+                    position.text = clock(duration * value / 1000)
+                    showHud(clock(duration * value / 1000) + " / " + clock(duration))
+                }
+            }
+            override fun onStartTrackingTouch(bar: SeekBar) { scrubbing = true; handler.removeCallbacks(autoHide) }
+            override fun onStopTrackingTouch(bar: SeekBar) {
+                scrubbing = false
+                controller?.let { if (it.duration > 0) it.seekTo(it.duration * bar.progress / 1000) }
+                scheduleHide()
+            }
+        })
+    }
+
     private fun buildControls(): FrameLayout {
         val layer = FrameLayout(this)
         layer.layoutDirection = View.LAYOUT_DIRECTION_LTR
@@ -293,9 +605,7 @@ class PlaybackActivity : Activity() {
         gearButton = icon(0, "الجودة واللغة الصوتية", 30, 7) { showQualityPanel() }.apply { setImageDrawable(GlyphDrawable(2)) }
         top.addView(gap(gearButton, 8))
         top.addView(gap(icon(R.drawable.ib_headphones, "تشغيل كصوت في الخلفية", 30, 7) {
-            setVideoEnabled(false)
-            Toast.makeText(this, "الصوت مستمر في الخلفية. تحكم من الإشعار أو شاشة القفل", Toast.LENGTH_SHORT).show()
-            moveTaskToBack(true)
+            playInBackground()
         }, 8))
         moreButton = icon(0, "المزيد", 30, 7) { showMore(moreButton) }.apply { setImageDrawable(GlyphDrawable(0)) }
         top.addView(gap(moreButton, 8))
@@ -323,23 +633,7 @@ class PlaybackActivity : Activity() {
         bottomBar = bottom
         positionView = label(11f).apply { alpha = 0.9f; layoutDirection = View.LAYOUT_DIRECTION_LTR }
         durationView = label(11f).apply { alpha = 0.7f; layoutDirection = View.LAYOUT_DIRECTION_LTR }
-        seekBar = styledSeek(1000).apply {
-            setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
-                override fun onProgressChanged(bar: SeekBar, value: Int, fromUser: Boolean) {
-                    val duration = controller?.duration ?: return
-                    if (fromUser && duration > 0) {
-                        positionView.text = clock(duration * value / 1000)
-                        showHud(clock(duration * value / 1000) + " / " + clock(duration))
-                    }
-                }
-                override fun onStartTrackingTouch(bar: SeekBar) { scrubbing = true; handler.removeCallbacks(autoHide) }
-                override fun onStopTrackingTouch(bar: SeekBar) {
-                    scrubbing = false
-                    controller?.let { if (it.duration > 0) it.seekTo(it.duration * bar.progress / 1000) }
-                    scheduleHide()
-                }
-            })
-        }
+        seekBar = timeline(positionView, Color.WHITE)
         val seekRow = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL; layoutDirection = View.LAYOUT_DIRECTION_LTR }
         seekRow.addView(positionView)
         seekRow.addView(seekBar, LinearLayout.LayoutParams(0, dp(28), 1f))
@@ -405,6 +699,12 @@ class PlaybackActivity : Activity() {
         }
     }
 
+    private fun playInBackground() {
+        setVideoEnabled(false)
+        Toast.makeText(this, "الصوت مستمر في الخلفية. تحكم من الإشعار أو شاشة القفل", Toast.LENGTH_SHORT).show()
+        moveTaskToBack(true)
+    }
+
     private fun showMore(anchor: View) {
         val p = controller ?: return
         handler.removeCallbacks(autoHide)
@@ -417,6 +717,15 @@ class PlaybackActivity : Activity() {
         menu.menu.add(0, 1, 0, "التكرار: $repeat")
         menu.menu.add(0, 2, 1, "تشغيل التالي تلقائيا: " + (if (autoNext()) "مفعل" else "متوقف"))
         menu.menu.add(0, 3, 2, "قائمة التشغيل")
+        menu.menu.add(0, 5, 4, "علامات التشغيل")
+        if (localPortrait()) {
+            menu.menu.add(0, 6, 5, "الترجمة")
+            menu.menu.add(0, 7, 6, "قفل الشاشة")
+            menu.menu.add(0, 8, 7, "تشغيل كصوت في الخلفية")
+            menu.menu.add(0, 9, 8, "ملاءمة حجم الفيديو")
+        } else if (isLocal(intent.dataString)) {
+            menu.menu.add(0, 10, 5, "الرجوع لمشغّل الفيديو")
+        }
         if (packageManager.hasSystemFeature("android.software.picture_in_picture")) menu.menu.add(0, 4, 3, "نافذة عائمة")
         menu.setOnMenuItemClickListener {
             when (it.itemId) {
@@ -424,6 +733,12 @@ class PlaybackActivity : Activity() {
                 2 -> toggleAutoNext()
                 3 -> toggleQueuePanel()
                 4 -> enterPip()
+                5 -> showMarkers()
+                6 -> showSubtitlePanel()
+                7 -> setLocked(true)
+                8 -> playInBackground()
+                9 -> cycleResize()
+                10 -> toggleWideScreen()
             }
             true
         }
@@ -444,10 +759,12 @@ class PlaybackActivity : Activity() {
     private fun isPortrait() = resources.displayMetrics.let { it.heightPixels > it.widthPixels }
 
     private fun toggleQueuePanel() {
-        if (isPortrait() && !inPip) { scrollQueueToCurrent(); return }
+        if (isPortrait() && !inPip && !localPortrait()) { scrollQueueToCurrent(); return }
+        queueScrim.visibility = if (queuePanelOpen) View.GONE else View.VISIBLE
         queuePanelOpen = !queuePanelOpen
         queueGlyph?.glyphColor = if (queuePanelOpen) accent else Color.WHITE
         if (queuePanelOpen) {
+            queueAdapter.notifyDataSetChanged()
             listPanel.visibility = View.VISIBLE
             listPanel.translationY = listPanel.height.toFloat().coerceAtLeast(dp(300).toFloat())
             listPanel.animate().translationY(0f).setDuration(200).start()
@@ -529,31 +846,47 @@ class PlaybackActivity : Activity() {
                 c.seekToDefaultPosition(position)
                 if (c.playbackState == Player.STATE_IDLE) c.prepare()
                 c.play()
-                if (!isPortrait() && queuePanelOpen) toggleQueuePanel()
+                if (queuePanelOpen) toggleQueuePanel()
             }
             return row
         }
     }
 
     private fun bindThumb(img: ImageView, item: MediaItem) {
-        val art = item.mediaMetadata.artworkUri?.toString()
-        val key = art ?: item.mediaId.takeIf { it.startsWith("/") }
+        bindThumb(img, item.mediaId.takeIf(::isLocal), item.mediaMetadata.artworkUri?.toString())
+    }
+
+    private fun bindThumb(img: ImageView, local: String?, artwork: String?) {
+        val key = local ?: artwork
+        if (img.tag == key) return
         img.tag = key
         img.setImageDrawable(null)
         if (key == null) return
         thumbCache.get(key)?.let { img.setImageBitmap(it); return }
         thumbPool.execute {
             val bmp = runCatching {
-                if (art != null) {
-                    java.net.URL(art).openStream().use { BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 2 }) }
-                } else {
+                if (local != null) {
                     val r = MediaMetadataRetriever()
-                    try { r.setDataSource(key); r.getFrameAtTime(1_000_000) } finally { r.release() }
+                    try {
+                        if (local.startsWith("/")) r.setDataSource(local)
+                        else r.setDataSource(applicationContext, Uri.parse(local))
+                        val width = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_WIDTH)?.toIntOrNull() ?: 16
+                        val height = r.extractMetadata(MediaMetadataRetriever.METADATA_KEY_VIDEO_HEIGHT)?.toIntOrNull() ?: 9
+                        val ratio = width.toFloat() / height.coerceAtLeast(1)
+                        val w = if (ratio >= 1) 720 else (720 * ratio).toInt().coerceAtLeast(1)
+                        val h = if (ratio >= 1) (720 / ratio).toInt().coerceAtLeast(1) else 720
+                        r.getScaledFrameAtTime(1_000_000, MediaMetadataRetriever.OPTION_CLOSEST_SYNC, w, h)
+                    } finally { r.release() }
+                } else {
+                    val connection = java.net.URL(key).openConnection().apply { connectTimeout = 3500; readTimeout = 5000 }
+                    connection.getInputStream().use {
+                        BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = 2 })
+                    }
                 }
             }.getOrNull()
             if (bmp != null) {
                 thumbCache.put(key, bmp)
-                runOnUiThread { if (img.tag == key) img.setImageBitmap(bmp) }
+                runOnUiThread { if (!isDestroyed && img.tag == key) img.setImageBitmap(bmp) }
             }
         }
     }
@@ -591,17 +924,37 @@ class PlaybackActivity : Activity() {
         return panel
     }
 
-    /** Portrait: video on top, the list under it. Landscape: video fills the screen, the list slides up on request. */
     private fun applyLayout() {
         val dm = resources.displayMetrics
-        val portrait = dm.heightPixels > dm.widthPixels && !inPip
+        val portrait = isPortrait() && !inPip && !wideScreen
+        val local = localPortrait()
         val sp = stage.layoutParams as FrameLayout.LayoutParams
         val lp = listPanel.layoutParams as FrameLayout.LayoutParams
         val ub = unlockButton.layoutParams as FrameLayout.LayoutParams
-        if (portrait) {
-            sp.width = -1
+        (localHeader.layoutParams as FrameLayout.LayoutParams).let {
+            if (it.topMargin != statusInset) {
+                it.topMargin = statusInset
+                localHeader.layoutParams = it
+            }
+        }
+        (localFooter.layoutParams as FrameLayout.LayoutParams).let {
+            val bottom = navInset + dp(16)
+            if (it.bottomMargin != bottom) {
+                it.bottomMargin = bottom
+                localFooter.layoutParams = it
+            }
+        }
+        sp.gravity = Gravity.TOP
+        sp.width = -1
+        sp.height = -1
+        sp.topMargin = 0
+        if (local) layoutLocalStage(sp)
+        else if (portrait) {
             sp.height = dm.widthPixels * 9 / 16
             sp.topMargin = statusInset
+        }
+
+        if (portrait && !local) {
             lp.width = -1
             lp.height = -1
             lp.topMargin = sp.topMargin + sp.height
@@ -613,29 +966,31 @@ class PlaybackActivity : Activity() {
             ub.topMargin = sp.topMargin + sp.height - dp(60)
             ub.bottomMargin = 0
         } else {
-            sp.width = -1
-            sp.height = -1
-            sp.topMargin = 0
-            lp.width = minOf(dm.widthPixels, dp(460))
-            lp.height = dm.heightPixels * 62 / 100
+            lp.width = minOf(dm.widthPixels, dp(480))
+            lp.height = (rootView.height.takeIf { it > 0 } ?: dm.heightPixels) * 60 / 100
             lp.topMargin = 0
             lp.gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
-            listPanel.setPadding(0, 0, 0, 0)
+            listPanel.setPadding(0, 0, 0, navInset)
+            if (!queuePanelOpen) listPanel.translationY = 0f
             listPanel.visibility = if (queuePanelOpen && !inPip) View.VISIBLE else View.GONE
             ub.gravity = Gravity.BOTTOM or Gravity.LEFT
             ub.topMargin = 0
-            ub.bottomMargin = dp(24)
+            ub.bottomMargin = navInset + dp(24)
         }
+        if (local) listPanel.background = rounded(localTheme.surface, 22, localTheme.border)
+        else listPanel.setBackgroundColor(0xFF0B0B10.toInt())
+        queueScrim.visibility = if (queuePanelOpen && !inPip && (local || !portrait)) View.VISIBLE else View.GONE
         stage.layoutParams = sp
         listPanel.layoutParams = lp
         unlockButton.layoutParams = ub
-        queueButton.visibility = View.VISIBLE
+        renderLocalVisibility()
     }
 
     @Deprecated("Deprecated in Java")
     override fun onBackPressed() {
         if (locked) { pokeLockHint(); return }
-        if (!isPortrait() && queuePanelOpen) { toggleQueuePanel(); return }
+        if (queuePanelOpen) { toggleQueuePanel(); return }
+        if (wideScreen) { toggleWideScreen(); return }
         if (subPanel.visibility == View.VISIBLE) hideSubtitlePanel() else {
             @Suppress("DEPRECATION")
             super.onBackPressed()
@@ -645,6 +1000,7 @@ class PlaybackActivity : Activity() {
     @Suppress("DEPRECATION")
     override fun onCreate(state: Bundle?) {
         super.onCreate(state)
+        wideScreen = state?.getBoolean("wideScreen") == true
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         // Solid black everywhere: the white band under the picture was Android's translucent
         // "contrast" scrim on the navigation bar (it turns light over a bright video).
@@ -662,7 +1018,8 @@ class PlaybackActivity : Activity() {
         }
         val root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         rootView = root
-        root.addOnLayoutChangeListener { v, l, t, r, b, _, _, _, _ ->
+        root.addOnLayoutChangeListener { v, l, t, r, b, oldL, oldT, oldR, oldB ->
+            if (r - l != oldR - oldL || b - t != oldB - oldT) applyLayout()
             if (locked && Build.VERSION.SDK_INT >= 29) v.systemGestureExclusionRects = listOf(Rect(0, 0, r - l, b - t))
         }
         root.setOnApplyWindowInsetsListener { _, insets ->
@@ -672,14 +1029,24 @@ class PlaybackActivity : Activity() {
             if (oldStatus != statusInset || oldNav != navInset) applyLayout()
             insets
         }
-        // the stage is the picture with its controls; in portrait it is a 16:9 box and the list sits below it
+        // Local files put the video between the header and the controls.
         stage = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
-        view = PlayerView(this)
+        view = if (isLocal(intent.dataString)) {
+            layoutInflater.inflate(R.layout.ibetoo_player_view, stage, false) as PlayerView
+        } else PlayerView(this)
         view.useController = false
         view.setShutterBackgroundColor(Color.BLACK)
         view.setBackgroundColor(Color.BLACK)
         view.setKeepContentOnPlayerReset(true)
         stage.addView(view, FrameLayout.LayoutParams(-1, -1))
+        localCover = FrameLayout(this).apply { setBackgroundColor(0xFF171821.toInt()) }
+        localCover.addView(ImageView(this).apply {
+            setImageResource(R.drawable.ib_video)
+            imageTintList = ColorStateList.valueOf(accent)
+        }, FrameLayout.LayoutParams(dp(40), dp(40), Gravity.CENTER))
+        localThumb = ImageView(this).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
+        localCover.addView(localThumb, FrameLayout.LayoutParams(-1, -1))
+        stage.addView(localCover, FrameLayout.LayoutParams(-1, -1))
         gestureLayer = View(this)
         stage.addView(gestureLayer, FrameLayout.LayoutParams(-1, -1))
         spinner = ProgressBar(this).apply { indeterminateTintList = ColorStateList.valueOf(accent); visibility = View.GONE }
@@ -703,7 +1070,36 @@ class PlaybackActivity : Activity() {
         stage.addView(extSub, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM).apply {
             bottomMargin = dp(46); marginStart = dp(48); marginEnd = dp(48)
         })
+        localError = label(13f, true).apply {
+            gravity = Gravity.CENTER
+            background = rounded(0xDD171821.toInt(), 12)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+            isFocusable = true
+            setOnClickListener {
+                playbackError = null
+                visibility = View.GONE
+                controller?.prepare()
+                controller?.play()
+            }
+        }
+        stage.addView(localError, FrameLayout.LayoutParams(-2, -2, Gravity.CENTER))
         root.addView(stage, FrameLayout.LayoutParams(-1, -1))
+        buildLocalPlayer()
+        root.addView(localHeader, FrameLayout.LayoutParams(-1, dp(44), Gravity.TOP).apply {
+            leftMargin = dp(20); rightMargin = dp(20)
+        })
+        root.addView(localFooter, FrameLayout.LayoutParams(-1, -2, Gravity.BOTTOM).apply {
+            leftMargin = dp(24); rightMargin = dp(24)
+        })
+        localFooter.addOnLayoutChangeListener { _, _, top, _, bottom, _, oldTop, _, oldBottom ->
+            if (localPortrait() && bottom - top != oldBottom - oldTop) applyLayout()
+        }
+        queueScrim = View(this).apply {
+            setBackgroundColor(0x99000000.toInt())
+            visibility = View.GONE
+            setOnClickListener { if (queuePanelOpen) toggleQueuePanel() }
+        }
+        root.addView(queueScrim, FrameLayout.LayoutParams(-1, -1))
         listPanel = buildQueuePanel()
         root.addView(listPanel, FrameLayout.LayoutParams(-1, -1))
         // while locked nothing under this layer (video, controls, the list) receives a touch
@@ -743,6 +1139,13 @@ class PlaybackActivity : Activity() {
         val panelWidth = minOf(resources.displayMetrics.widthPixels, dp(480))
         root.addView(subPanel, FrameLayout.LayoutParams(panelWidth, -2, Gravity.CENTER_HORIZONTAL or Gravity.BOTTOM))
         setContentView(root)
+        val requested = intent.dataString
+        if (isLocal(requested)) {
+            currentCover = requested
+            localTitle.text = intent.getStringExtra("title") ?: requested?.substringAfterLast('/')
+            localDetails.text = "فيديو محمّل"
+            bindThumb(localThumb, requested, null)
+        }
         applyLayout()
         applySubtitleStyle()
         installGestures()
@@ -821,7 +1224,7 @@ class PlaybackActivity : Activity() {
                 if (locked) {
                     pokeLockHint()
                 } else if (SystemClock.elapsedRealtime() - lastTapSeek > 600) {
-                    showControls(!controlsShown)
+                    if (localPortrait()) togglePlay() else showControls(!controlsShown)
                 }
                 return true
             }
@@ -924,14 +1327,14 @@ class PlaybackActivity : Activity() {
     private fun bar(color: Int) = GradientDrawable().apply { setColor(color); cornerRadius = dp(2).toFloat() }
 
     /** A thin track with a small round handle, used for the timeline and the subtitle sliders. */
-    private fun styledSeek(maxValue: Int) = SeekBar(this).apply {
+    private fun styledSeek(maxValue: Int, tint: Int = Color.WHITE) = SeekBar(this).apply {
         max = maxValue
         splitTrack = false
         setPadding(dp(10), 0, dp(10), 0)
         progressDrawable = LayerDrawable(arrayOf(
             bar(0x33FFFFFF),
             ClipDrawable(bar(0x73FFFFFF), Gravity.START, ClipDrawable.HORIZONTAL),
-            ClipDrawable(bar(Color.WHITE), Gravity.START, ClipDrawable.HORIZONTAL)
+            ClipDrawable(bar(tint), Gravity.START, ClipDrawable.HORIZONTAL)
         )).apply {
             setId(0, android.R.id.background)
             setId(1, android.R.id.secondaryProgress)
@@ -939,7 +1342,7 @@ class PlaybackActivity : Activity() {
             // the layers used to stretch over the whole 26dp control; pin each one to a 3dp line in the middle
             for (i in 0..2) { setLayerHeight(i, dp(3)); setLayerGravity(i, Gravity.CENTER_VERTICAL) }
         }
-        thumb = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(Color.WHITE); setSize(dp(10), dp(10)) }
+        thumb = GradientDrawable().apply { shape = GradientDrawable.OVAL; setColor(tint); setSize(dp(12), dp(12)) }
         thumbOffset = 0
         layoutDirection = View.LAYOUT_DIRECTION_LTR
     }
@@ -1317,6 +1720,15 @@ class PlaybackActivity : Activity() {
         if (locked && show) return
         controlsShown = show
         controls.animate().cancel()
+        if (localPortrait()) {
+            renderLocalVisibility()
+            if (show) {
+                handler.removeCallbacks(ticker)
+                handler.post(ticker)
+            }
+            immersive(locked)
+            return
+        }
         if (show) {
             controls.visibility = View.VISIBLE
             controls.animate().alpha(1f).setDuration(180).start()
@@ -1333,7 +1745,7 @@ class PlaybackActivity : Activity() {
 
     private fun scheduleHide() {
         handler.removeCallbacks(autoHide)
-        handler.postDelayed(autoHide, 3500)
+        if (!localPortrait() && !queuePanelOpen) handler.postDelayed(autoHide, 3500)
     }
 
     @Suppress("DEPRECATION")
@@ -1367,7 +1779,8 @@ class PlaybackActivity : Activity() {
             controlsShown = false
             handler.removeCallbacks(ticker)
             lockShield.visibility = View.VISIBLE
-            if (queuePanelOpen && !isPortrait()) toggleQueuePanel()
+            if (queuePanelOpen) toggleQueuePanel()
+            renderLocalVisibility()
             immersive(true)
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             if (Build.VERSION.SDK_INT >= 29) {
@@ -1400,11 +1813,14 @@ class PlaybackActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putBoolean("locked", locked)
+        outState.putBoolean("wideScreen", wideScreen)
     }
 
     private fun togglePlay() {
         val p = controller ?: return
         if (p.isPlaying) p.pause() else {
+            playbackError = null
+            if (localPortrait()) renderLocalVisibility()
             if (p.playbackState == Player.STATE_ENDED) p.seekTo(0)
             if (p.playbackState == Player.STATE_IDLE) p.prepare()
             p.play()
@@ -1451,26 +1867,53 @@ class PlaybackActivity : Activity() {
     private fun refreshProgress() {
         val p = controller ?: return
         val duration = p.duration.coerceAtLeast(0)
-        durationView.text = clock(duration)
+        val durationText = clock(duration)
+        durationView.text = durationText
+        localDuration.text = durationText
         if (scrubbing) return
-        positionView.text = clock(p.currentPosition)
-        seekBar.progress = if (duration > 0) (p.currentPosition * 1000 / duration).toInt() else 0
-        seekBar.secondaryProgress = if (duration > 0) (p.bufferedPosition * 1000 / duration).toInt() else 0
+        val position = clock(p.currentPosition)
+        positionView.text = position
+        localPosition.text = position
+        val progress = if (duration > 0) (p.currentPosition * 1000 / duration).toInt() else 0
+        val buffered = if (duration > 0) (p.bufferedPosition * 1000 / duration).toInt() else 0
+        seekBar.progress = progress
+        localSeek.progress = progress
+        seekBar.secondaryProgress = buffered
+        localSeek.secondaryProgress = buffered
     }
 
     private fun refreshState() {
         val p = controller ?: return
-        playButton.setImageResource(if (p.isPlaying) R.drawable.ib_pause else R.drawable.ib_play)
-        playButton.contentDescription = if (p.isPlaying) "إيقاف مؤقت" else "تشغيل"
+        val playIcon = if (p.isPlaying) R.drawable.ib_pause else R.drawable.ib_play
+        val playLabel = if (p.isPlaying) "إيقاف مؤقت" else "تشغيل"
+        playButton.setImageResource(playIcon)
+        localPlay.setImageResource(playIcon)
+        playButton.contentDescription = playLabel
+        localPlay.contentDescription = playLabel
         val buffering = p.playbackState == Player.STATE_BUFFERING
         spinner.visibility = if (buffering) View.VISIBLE else View.GONE
         playButton.alpha = if (buffering) 0f else 1f
         val item = p.currentMediaItem
-        titleView.text = item?.mediaMetadata?.title ?: item?.mediaId?.substringAfterLast('/') ?: ""
-        speedView.text = speedLabel(p.playbackParameters.speed)
+        val title = item?.mediaMetadata?.title ?: item?.mediaId?.substringAfterLast('/') ?: ""
+        titleView.text = title
+        if (localTitle.text != title) localTitle.text = title
+        val format = p.videoSize.height.takeIf { it > 0 }?.let { "فيديو محمّل · " + it + "p" } ?: "فيديو محمّل"
+        if (localDetails.text != format) localDetails.text = format
+        val speed = p.playbackParameters.speed
+        speedView.text = speedLabel(speed)
+        val speedText = localSpeed.getChildAt(1) as TextView
+        val visibleSpeed = if (speed == 1f) "السرعة" else speedLabel(speed)
+        if (speedText.text != visibleSpeed) speedText.text = visibleSpeed
         prevButton.alpha = if (p.hasPreviousMediaItem()) 1f else 0.45f
+        localPrevious.alpha = if (p.hasPreviousMediaItem() || p.currentPosition >= 3000L) 1f else 0.45f
         nextButton.isEnabled = p.hasNextMediaItem()
+        localNext.isEnabled = p.hasNextMediaItem()
         nextButton.alpha = if (p.hasNextMediaItem()) 1f else 0.35f
+        localNext.alpha = nextButton.alpha
+        if (localPortrait() && !firstFrame && p.playbackState == Player.STATE_READY) {
+            handler.removeCallbacks(coverFallback)
+            handler.postDelayed(coverFallback, 250)
+        }
         refreshQueueHeader()
         refreshProgress()
     }
@@ -1478,6 +1921,10 @@ class PlaybackActivity : Activity() {
     /** Starts the requested item (with an optional ordered queue and start position) unless it is already playing. */
     private fun load(p: MediaController) {
         val uri = intent.dataString ?: return
+        if (intent.getBooleanExtra("resumePlayer", false)) {
+            if (p.currentMediaItem?.mediaId != uri) finish()
+            return
+        }
         val pending = PlayerBridge.takePendingVideoQueue()
         if (p.currentMediaItem?.mediaId != uri || !pending.isNullOrEmpty()) {
             val uris = intent.getStringArrayExtra("uris")
@@ -1492,20 +1939,23 @@ class PlaybackActivity : Activity() {
                     val meta = MediaMetadata.Builder().setTitle(q["title"].orEmpty())
                     q["channel"]?.takeIf { it.isNotBlank() }?.let { meta.setArtist(it) }
                     q["thumb"]?.takeIf { it.startsWith("https://") }?.let { meta.setArtworkUri(android.net.Uri.parse(it)) }
-                    if (q["lazy"] == "1") meta.setExtras(Bundle().apply { putBoolean("lazy", true) })
+                    meta.setExtras(Bundle().apply {
+                        putString("kind", "video")
+                        if (q["lazy"] == "1") putBoolean("lazy", true)
+                    })
                     MediaItem.Builder().setMediaId(id).setUri(q["video"] ?: id).setMediaMetadata(meta.build()).build()
                 }
                 index = list.indexOfFirst { it.mediaId == uri }
             } else if (uris != null && uris.isNotEmpty()) {
                 list = uris.mapIndexed { i, u ->
                     MediaItem.Builder().setMediaId(u).setUri(u)
-                        .setMediaMetadata(MediaMetadata.Builder().setTitle(titles?.getOrNull(i)).build()).build()
+                        .setMediaMetadata(MediaMetadata.Builder().setTitle(titles?.getOrNull(i)).setExtras(videoKind()).build()).build()
                 }
                 index = list.indexOfFirst { it.mediaId == uri }
             } else {
                 val items = DownloadRuntime.get(this).playlist(intent.getBooleanExtra("audio", false))
                 index = items.indexOfFirst { it.mediaId == uri }
-                list = if (index < 0) listOf(MediaItem.Builder().setMediaId(uri).setUri(uri).build()) else items
+                list = if (index < 0) listOf(MediaItem.Builder().setMediaId(uri).setUri(uri).setMediaMetadata(MediaMetadata.Builder().setExtras(videoKind()).build()).build()) else items
             }
             val start = intent.getLongExtra("start", -1L)
             p.setMediaItems(list, index.coerceAtLeast(0), if (start >= 0) start else prefs.getLong(uri, 0))
@@ -1521,6 +1971,8 @@ class PlaybackActivity : Activity() {
         }
         p.play()
     }
+
+    private fun videoKind() = Bundle().apply { putString("kind", "video") }
 
     private fun setVideoEnabled(enabled: Boolean) {
         val p = controller ?: return
@@ -1561,6 +2013,7 @@ class PlaybackActivity : Activity() {
     override fun onNewIntent(i: Intent) {
         super.onNewIntent(i)
         setIntent(i)
+        applyLayout()
         controller?.let { load(it) }
     }
 
@@ -1588,6 +2041,7 @@ class PlaybackActivity : Activity() {
         handler.removeCallbacksAndMessages(null)
         controller?.removeListener(listener)
         view.player = null
+        thumbCache.evictAll()
         thumbPool.shutdownNow()
         MediaController.releaseFuture(binding)
         super.onDestroy()

@@ -12,6 +12,7 @@ import '../downloads/downloads_provider.dart';
 import 'equalizer_sheet.dart';
 import 'mini_player.dart';
 import 'queue_sheet.dart';
+import 'markers_sheet.dart';
 
 bool _playerOpen = false;
 
@@ -376,6 +377,11 @@ class _MusicPlayerScreenState extends ConsumerState<MusicPlayerScreen> {
                     _action(VI.speed_rounded, p.speed == 1 ? 'السرعة' : '${p.speed}x', p.speed != 1, _speedSheet),
                     _action(VI.tune_rounded, 'المعادل', false, () => showEqualizerSheet(context)),
                     _action(VI.queue_music_rounded, 'القائمة', false, _queueSheet),
+                    _action(VI.bookmark_rounded, 'العلامات', false,
+                      () => showPlaybackMarkers(context, uri: p.uri, position: p.pos,
+                        seek: (ms) async {
+                          if (ref.read(playerProvider).uri == p.uri) await n.seek(ms);
+                        })),
                   ]),
                 ),
                 const SizedBox(height: Sp.lg),

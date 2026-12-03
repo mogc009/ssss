@@ -39,7 +39,8 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     /** Downloads run on their own threads so that many of them never starve search or analysis. */
     private val workers = Executors.newCachedThreadPool()
     /** Jobs waiting out a short back-off before an automatic retry. */
-    private val holding = mutableSetOf<String>()
+    private val holding = mutableMapOf<String, Long>()
+    private val savedProgressAt = mutableMapOf<String, Long>()
     private val ui = Handler(Looper.getMainLooper())
     var sink: EventChannel.EventSink? = null
     /** EventChannel sinks must only be touched on the main thread. */
@@ -84,6 +85,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
             while(c.moveToNext()) {
                 val j = JSONObject(c.getString(0))
                 if(j.optString("status")=="running") j.put("status","queued")
+                if(j.optString("status")=="queued") j.put("stage","").put("speed","").put("eta",0)
                 rows[j.getString("id")] = j
             }
         }
@@ -237,7 +239,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     fun pause(id:String) {
         val j=rows[id] ?: return
         if(j.optString("status") !in listOf("queued","running")) return
-        j.put("stage","").put("speed","")
+        j.put("stage","").put("speed","").put("eta",0)
         holding.remove(id)
         change(j,"paused")
         stopWorker(id)
@@ -245,8 +247,10 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     private fun stopWorker(id:String) {
         val process=processIds[id] ?: return
         if(id in running && stopped.add(id)) {
-            if(process==FILE_PROCESS) pool.execute { runCatching { fileConns[id]?.disconnect() } }
-            else pool.execute { YoutubeDL.getInstance().destroyProcessById(process) }
+            if(process==FILE_PROCESS) {
+                val connection = fileConns[id]
+                if(connection != null) pool.execute { runCatching { connection.disconnect() } }
+            } else pool.execute { YoutubeDL.getInstance().destroyProcessById(process) }
         }
     }
     fun cancelAll() {
@@ -301,36 +305,63 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         pump()
     }
     fun networkChanged() {
-        if(prefs.getBoolean("wifi",false) && !isWifi()) {
-            running.forEach { id -> rows[id]?.takeIf { it.optString("status")=="running" }?.let { change(it,"queued"); stopWorker(id) } }
-        }
         pump()
     }
-    /** Why the queue is held by a power or schedule rule (null when it runs). */
+    /** Why queued jobs are waiting for a connection or scheduling rule. */
     @Volatile var heldReason:String?=null
     private var lastRate=-1
+    private fun restartForQueue(id: String, stage: String) {
+        val row = rows[id]?.takeIf { it.optString("status") == "running" } ?: return
+        row.put("stage", stage).put("speed", "").put("eta", 0)
+        change(row, "queued")
+        stopWorker(id)
+    }
+
     fun pump() {
         val host=service ?: return
         val queued=rows.values.filter { it.optString("status")=="queued" }
         if(queued.isEmpty() && running.isEmpty()) { heldReason=null; service=null; host.stopSelf(); return }
         val hold=PowerRules.holdReason(this)
-        heldReason=hold
-        if(hold!=null) {
-            running.toList().forEach { id -> rows[id]?.takeIf { it.optString("status")=="running" }?.let { change(it,"queued"); stopWorker(id) } }
+        val cm = getSystemService(ConnectivityManager::class.java)
+        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+        val online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        val wait = QueuePolicy.networkWait(online, prefs.getBoolean("wifi", false), wifi)
+            ?: hold?.let { "waiting_rule" }
+        val reason = when (wait) {
+            "waiting_network" -> "في انتظار الاتصال بالإنترنت"
+            "waiting_wifi" -> "في انتظار الواي فاي"
+            else -> hold
+        }
+        if (heldReason != reason) {
+            lastNotifPct = -2
+            if (reason != null) Notifier.update(this, reason, -1)
+        }
+        heldReason = reason
+        for (row in queued) {
+            val stage = QueuePolicy.nextStage(wait, row.getString("id") in holding)
+            if (row.optString("stage") != stage) {
+                row.put("stage", stage).put("speed", "").put("eta", 0)
+                change(row, "queued")
+            }
+        }
+        if (wait != null) {
+            running.toList().forEach { restartForQueue(it, wait) }
             return
         }
         // the speed schedule changed: restart running downloads so they pick up the new limit
         val rateNow=PowerRules.rateKb(this,prefs.getInt("rate",0))
         if(lastRate>=0 && rateNow!=lastRate && running.isNotEmpty()) {
             lastRate=rateNow
-            running.toList().forEach { id -> rows[id]?.takeIf { it.optString("status")=="running" }?.let { change(it,"queued"); stopWorker(id) } }
+            running.toList().forEach { restartForQueue(it, "") }
         }
         val ready=queued.filter { it.getString("id") !in holding }.sortedByDescending { it.optLong("prio") }
-        val next=QueuePolicy.next(ready.map { it.getString("id") },running,prefs.getInt("max",3),prefs.getBoolean("wifi",false),isWifi())
+        val next=QueuePolicy.next(ready.map { it.getString("id") },running,prefs.getInt("max",3),prefs.getBoolean("wifi",false),wifi)
         for(id in next) {
             val j=rows.getValue(id)
             if(!running.add(id)) continue
-            j.put("stage","").put("speed","")
+            val hasProgress = j.optDouble("progress", 0.0) > 0
+            j.put("stage", if (hasProgress) "resume" else "prepare").put("speed", "").put("eta", 0)
             change(j,"running")
             startDownload(id,j)
         }
@@ -338,7 +369,8 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     private fun transient(message:String):Boolean {
         val l=message.lowercase()
         return listOf("timed out","connection reset","connection aborted","connection abort","unable to resolve host","failed to resolve",
-            "temporary failure","network is unreachable","remote end closed","incompleteread","http error 5","read error","no address associated","unknownhostexception","network is unreachable").any { it in l }
+            "temporary failure","network is unreachable","remote end closed","incompleteread","http error 5","read error",
+            "unexpected end of stream","unexpected end of file","no address associated","unknownhostexception").any { it in l }
     }
     /** Returns true when the failure was turned into a delayed automatic retry. */
     private fun scheduleRetry(row:JSONObject,message:String):Boolean {
@@ -346,10 +378,17 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         val tries=row.optInt("tries",0)
         if(tries>=MAX_AUTO_RETRIES) return false
         val id=row.getString("id")
-        row.put("tries",tries+1).put("stage","retry")
-        holding.add(id)
+        row.put("tries",tries+1).put("stage","retry").put("speed", "").put("eta", 0)
+        val delay = 5000L * (tries + 1)
+        val due = android.os.SystemClock.elapsedRealtime() + delay
+        holding[id] = due
         change(row,"queued")
-        ui.postDelayed({ if(holding.remove(id)) pump() },5000L*(tries+1))
+        ui.postDelayed({
+            if (holding[id] == due) {
+                holding.remove(id)
+                pump()
+            }
+        }, delay)
         return true
     }
     /** Quick calls (YouTube's JSON API, stream links, status checks) run here, so slow yt-dlp jobs on [pool] never delay them. */
@@ -395,6 +434,33 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         if (playbackJobs.remove(id)?.cancel(true) == true) {
             fastPool.execute { runCatching { YoutubeDL.getInstance().destroyProcessById(id) } }
         }
+    }
+
+    private val searches = ConcurrentHashMap<String, SearchJob>()
+
+    internal fun searchBackground(id: String?, result: MethodChannel.Result, fast: Boolean = true, block: (SearchJob?) -> String) {
+        if (id == null) {
+            background(result, fast) { block(null) }
+            return
+        }
+        val job = SearchJob(id)
+        searches[id] = job
+        background(result, fast) {
+            try {
+                job.checkActive()
+                val value = block(job)
+                job.checkActive()
+                value
+            } finally {
+                searches.remove(id, job)
+            }
+        }
+    }
+
+    fun cancelSearch(id: String) {
+        val job = searches[id] ?: return
+        job.cancel()
+        fastPool.execute { runCatching { YoutubeDL.getInstance().destroyProcessById(id) } }
     }
 
     fun <T> background(result: MethodChannel.Result, fast: Boolean = false, block: () -> T) {
@@ -471,7 +537,15 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         val row = rows[id] ?: return@post
         when (m["type"]) {
             "progress" -> if (row.optString("status") == "running") {
+                val stage = m["stage"] as? String ?: ""
+                val oldStage = row.optString("stage")
+                if (stage == "prepare" && oldStage == "resume") return@post
                 row.put("progress", m["progress"]).put("eta", m["eta"]).put("stage", m["stage"]).put("speed", m["speed"]).put("size", m["size"])
+                val now = android.os.SystemClock.elapsedRealtime()
+                if (oldStage != stage || now - (savedProgressAt[id] ?: 0L) >= 5000L) {
+                    save(row)
+                    savedProgressAt[id] = now
+                }
             } else return@post
             "meta" -> {
                 (m["title"] as? String)?.let { row.put("title",it) }
@@ -481,6 +555,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
             }
             "done" -> {
                 row.put("status","done").put("progress",1).put("path",m["path"]).put("stage","").put("speed","")
+                savedProgressAt.remove(id)
                 (m["bytes"] as? Long)?.let { row.put("bytes",it) }
                 (m["title"] as? String)?.let { row.put("title",it) }
                 (m["mime"] as? String)?.let { row.put("mime",it) }
@@ -489,9 +564,10 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
                 pool.execute { File(getExternalFilesDir(null),"dl/$id").deleteRecursively() }
             }
             "error" -> {
+                if (row.optString("status") != "running") return@post
                 val message=m["message"]?.toString() ?: ""
-                if(row.optString("status")=="running" && scheduleRetry(row,message)) return@post
-                row.put("status","error").put("error",message).put("speed","")
+                if(scheduleRetry(row,message)) return@post
+                row.put("status","error").put("error",message).put("speed","").put("eta",0)
                 save(row)
                 Notifier.done(this, row.optString("title"), true)
             }
@@ -499,10 +575,11 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         emitSink(row.toString())
     } }
 
-    fun isWifi(): Boolean {
+    fun isWifi(unmetered: Boolean = false): Boolean {
         val cm = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
         val caps = cm.getNetworkCapabilities(cm.activeNetwork) ?: return false
-        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
+        return caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) &&
+            (!unmetered || caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED))
     }
 
     private fun infoFile(url:String):File {
@@ -511,7 +588,15 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     }
     private fun freshInfo(url:String):File? = infoFile(url).takeIf { it.isFile && it.length()>2 && System.currentTimeMillis()-it.lastModified()<INFO_TTL }
 
-    fun dumpJson(target: String, flat: Boolean, firstOnly: Boolean = false, end: Int = 1000, playbackId: String? = null): String {
+    fun dumpJson(target: String, flat: Boolean, firstOnly: Boolean = false, end: Int = 1000, playbackId: String? = null): String =
+        dumpJson(target, flat, firstOnly, end, playbackId, null)
+
+    internal fun searchJson(target: String, search: SearchJob?): String {
+        ensureInit()
+        return dumpJson(target, true, false, 1000, null, search)
+    }
+
+    private fun dumpJson(target: String, flat: Boolean, firstOnly: Boolean, end: Int, playbackId: String?, search: SearchJob?): String {
         val req = YoutubeDLRequest(target)
         cookieOption(req)
         req.addOption("-J")
@@ -525,8 +610,10 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         if (flat) { req.addOption("--flat-playlist"); req.addOption("--playlist-end",end.toString()) } else req.addOption("--no-playlist")
         val out = reading {
             if (Thread.currentThread().isInterrupted) throw InterruptedException()
-            if (playbackId == null) YoutubeDL.getInstance().execute(req).out
-            else YoutubeDL.getInstance().execute(req, playbackId).out
+            search?.checkActive()
+            val id = playbackId ?: search?.id
+            if (id == null) YoutubeDL.getInstance().execute(req).out
+            else YoutubeDL.getInstance().execute(req, id).out
         }
         // The analysis is reused by the download that usually follows, so it can start immediately.
         if (!flat && !firstOnly) runCatching { infoFile(target).writeText(out) }
@@ -722,7 +809,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
                 stage=="prepare" -> 0
                 parts>=2 && part<=1 -> (raw*0.88).toInt()
                 parts>=2 -> 88+(raw*0.11).toInt()
-                else -> raw
+                else -> raw.coerceAtMost(99)
             }
             val shown=maxOf(pct,last)
             val now=android.os.SystemClock.elapsedRealtime()
@@ -732,8 +819,8 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
             progressTime[id]=now
             val label=if(stage=="download" && parts>=2) (if(part<=1) "video" else "audio") else stage
             val live=stage=="download"
-            emit(mapOf("id" to id, "type" to "progress", "progress" to (shown / 100.0), "eta" to eta.coerceAtLeast(0L),
-                "stage" to label, "speed" to (if(live) speed else ""), "size" to total))
+            emit(mapOf("id" to id, "type" to "progress", "progress" to (shown / 100.0), "eta" to if(live) eta.coerceAtLeast(0L) else 0,
+                "stage" to label, "speed" to (if(live) speed else ""), "size" to (if(live) total else "")))
             refreshNotification()
         }
     }
@@ -792,6 +879,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
                     ?: throw IllegalStateException("لم يتم العثور على الملف الناتج")
                 check(!stopped.contains(id))
                 val bytes=out.length()
+                emitSaving(id)
                 val published = publish(out, false,job=id,folder=folder)
                 emit(mapOf("id" to id, "type" to "done", "path" to published, "bytes" to bytes))
                 Notifier.done(this, title.ifEmpty { out.name })
@@ -805,7 +893,12 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
                 progressTime.remove(id)
                 progressMap.remove(id)
                 active.decrementAndGet()
-                ui.post { running.remove(id); if(id !in rows) File(getExternalFilesDir(null),"dl/$id").deleteRecursively(); pump() }
+                ui.post {
+                    running.remove(id)
+                    savedProgressAt.remove(id)
+                    if(id !in rows) File(getExternalFilesDir(null),"dl/$id").deleteRecursively()
+                    pump()
+                }
             }
         }
     }
@@ -854,16 +947,22 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
                 val pct=if(total>0) (done*100/total).toInt().coerceIn(0,99) else 0
                 val eta=if(total>0 && rate>1) ((total-done)/rate).toLong() else 0L
                 progressMap[id]=pct
-                emit(mapOf("id" to id,"type" to "progress","progress" to (if(total>0) done.toDouble()/total else 0.0),"eta" to eta,
+                emit(mapOf("id" to id,"type" to "progress","progress" to (if(total>0) (done.toDouble()/total).coerceAtMost(0.99) else 0.0),"eta" to eta,
                     "stage" to "download","speed" to (if(rate>0) sizeText(rate.toLong())+"/s" else ""),
                     "size" to (if(total>0) sizeText(total) else sizeText(done))))
                 refreshNotification()
             })
         check(!stopped.contains(id))
+        emitSaving(id)
         val published=publishDownload(part,result.name,result.mime,id)
         val shown=displayName(Uri.parse(published)) ?: result.name
         emit(mapOf("id" to id,"type" to "done","path" to published,"bytes" to result.bytes,"title" to shown,"mime" to result.mime))
         Notifier.done(this,shown)
+    }
+
+    private fun emitSaving(id: String) {
+        emit(mapOf("id" to id, "type" to "progress", "progress" to 0.99, "eta" to 0,
+            "stage" to "saving", "speed" to "", "size" to ""))
     }
 
     private fun displayName(uri:Uri):String? = runCatching {
@@ -1122,12 +1221,12 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         }
     }
 
-    fun fastSearch(query:String):String {
+    internal fun fastSearch(query:String, search: SearchJob? = null):String {
         val client=JSONObject().put("clientName","WEB").put("clientVersion","2.20250101.01.00").put("hl","ar").put("gl","EG")
         val body=JSONObject().put("query",query).put("context",JSONObject().put("client",client))
         val reply=Net.postJson("https://www.youtube.com/youtubei/v1/search?prettyPrint=false",body.toString(),mapOf(
             "User-Agent" to "Mozilla/5.0 (Linux; Android 13; Pixel 7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Mobile Safari/537.36",
-            "Accept-Language" to "ar,en;q=0.8","Origin" to "https://www.youtube.com"),9000)
+            "Accept-Language" to "ar,en;q=0.8","Origin" to "https://www.youtube.com"),9000,search)
         check(reply.code==200) { "HTTP "+reply.code }
         run {
             val root=JSONObject(reply.body)

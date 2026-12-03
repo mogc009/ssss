@@ -9,9 +9,15 @@ import 'package:vidora/core/player/watch_player.dart';
 import 'package:vidora/core/theme/vk_tokens.dart';
 import 'package:vidora/features/youtube/yt_api.dart';
 import 'package:vidora/features/youtube/yt_shorts_screen.dart';
+import 'download_resume.dart';
+import 'playback_markers_test.dart';
+import 'startup_timing.dart';
 
 void main() {
-  IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  registerDownloadResumeTest();
+  registerPlaybackMarkerTest();
+  registerStartupTimingTest(binding);
   const engine = MethodChannel('vidora/engine');
   testWidgets('first frame, quality switch, audio mode, ten Shorts, converted audio', (tester) async {
     final dir = await Directory.systemTemp.createTemp('media-journey');
@@ -33,16 +39,38 @@ void main() {
     await player.open(low.uri.toString(), {});
     await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: Texture(textureId: player.texture!)));
     await player.play();
-    await until(() => player.firstFrame && player.value.position > Duration.zero);
-    debugPrint('Media journey first frame observed in ${clock.elapsedMilliseconds} ms');
+    await until(() => player.firstFrame);
+    final firstFrameMs = clock.elapsedMilliseconds;
+    (binding.reportData ??= <String, dynamic>{})['first_frame_ms'] = firstFrameMs;
+    debugPrint('Media journey first frame observed in $firstFrameMs ms');
+    await until(() => player.value.position > Duration.zero);
+    final invalid = WatchPlayer();
+    try {
+      await expectLater(
+        invalid.open(File('${dir.path}/missing.mp4').uri.toString(), {}, waitForFirstFrame: true),
+        throwsA(isA<PlatformException>()),
+      );
+      expect(player.value.isPlaying, isTrue);
+    } finally {
+      invalid.dispose();
+    }
+
+    final next = WatchPlayer();
     final pos = player.value.position;
-    await player.open(high.uri.toString(), {}, start: pos);
-    await until(() => player.firstFrame && player.value.size.height == 180 && player.value.position >= pos);
-    await player.audio(true);
-    final start = player.value.position;
-    await until(() => player.value.position > start);
-    await player.audio(false);
+    await next.open(high.uri.toString(), {}, start: pos, waitForFirstFrame: true);
+    expect(player.value.isPlaying, isTrue);
+    expect(next.firstFrame, isTrue);
+    expect(next.value.isPlaying, isFalse);
+    await next.alignWith(player);
+    await next.takeOver(player);
+    await tester.pumpWidget(Directionality(textDirection: TextDirection.ltr, child: Texture(textureId: next.texture!)));
+    await until(() => next.value.isPlaying && !player.value.isPlaying && next.value.size.height == 180 && next.value.position >= pos);
     player.dispose();
+    await next.audio(true);
+    final start = next.value.position;
+    await until(() => next.value.position > start);
+    await next.audio(false);
+    next.dispose();
 
     final messenger = TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
     messenger.setMockMethodCallHandler(engine, (call) async {

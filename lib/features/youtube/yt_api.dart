@@ -1,3 +1,4 @@
+import '../../core/engine/media_search_request.dart';
 import '../../core/safety/adult_guard.dart';
 import 'dart:convert';
 import 'package:flutter/foundation.dart';
@@ -111,11 +112,11 @@ class YtPage {
   static const empty = YtPage([], [], null);
 
   /// Reads the JSON the native feed returns (`items` + `continuation`); adult results are dropped here.
-  factory YtPage.parse(String raw) {
+  factory YtPage.parse(String raw, {bool prefetch = true}) {
     final page = YtPage._fromJson(jsonDecode(raw) as Map);
     // the first results are looked up in the background, so tapping one starts playing at once
     final firsts = [for (final v in page.videos.take(4)) v.url];
-    if (firsts.isNotEmpty) Engine.prefetch(firsts).ignore();
+    if (prefetch && firsts.isNotEmpty) Engine.prefetch(firsts).ignore();
     return page;
   }
 
@@ -272,6 +273,7 @@ class YtApi {
   static Future<bool> saveLogin() async {
     try {
       final ok = await _m.invokeMethod<bool>('ytSaveCookies') ?? false;
+      _clearSearchCache();
       signedIn.value = ok;
       return ok;
     } catch (_) {
@@ -283,6 +285,7 @@ class YtApi {
     try {
       await _m.invokeMethod<void>('ytSignOut');
     } catch (_) {}
+    _clearSearchCache();
     signedIn.value = false;
   }
 
@@ -304,6 +307,7 @@ class YtApi {
   }
 
   static final Map<String, _Cached> _cache = {};
+  static void _clearSearchCache() => _cache.removeWhere((key, _) => key.startsWith('s|'));
   static const _ttl = Duration(minutes: 5);
 
   static T? _hit<T>(String key) {
@@ -319,32 +323,34 @@ class YtApi {
 
   /// Searches like YouTube does: one type at a time (videos / playlists / shorts / channels) or everything mixed.
   /// Results are cached for five minutes, so switching tabs back and forth is instant.
-  static Future<YtPage> search(String query, {YtSearchType type = YtSearchType.all, String? continuation}) async {
-    final key = 's|${type.name}|${query.toLowerCase()}|${continuation ?? ''}';
+  static Future<YtPage> search(String query, {YtSearchType type = YtSearchType.all, String? continuation, MediaSearchRequest? request, bool refresh = false}) async {
+    request?.checkActive();
+    final key = 's|${signedIn.value}|${type.name}|${query.toLowerCase()}|${continuation ?? ''}';
     final hit = _hit<YtPage>(key);
-    if (hit != null) return hit;
+    if (!refresh && hit != null) return hit;
     YtPage page;
     switch (type) {
       case YtSearchType.all:
-        page = await fetch('search', query: query, continuation: continuation);
+        page = await fetch('search', query: query, continuation: continuation, request: request);
       case YtSearchType.videos:
-        page = await fetch('searchVideos', query: query, continuation: continuation);
+        page = await fetch('searchVideos', query: query, continuation: continuation, request: request);
       case YtSearchType.playlists:
-        page = await fetch('searchPlaylists', query: query, continuation: continuation);
+        page = await fetch('searchPlaylists', query: query, continuation: continuation, request: request);
       case YtSearchType.channels:
-        page = await fetch('searchChannels', query: query, continuation: continuation);
+        page = await fetch('searchChannels', query: query, continuation: continuation, request: request);
       case YtSearchType.shorts:
         // there is no shorts filter: search the topic as shorts and keep only the vertical ones, reading up to 3 pages
-        var cur = await fetch('search', query: continuation == null ? '$query #shorts' : query, continuation: continuation);
+        var cur = await fetch('search', query: continuation == null ? '$query #shorts' : query, continuation: continuation, request: request);
         final found = <YtVideo>[...cur.shorts];
         var next = cur.next;
         for (var i = 0; i < 2 && found.length < 9 && next != null; i++) {
-          cur = await fetch('search', query: query, continuation: next);
+          cur = await fetch('search', query: query, continuation: next, request: request);
           found.addAll([for (final v in cur.shorts) if (!found.any((e) => e.id == v.id)) v]);
           next = cur.next;
         }
         page = YtPage(found, const [], next);
     }
+    request?.checkActive();
     _put(key, page);
     return page;
   }
@@ -376,12 +382,17 @@ class YtApi {
   static Future<void> saveToWatchLater(String videoId) => _act('watchlater', videoId);
 
   /// kind: home | subs | channels | channel | channelPlaylists | search | searchVideos | searchPlaylists | searchChannels | watch.
-  static Future<YtPage> fetch(String kind, {String? query, String? continuation}) async {
+  static Future<YtPage> fetch(String kind, {String? query, String? continuation, MediaSearchRequest? request}) async {
+    request?.checkActive();
     if (kind.startsWith('search') && query != null && AdultGuard.isAdultQuery(query)) {
       AdultGuard.warn();
       throw const AdultBlockedException();
     }
-    final raw = await _m.invokeMethod<String>('ytFeed', {'kind': kind, 'query': query, 'continuation': continuation});
-    return YtPage.parse(raw!);
+    final raw = await _m.invokeMethod<String>('ytFeed', {
+      'kind': kind, 'query': query, 'continuation': continuation, if (request != null) 'searchId': request.id,
+    });
+    request?.checkActive();
+    return YtPage.parse(raw!, prefetch: !kind.startsWith('search') || kind == 'search' && continuation == null);
+
   }
 }
