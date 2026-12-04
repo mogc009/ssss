@@ -171,7 +171,7 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
     _plannedNext = next;
 
     final thumbnail = _items[next].thumbnail;
-    if (thumbnail.isNotEmpty) unawaited(precacheImage(NetworkImage(thumbnail), context, onError: (_, _) {}));
+    if (thumbnail.isNotEmpty) unawaited(precacheImage(NetworkImage(thumbnail), context, onError: (_, __) {}));
 
     try {
       final wifi = await Engine.isUnmeteredWifi();
