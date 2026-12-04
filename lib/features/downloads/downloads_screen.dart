@@ -329,6 +329,7 @@ class _ActiveTile extends ConsumerWidget {
         sub = switch (item.stage) {
           'waiting_network' => 'مستني رجوع الاتصال بالإنترنت',
           'waiting_wifi' => 'مستني الاتصال بالواي فاي',
+          'waiting_app' => 'هيكمل لما تفتح التطبيق',
           'waiting_rule' => 'مستني حسب إعدادات جدولة التحميل',
           'retry' => 'هيحاول تاني تلقائيًا بعد لحظات',
           _ => 'في الانتظار · ${item.label}',

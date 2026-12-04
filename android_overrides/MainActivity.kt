@@ -47,7 +47,7 @@ class MainActivity : FlutterActivity() {
             window.attributes=window.attributes.apply { preferredDisplayModeId=best.modeId }
         }
     }
-    override fun onResume() { super.onResume(); Updater.foreground = true; miniVideo?.setForeground(true) }
+    override fun onResume() { super.onResume(); Updater.foreground = true; miniVideo?.setForeground(true); runtime.resumeFromVisibleApp() }
     override fun onPause() { miniVideo?.setForeground(false); Updater.foreground = false; WebHooks.flush(); super.onPause() }
     override fun onStop() { WebHooks.flush(); super.onStop() }
     override fun onActivityResult(requestCode:Int,resultCode:Int,data:Intent?) {
@@ -378,7 +378,8 @@ class MainActivity : FlutterActivity() {
                 "mediaMarkers" -> result.success(PlaybackMarkers.handle(this,call))
                 "mediaConvert" -> MediaConvert.handle(this,runtime,call,result)
                 "deviceMedia" -> DeviceMedia.handle(this,runtime,call,result)
-                "updateEngine" -> runtime.background(result) { runtime.ensureInit(); runtime.updateNow() }
+                "engineStatus" -> runtime.background(result) { runtime.engineStatus() }
+                "updateEngine" -> runtime.background(result) { runtime.updateNow() }
                 else -> result.notImplemented()
             }
         }

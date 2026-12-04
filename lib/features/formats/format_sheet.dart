@@ -2,7 +2,6 @@ import '../../core/safety/adult_guard.dart';
 import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
-import 'package:video_player/video_player.dart';
 import '../../core/engine/engine.dart';
 import '../../core/engine/links.dart';
 import '../../core/player/play.dart';
@@ -18,6 +17,8 @@ import '../downloads/downloads_provider.dart';
 import '../downloads/schedule_sheet.dart';
 import '../subscriptions/auto_download.dart';
 import '../subscriptions/auto_download_sheet.dart';
+import 'format_choice.dart';
+import 'format_preview.dart';
 
 /// Opens the download sheet. [seed] lets the sheet show the title/thumbnail instantly
 /// (from a search result) while the formats are still being analysed. [replaceId] swaps an
@@ -83,10 +84,13 @@ class FormatSheet extends ConsumerStatefulWidget {
 class _FormatSheetState extends ConsumerState<FormatSheet> {
   MediaInfo? _loaded;
   Object? _error;
+  int _loadRevision = 0;
   Future<PlaylistInfo>? _playlist;
   bool _playlistMode = false;
   int _selected = -1;
-  bool _expanded = false;
+  bool _showQualities = false;
+  final _modeChoices = <bool, int>{};
+  final _previewKey = GlobalKey<FormatPreviewState>();
   int? _cap; // size cap (bytes) chosen from a preset
   String? _preset;
   final _excluded = <int>{};
@@ -95,9 +99,6 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
   bool _advanced = false;
   bool? _subs;
   final _picked = <int>{};
-  VideoPlayerController? _vc;
-  bool _previewing = false;
-  String? _previewErr;
   bool _busy = false;
   DateTime? _at; // when set, the download waits for this time
 
@@ -114,23 +115,26 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
 
   @override
   void dispose() {
-    _vc?.dispose();
     _name.dispose();
     super.dispose();
   }
 
   void _startLoad({bool refresh = false}) {
     _error = null;
+    final revision = ++_loadRevision;
+    final settingsReady = ref.read(settingsProvider.notifier).ready.catchError((Object _) {});
     Engine.info(widget.url, refresh: refresh).timeout(const Duration(seconds: 75), onTimeout: () => throw Exception('الاتصال بطيء: التحليل أخذ وقت أطول من المعتاد')).then((i) {
-      if (!mounted) return;
-      setState(() {
-        _loaded = i;
-        _initSelection(i);
+      return settingsReady.then((_) {
+        if (!mounted || revision != _loadRevision || _playlistMode) return;
+        setState(() {
+          _loaded = i;
+          _initSelection(i);
+        });
       });
     }, onError: (Object e) {
-      if (!mounted) return;
+      if (!mounted || revision != _loadRevision || _playlistMode) return;
       if (e is AdultBlockedException) {
-        Navigator.of(context).maybePop();
+        if (ModalRoute.of(context)?.isCurrent == true) Navigator.of(context).maybePop();
         return;
       }
       setState(() {
@@ -143,27 +147,23 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
     if (info.items.isNotEmpty && _picked.isEmpty) _picked.addAll(info.items.map((e) => e.index));
     if (info.items.length > 1) return;
     if (_selected >= 0) return;
-    final q = ref.read(settingsProvider).quality;
-    final o = info.options;
-    if (q == 'audio') {
-      final i = o.indexWhere((x) => x.audio);
-      _selected = i < 0 ? 0 : i;
-      return;
+    final preference = ref.read(settingsProvider).quality;
+    _selected = recommendedFormatIndex(info.options, audio: preference == 'audio', preference: preference);
+    if (_selected < 0) {
+      _selected = recommendedFormatIndex(info.options, audio: preference != 'audio', preference: preference);
     }
-    final target = int.tryParse(q);
-    if (target != null) {
-      var best = -1;
-      for (var i = 0; i < o.length; i++) {
-        final h = o[i].height;
-        if (!o[i].audio && h != null && h <= target && (best < 0 || h > (o[best].height ?? 0))) best = i;
-      }
-      if (best >= 0) {
-        _selected = best;
-        return;
-      }
-    }
-    final b = bestVideo(o);
-    _selected = b == null ? 0 : o.indexOf(b);
+  }
+
+  void _chooseMode(MediaInfo info, bool audio) {
+    final options = info.options;
+    final previous = _modeChoices[audio];
+    final next = previous ?? recommendedFormatIndex(options, audio: audio, preference: ref.read(settingsProvider).quality);
+    if (next < 0 || _selected == next) return;
+    setState(() {
+      _selected = next;
+      _preset = null;
+      _cap = null;
+    });
   }
 
   // ---------------------------------------------------------------- helpers
@@ -174,7 +174,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
   }
 
   void _done(String msg) {
-    if (!mounted) return;
+    if (!mounted || ModalRoute.of(context)?.isCurrent != true) return;
     final messenger = ScaffoldMessenger.of(context);
     Navigator.pop(context);
     messenger.showSnackBar(SnackBar(content: Text(msg)));
@@ -191,6 +191,7 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
   }
 
   void _applyPreset(MediaInfo info, String id) {
+    if (_busy) return;
     final o = info.options;
     int? cap;
     DownloadOption? pick;
@@ -209,65 +210,23 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
       case 'best':
         pick = bestVideo(o);
         break;
-      case 'audio':
-        final i = o.indexWhere((x) => x.audio);
-        pick = i < 0 ? null : o[i];
-        break;
     }
     pick ??= smallestVideo(o) ?? (o.isEmpty ? null : o.first);
     setState(() {
       _preset = id;
       _cap = cap;
-      if (pick != null) _selected = o.indexOf(pick);
+      if (pick != null) {
+        _selected = o.indexOf(pick);
+        _modeChoices[pick.audio] = _selected;
+      }
     });
   }
 
-  Future<void> _togglePreview(Preview p) async {
-    if (_previewing) {
-      final c = _vc;
-      setState(() {
-        _vc = null;
-        _previewing = false;
-      });
-      await c?.dispose();
-      return;
-    }
-    setState(() {
-      _previewing = true;
-      _previewErr = null;
-    });
-    final c = VideoPlayerController.networkUrl(
-      Uri.parse(p.url),
-      httpHeaders: p.headers,
-      formatHint: p.hls ? VideoFormat.hls : null,
-    );
-    _vc = c;
-    try {
-      await c.initialize();
-      if (!mounted || _vc != c) {
-        await c.dispose();
-        return;
-      }
-      await c.setLooping(true);
-      await c.play();
-      setState(() {});
-    } catch (_) {
-      if (mounted && _vc == c) {
-        setState(() {
-          _vc = null;
-          _previewing = false;
-          _previewErr = 'تعذر تشغيل المعاينة لهذا الفيديو';
-        });
-      }
-      await c.dispose();
-    }
-  }
-
-  Future<bool?> _confirmOver(int size, int cap) => showDialog<bool>(
+  Future<bool?> _confirmOver(DownloadOption option, int cap) => showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
           title: const Text('الحجم أكبر من الحد'),
-          content: Text('أصغر خيار متاح حجمه ${fmtBytes(size)} وده أكبر من الحد اللي اخترته (${fmtBytes(cap)}). تحمّله برضه؟'),
+          content: Text('الخيار المتاح حجمه ${formatDownloadSize(option, null)}، أكبر من الحد اللي اخترته (${fmtBytes(cap)}). تحمّله برضه؟'),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
             FilledButton(onPressed: () => Navigator.pop(ctx, true), child: const Text('تحميل برضه')),
@@ -279,18 +238,25 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
     if (_busy) return;
     final info = _loaded;
     final s = ref.read(settingsProvider);
+    final selected = _selected;
+    final cap = _cap;
+    final at = _at;
+    final name = _name.text.trim();
+    final subs = _subs;
+    final picked = {..._picked};
+    _previewKey.currentState?.stop();
     setState(() => _busy = true);
     try {
       if (!await _wifiOk() || !mounted) return;
       final n = ref.read(downloadsProvider.notifier);
 
       // Multi-file post: download the selected images/videos.
-      if (info != null && info.items.isNotEmpty) {
+      if (info != null && info.items.length > 1) {
         var added = 0;
         final ids = <String>[];
-        for (final it in info.items.where((x) => _picked.contains(x.index))) {
+        for (final it in info.items.where((x) => picked.contains(x.index))) {
           final id = await n.enqueueOne(
-            title: info.items.length > 1 ? '${info.title} (${it.index})' : info.title,
+            title: '${info.title} (${it.index})',
             url: info.url,
             thumbnail: it.thumbnail,
             option: const DownloadOption('الأصلي', false, 'b'),
@@ -301,19 +267,21 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
             ids.add(id);
           }
         }
-        if (_at != null && ids.isNotEmpty) await Engine.scheduleAdd(ids, _at!);
+        if (at != null && ids.isNotEmpty) await Engine.scheduleAdd(ids, at);
         _done(added == 0 ? 'الملفات دي موجودة بالفعل في القائمة' : 'تمت إضافة $added ملف للتحميل');
         return;
       }
 
       final DownloadOption opt;
-      if (info == null || info.options.isEmpty) {
+      if (info != null && info.items.length == 1) {
+        opt = const DownloadOption('الأصلي', false, 'b');
+      } else if (info == null || info.options.isEmpty) {
         // No quality list (some TikTok / short-video pages): download with the saved quality.
         opt = DownloadOption.forQuality(s.quality);
       } else {
-        opt = info.options[_selected.clamp(0, info.options.length - 1)];
-        if (_cap != null && opt.bytes != null && opt.bytes! > _cap!) {
-          final ok = await _confirmOver(opt.bytes!, _cap!);
+        opt = info.options[selected.clamp(0, info.options.length - 1)];
+        if (cap != null && opt.bytes != null && opt.bytes! > cap) {
+          final ok = await _confirmOver(opt, cap);
           if (ok != true || !mounted) return;
         }
       }
@@ -323,17 +291,18 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
         url: widget.url,
         thumbnail: info?.thumbnail ?? seed?.thumbnail,
         option: opt,
-        name: _name.text.trim(),
-        subs: _subs,
+        item: info != null && info.items.length == 1 ? info.items.single.index : 0,
+        name: name,
+        subs: subs,
       );
-      if (widget.replaceId != null) await n.forget(widget.replaceId!);
+      if (id != null && widget.replaceId != null) await n.forget(widget.replaceId!);
       if (id != null && (info == null || info.options.isEmpty)) {
         // Download started before analysis finished: fix title/thumbnail once known.
         Engine.info(widget.url).then((i) => n.retitle(id, i.title, i.thumbnail), onError: (Object _) {});
       }
-      if (_at != null && id != null) {
-        await Engine.scheduleAdd([id], _at!);
-        _done('اتجدول التحميل · ${fmtWhen(_at!)}');
+      if (at != null && id != null) {
+        await Engine.scheduleAdd([id], at);
+        _done('اتجدول التحميل · ${fmtWhen(at)}');
         return;
       }
       _done(id == null ? 'الرابط موجود بالفعل في القائمة' : 'بدأ التحميل · ${opt.label}');
@@ -349,21 +318,29 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
   @override
   Widget build(BuildContext context) {
     final vk = context.vk;
-    return Container(
-      decoration: BoxDecoration(color: vk.surface, borderRadius: const BorderRadius.vertical(top: Radius.circular(Rd.sheet))),
-      constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.94),
-      child: Column(mainAxisSize: MainAxisSize.min, children: [
-        Padding(
-          padding: const EdgeInsets.only(top: Sp.md, bottom: Sp.sm),
-          child: Container(width: 36, height: 4, decoration: BoxDecoration(color: vk.separator, borderRadius: BorderRadius.circular(2))),
+    return PopScope<void>(
+      onPopInvokedWithResult: (didPop, _) {
+        if (didPop) _previewKey.currentState?.stop();
+      },
+      child: AnimatedPadding(
+        duration: const Duration(milliseconds: 180),
+        padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
+        child: Container(
+          decoration: BoxDecoration(color: vk.surface, borderRadius: const BorderRadius.vertical(top: Radius.circular(Rd.sheet))),
+          constraints: BoxConstraints(maxHeight: MediaQuery.of(context).size.height * 0.94),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Padding(
+              padding: const EdgeInsets.only(top: Sp.md, bottom: Sp.sm),
+              child: Container(width: 36, height: 4, decoration: BoxDecoration(color: vk.separator, borderRadius: BorderRadius.circular(2))),
+            ),
+            Flexible(child: _playlistMode ? _playlistView() : _singleView()),
+          ]),
         ),
-        Flexible(child: _playlistMode ? _playlistView() : _singleView()),
-      ]),
+      ),
     );
   }
 
   Widget _singleView() {
-    final vk = context.vk;
     if (_error != null) {
       return Padding(
         padding: EdgeInsets.fromLTRB(Sp.lg, Sp.sm, Sp.lg, Sp.lg + MediaQuery.of(context).viewPadding.bottom),
@@ -380,61 +357,42 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
     final dur = fmtDuration(info?.duration ?? seed?.duration);
     final multi = info != null && info.items.length > 1;
 
+    final mediaPreview = info?.preview;
     final body = <Widget>[
-      if (_hasList(widget.url)) _playlistBanner(),
-      _previewArea(),
-      Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        GestureDetector(
-          onTap: info?.preview == null ? null : () => _togglePreview(info!.preview!),
-          child: Stack(alignment: Alignment.center, children: [
-            MediaThumb(url: thumb, width: 128, height: 72, badge: dur.isEmpty ? null : dur),
-            if (info?.preview != null)
-              Container(
-                width: 34,
-                height: 34,
-                decoration: const BoxDecoration(color: Colors.black54, shape: BoxShape.circle),
-                child: Ico(_previewing ? VI.close_rounded : VI.play_arrow_rounded, color: Colors.white),
-              ),
-          ]),
+      if (!multi && (info?.items.isEmpty ?? true)) ...[
+        FormatPreview(
+          key: _previewKey,
+          thumbnail: thumb,
+          duration: dur,
+          loading: info == null,
+          source: mediaPreview != null ? () async => mediaPreview : null,
         ),
-        const SizedBox(width: Sp.md),
-        Expanded(
-          child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            if (title.isEmpty) ...[
-              const VkSkeleton(height: 14),
-              const SizedBox(height: 8),
-              const VkSkeleton(width: 120, height: 14),
-            ] else
-              AnimatedSwitcher(
-                duration: const Duration(milliseconds: 200),
-                child: Text(title, key: ValueKey(title), maxLines: 3, overflow: TextOverflow.ellipsis, style: context.tt.titleSmall),
-              ),
-            const SizedBox(height: 4),
-            Text(uploader ?? _hostOf(widget.url), maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
-            if (info?.preview != null && !_previewing)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text('اضغط على الصورة لمعاينة الفيديو قبل التحميل', style: context.tt.labelSmall?.copyWith(color: vk.accent)),
-              ),
-            if (_previewErr != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 4),
-                child: Text(_previewErr!, style: context.tt.labelSmall?.copyWith(color: vk.danger)),
-              ),
-          ]),
-        ),
-      ]),
+        const SizedBox(height: Sp.md),
+      ],
+      if (title.isEmpty) ...[
+        const VkSkeleton(height: 14),
+        const SizedBox(height: Sp.xs),
+        const VkSkeleton(width: 120, height: 14),
+      ] else
+        Text(title, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.titleMedium),
+      const SizedBox(height: Sp.xs),
+      Text(uploader ?? _hostOf(widget.url), maxLines: 1, overflow: TextOverflow.ellipsis, style: context.tt.bodySmall),
       const SizedBox(height: Sp.lg),
+      if (_hasList(widget.url)) _playlistBanner(),
     ];
 
     if (info == null) {
       body.add(_optionsSkeleton());
     } else if (multi) {
       body.addAll(_postGrid(info));
+    } else if (info.items.length == 1) {
+      body.add(MediaThumb(url: thumb, width: double.infinity, height: 154));
+      body.add(_advancedOptions());
     } else {
       body.addAll(_optionsView(info));
     }
 
+    body.add(_secondaryActions(info, title: title, thumb: thumb));
     return Column(mainAxisSize: MainAxisSize.min, children: [
       Flexible(
         child: SingleChildScrollView(
@@ -442,47 +400,17 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
           child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: body),
         ),
       ),
-      _footer(info, title: title, thumb: thumb),
+      _footer(info),
     ]);
   }
 
-  Widget _previewArea() {
-    final c = _vc;
-    return AnimatedSize(
-      duration: const Duration(milliseconds: 240),
-      curve: Curves.easeOutCubic,
-      alignment: Alignment.topCenter,
-      child: !_previewing
-          ? const SizedBox(width: double.infinity)
-          : Padding(
-              padding: const EdgeInsets.only(bottom: Sp.md),
-              child: ClipRRect(
-                borderRadius: BorderRadius.circular(Rd.xl),
-                child: Container(
-                  color: Colors.black,
-                  height: 200,
-                  width: double.infinity,
-                  child: c != null && c.value.isInitialized
-                      ? Stack(alignment: Alignment.center, children: [
-                          Center(child: AspectRatio(aspectRatio: c.value.aspectRatio, child: VideoPlayer(c))),
-                          Positioned(
-                            left: 0,
-                            right: 0,
-                            bottom: 0,
-                            child: VideoProgressIndicator(c, allowScrubbing: true, padding: const EdgeInsets.all(6)),
-                          ),
-                        ])
-                      : const Center(child: CircularProgressIndicator(color: Colors.white)),
-                ),
-              ),
-            ),
-    );
+  void _openPlaylist() {
+    _previewKey.currentState?.stop();
+    setState(() {
+      _playlistMode = true;
+      _playlist = Engine.playlist(widget.url);
+    });
   }
-
-  void _openPlaylist() => setState(() {
-        _playlistMode = true;
-        _playlist = Engine.playlist(widget.url);
-      });
 
   Widget _playlistBanner() {
     final vk = context.vk;
@@ -559,131 +487,146 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
 
   /// Closes this sheet and offers audio-only streaming for the same link.
   void _listen(String title) {
+    _previewKey.currentState?.stop();
     Navigator.pop(context);
     final root = navigatorKey.currentContext;
     if (root != null) showListenSheet(root, widget.url, title: title.isEmpty ? null : title);
   }
 
-  Widget _optionsSkeleton() => const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        VkSkeleton(width: 90, height: 14),
-        SizedBox(height: Sp.md),
-        VkSkeleton(height: 52, radius: Rd.lg),
-        SizedBox(height: Sp.sm),
-        VkSkeleton(height: 52, radius: Rd.lg),
-        SizedBox(height: Sp.sm),
-        VkSkeleton(height: 52, radius: Rd.lg),
-        SizedBox(height: Sp.lg),
-      ]);
+  Widget _optionsSkeleton() => Padding(
+        padding: const EdgeInsets.only(bottom: Sp.md),
+        child: Text('بنحلّل الرابط عشان نعرض الجودات. تقدر تبدأ بالجودة المفضلة من غير انتظار.', style: context.tt.bodySmall),
+      );
 
   List<Widget> _optionsView(MediaInfo info) {
     final vk = context.vk;
-    final o = info.options;
-    if (o.isEmpty) {
-      // The analysis found no separate qualities: say so and let the person download with the saved one.
+    final choices = info.options;
+    final index = _selected;
+    if (choices.isEmpty || index < 0 || index >= choices.length) {
       return [
         Padding(
-          padding: const EdgeInsets.symmetric(vertical: Sp.lg),
-          child: Row(children: [
-            Ico(VI.info_outline_rounded, color: vk.warning, size: 20),
-            const SizedBox(width: Sp.sm),
-            Expanded(child: Text('مفيش جودات ظاهرة للفيديو ده. هيتحمّل بالجودة المفضلة عندك.', style: context.tt.bodyMedium)),
-            TextButton(onPressed: () => setState(() {
-              _loaded = null;
-              _error = null;
-              _startLoad(refresh: true);
-            }), child: const Text('إعادة التحليل')),
-          ]),
+          padding: const EdgeInsets.symmetric(vertical: Sp.md),
+          child: Text('مفيش جودات ظاهرة هنا. التحميل هيبدأ بالجودة المفضلة عندك.', style: context.tt.bodyMedium),
         ),
+        TextButton(onPressed: () => setState(() {
+          _previewKey.currentState?.stop();
+          _loaded = null;
+          _selected = -1;
+          _modeChoices.clear();
+          _cap = null;
+          _preset = null;
+          _startLoad(refresh: true);
+        }), child: const Text('إعادة التحليل')),
+        _advancedOptions(),
       ];
     }
-    final hasSizes = o.any((x) => !x.audio && x.bytes != null);
-    final audioIdx = [for (var i = 0; i < o.length; i++) if (o[i].audio) i];
-    final videoIdx = [for (var i = 0; i < o.length; i++) if (!o[i].audio) i];
-
-    // Collapsed view: two audio rows + a "fast" and a "best" video row (like Snaptube).
-    final keep = <int>{...audioIdx.take(2)};
-    if (videoIdx.isNotEmpty) {
-      var quick = videoIdx.first;
-      for (final i in videoIdx) {
-        if (((o[i].height ?? 0) - 360).abs() < ((o[quick].height ?? 0) - 360).abs()) quick = i;
-      }
-      keep.add(quick);
-      keep.add(videoIdx.first);
-    }
-    if (_selected >= 0) keep.add(_selected);
-    const showAll = true; // every quality is listed, so the person can pick any of them
-    bool visible(int i) => showAll || keep.contains(i);
-
+    final selected = choices[index];
+    final hasAudio = choices.any((o) => o.audio);
+    final hasVideo = choices.any((o) => !o.audio);
+    final hasVideoSizes = choices.any((o) => !o.audio && o.bytes != null);
+    final recommendation = recommendedFormatIndex(choices, audio: selected.audio, preference: ref.read(settingsProvider).quality);
+    final qualityIndices = [for (var i = 0; i < choices.length; i++) if (choices[i].audio == selected.audio) i];
+    final overCap = _cap != null && selected.bytes != null && selected.bytes! > _cap!;
     final presets = <(String, String, VIcon)>[
       ('mobile', 'مناسب للموبايل', VI.smartphone_rounded),
-      if (hasSizes) ('cap25', 'أقل من 25 ميجا', VI.data_saver_on_rounded),
-      if (hasSizes) ('cap50', 'أقل من 50 ميجا', VI.data_saver_on_rounded),
+      if (hasVideoSizes) ('cap25', 'حوالي 25 ميجا أو أقل', VI.data_saver_on_rounded),
+      if (hasVideoSizes) ('cap50', 'حوالي 50 ميجا أو أقل', VI.data_saver_on_rounded),
       ('best', 'أعلى جودة', VI.hd_rounded),
-      ('audio', 'صوت فقط', VI.music_note_rounded),
     ];
 
-    final sel = (_selected >= 0 && _selected < o.length) ? o[_selected] : null;
-    final selBytes = sel?.bytes;
-    final overCap = _cap != null && sel != null && sel.bytes != null && sel.bytes! > _cap!;
-
-    Widget section(String label, List<int> idx) {
-      final rows = [for (final i in idx) if (visible(i)) _optionRow(o, i)];
-      if (rows.isEmpty) return const SizedBox.shrink();
-      return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-        Padding(
-          padding: const EdgeInsets.only(top: Sp.sm, bottom: Sp.xs),
-          child: Text(label, style: context.tt.labelMedium?.copyWith(color: vk.textSecondary)),
-        ),
-        ...rows,
-      ]);
-    }
-
     return [
-      SizedBox(
-        height: 38,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          itemCount: presets.length,
-          separatorBuilder: (_, __) => const SizedBox(width: Sp.sm),
-          itemBuilder: (_, i) => VkChip(
-            label: presets[i].$2,
-            icon: presets[i].$3,
-            selected: _preset == presets[i].$1,
-            onTap: () => _applyPreset(info, presets[i].$1),
-          ),
+      if (hasAudio && hasVideo)
+        Container(
+          padding: const EdgeInsets.all(Sp.xs),
+          decoration: BoxDecoration(color: vk.surfaceAlt, borderRadius: BorderRadius.circular(Rd.lg)),
+          child: Row(children: [
+            Expanded(child: _mediaTab(info, audio: false, selected: !selected.audio)),
+            const SizedBox(width: Sp.xs),
+            Expanded(child: _mediaTab(info, audio: true, selected: selected.audio)),
+          ]),
         ),
+      const SizedBox(height: Sp.sm),
+      Container(
+        key: const ValueKey('format-recommendation'),
+        padding: const EdgeInsets.symmetric(horizontal: Sp.md, vertical: Sp.sm),
+        decoration: BoxDecoration(color: vk.primaryTint, borderRadius: BorderRadius.circular(Rd.lg)),
+        child: Row(children: [
+          Ico(selected.audio ? VI.music_note_rounded : VI.videocam_rounded, color: vk.accent),
+          const SizedBox(width: Sp.md),
+          Expanded(child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Text(index == recommendation ? 'الجودة المقترحة' : 'الجودة المختارة', style: context.tt.labelSmall?.copyWith(color: vk.accent)),
+            Text(selected.label, style: context.tt.titleSmall, maxLines: 1, overflow: TextOverflow.ellipsis),
+          ])),
+          const SizedBox(width: Sp.sm),
+          Text(formatDownloadSize(selected, info.duration), style: context.tt.labelMedium?.copyWith(color: vk.textSecondary)),
+        ]),
       ),
-      AnimatedSize(
-        duration: const Duration(milliseconds: 220),
-        alignment: Alignment.topCenter,
-        child: overCap
-            ? Container(
-                margin: const EdgeInsets.only(top: Sp.sm),
-                padding: const EdgeInsets.all(Sp.md),
-                decoration: BoxDecoration(color: vk.warning.withAlpha(32), borderRadius: BorderRadius.circular(Rd.lg)),
-                child: Row(children: [
-                  Ico(VI.info_outline_rounded, color: vk.warning, size: 20),
-                  const SizedBox(width: Sp.sm),
-                  Expanded(
-                    child: Text(
-                      'أصغر جودة متاحة (${fmtBytes(selBytes)}) أكبر من الحد المطلوب (${fmtBytes(_cap)}). هنسألك قبل التحميل.',
-                      style: context.tt.bodySmall?.copyWith(color: vk.text),
-                    ),
-                  ),
-                ]),
-              )
-            : const SizedBox(width: double.infinity),
-      ),
-      section('الموسيقى', audioIdx),
-      section('فيديو', videoIdx),
+      if (overCap)
+        Padding(
+          padding: const EdgeInsets.only(top: Sp.sm),
+          child: Text('الحجم المتوقع أكبر من الحد المختار. هنسألك قبل التحميل.', style: context.tt.bodySmall?.copyWith(color: vk.warning)),
+        ),
+      if (qualityIndices.length > 1 || !selected.audio)
+        ExpansionTile(
+          key: const ValueKey('format-all-qualities'),
+          tilePadding: EdgeInsets.zero,
+          shape: const Border(),
+          initiallyExpanded: _showQualities,
+          onExpansionChanged: (expanded) => _showQualities = expanded,
+          title: Text('كل الجودات', style: context.tt.labelLarge),
+          leading: Ico(VI.high_quality_rounded, size: 20, color: vk.textSecondary),
+          children: [
+            if (!selected.audio) Padding(
+              padding: const EdgeInsets.only(bottom: Sp.sm),
+              child: Align(
+                alignment: AlignmentDirectional.centerStart,
+                child: Wrap(
+                  spacing: Sp.xs,
+                  runSpacing: Sp.xs,
+                  children: [
+                    for (final preset in presets)
+                      VkChip(label: preset.$2, icon: preset.$3, selected: _preset == preset.$1,
+                          onTap: () => _applyPreset(info, preset.$1)),
+                  ],
+                ),
+              ),
+            ),
+            for (final i in qualityIndices) _optionRow(info, i),
+          ],
+        ),
       _advancedOptions(),
       const SizedBox(height: Sp.sm),
     ];
   }
 
-  Widget _optionRow(List<DownloadOption> opts, int i) {
+  Widget _mediaTab(MediaInfo info, {required bool audio, required bool selected}) {
     final vk = context.vk;
-    final o = opts[i];
+    return Semantics(
+      selected: selected,
+      button: true,
+      child: Material(
+        color: selected ? vk.surface : Colors.transparent,
+        borderRadius: BorderRadius.circular(Rd.lg),
+        child: InkWell(
+          key: ValueKey(audio ? 'format-audio-mode' : 'format-video-mode'),
+          borderRadius: BorderRadius.circular(Rd.lg),
+          onTap: _busy ? null : () => _chooseMode(info, audio),
+          child: Padding(
+            padding: const EdgeInsets.all(Sp.sm),
+            child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
+              Ico(audio ? VI.music_note_rounded : VI.videocam_rounded, color: selected ? vk.accent : vk.textSecondary, size: 19),
+              const SizedBox(width: Sp.xs),
+              Text(audio ? 'صوت' : 'فيديو', style: context.tt.labelLarge?.copyWith(color: selected ? vk.accent : vk.textSecondary)),
+            ]),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _optionRow(MediaInfo info, int i) {
+    final vk = context.vk;
+    final o = info.options[i];
     final sel = i == _selected;
     return Padding(
       padding: const EdgeInsets.only(bottom: 6),
@@ -692,8 +635,9 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
         borderRadius: BorderRadius.circular(Rd.lg),
         child: InkWell(
           borderRadius: BorderRadius.circular(Rd.lg),
-          onTap: () => setState(() {
+          onTap: _busy ? null : () => setState(() {
             _selected = i;
+            _modeChoices[o.audio] = i;
             _preset = null;
             _cap = null;
           }),
@@ -715,11 +659,10 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
                   Text(_noteFor(o), style: context.tt.bodySmall),
                 ]),
               ),
-              if (o.bytes != null)
-                Padding(
-                  padding: const EdgeInsetsDirectional.only(end: Sp.md),
-                  child: Text(fmtBytes(o.bytes), textDirection: TextDirection.ltr, style: context.tt.labelMedium?.copyWith(color: vk.textSecondary)),
-                ),
+              Padding(
+                padding: const EdgeInsetsDirectional.only(end: Sp.sm),
+                child: Text(formatDownloadSize(o, info.duration), style: context.tt.labelSmall?.copyWith(color: vk.textSecondary)),
+              ),
               AnimatedContainer(
                 duration: const Duration(milliseconds: 180),
                 width: 22,
@@ -804,69 +747,71 @@ class _FormatSheetState extends ConsumerState<FormatSheet> {
     ];
   }
 
-  Widget _footer(MediaInfo? info, {required String title, String? thumb}) {
+  Widget _secondaryActions(MediaInfo? info, {required String title, String? thumb}) {
     final vk = context.vk;
-    String label = 'تحميل';
-    var enabled = true;
-    if (info != null && info.items.length > 1) {
-      label = 'تحميل المحدد (${_picked.length})';
-      enabled = _picked.isNotEmpty;
-    } else if (info != null && _selected >= 0 && _selected < info.options.length) {
-      final o = info.options[_selected];
-      label = o.bytes == null ? 'تحميل · ${o.label}' : 'تحميل · ${o.label} · ${fmtBytes(o.bytes)}';
-    } else if (info == null || info.options.isEmpty) {
-      label = 'تحميل بالجودة المفضلة';
-    }
-    if (_at != null) label = 'جدولة · ${fmtClock(_at!)}';
-    return Container(
-      padding: EdgeInsets.fromLTRB(Sp.lg, Sp.md, Sp.lg, Sp.md + MediaQuery.of(context).viewPadding.bottom),
-      decoration: BoxDecoration(color: vk.surface, border: Border(top: BorderSide(color: vk.separator, width: 0.5))),
-      child: Row(children: [
-        IconButton.filledTonal(
-          tooltip: 'إضافة إلى مجموعة',
-          icon: const Ico(VI.bookmark_add_outlined),
-          onPressed: () => showAddToCollection(
-            context,
-            ref,
-            title: title.isEmpty ? _hostOf(widget.url) : title,
-            url: widget.url,
-            thumbnail: thumb,
-          ),
-        ),
-        if (info == null || info.items.isEmpty) ...[
-          const SizedBox(width: Sp.xs),
+    return Align(
+      alignment: AlignmentDirectional.centerStart,
+      child: Wrap(
+        spacing: Sp.sm,
+        runSpacing: Sp.xs,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
           IconButton.filledTonal(
-            tooltip: 'استماع صوت فقط من غير تحميل',
-            icon: const Ico(VI.headphones_rounded),
-            onPressed: () => _listen(title),
+            tooltip: 'إضافة إلى مجموعة',
+            icon: const Ico(VI.bookmark_add_outlined),
+            onPressed: _busy ? null : () {
+              _previewKey.currentState?.stop();
+              showAddToCollection(context, ref, title: title.isEmpty ? _hostOf(widget.url) : title,
+                  url: widget.url, thumbnail: thumb);
+            },
+          ),
+          if (info == null || info.items.isEmpty)
+            IconButton.filledTonal(
+              tooltip: 'استماع صوت فقط من غير تحميل',
+              icon: const Ico(VI.headphones_rounded),
+              onPressed: _busy ? null : () => _listen(title),
+            ),
+          IconButton.filledTonal(
+            tooltip: _at == null ? 'تحميل في وقت محدد' : 'إلغاء الجدولة',
+            icon: Ico(_at == null ? VI.schedule_rounded : VI.close_rounded, color: _at == null ? null : vk.accent),
+            onPressed: _busy ? null : () async {
+              if (_at != null) {
+                setState(() => _at = null);
+                return;
+              }
+              _previewKey.currentState?.stop();
+              final t = await pickScheduleTime(context);
+              if (t != null && mounted) setState(() => _at = t);
+            },
           ),
         ],
-        const SizedBox(width: Sp.xs),
-        IconButton.filledTonal(
-          tooltip: _at == null ? 'تحميل في وقت محدد' : 'إلغاء الجدولة',
-          icon: Ico(_at == null ? VI.schedule_rounded : VI.close_rounded, color: _at == null ? null : vk.accent),
-          onPressed: () async {
-            if (_at != null) {
-              setState(() => _at = null);
-              return;
-            }
-            final t = await pickScheduleTime(context);
-            if (t != null && mounted) setState(() => _at = t);
-          },
-        ),
-        const SizedBox(width: Sp.md),
-        Expanded(
-          child: AnimatedSwitcher(
-            duration: const Duration(milliseconds: 150),
-            child: VkButton(
-              key: ValueKey(label),
-              label: _busy ? 'جارٍ الإضافة…' : label,
-              icon: _at == null ? VI.download_rounded : VI.schedule_rounded,
-              onPressed: (enabled && !_busy) ? _download : null,
-            ),
-          ),
-        ),
-      ]),
+      ),
+    );
+  }
+
+  Widget _footer(MediaInfo? info) {
+    final vk = context.vk;
+    final isPost = info != null && info.items.length > 1;
+    final enabled = !isPost || _picked.isNotEmpty;
+    final opt = info != null && _selected >= 0 && _selected < info.options.length ? info.options[_selected] : null;
+    final label = _busy
+        ? 'جارٍ الإضافة…'
+        : _at != null
+            ? 'جدولة التحميل · ${fmtClock(_at!)}'
+            : isPost
+                ? 'تحميل المحدد (${_picked.length})'
+                : opt == null
+                    ? 'تحميل بالجودة المفضلة'
+                    : opt.audio ? 'تحميل الصوت' : 'تحميل الفيديو';
+    return Container(
+      padding: EdgeInsets.fromLTRB(Sp.lg, Sp.sm, Sp.lg, Sp.md + MediaQuery.of(context).viewPadding.bottom),
+      decoration: BoxDecoration(color: vk.surface, border: Border(top: BorderSide(color: vk.separator, width: 0.5))),
+      child: VkButton(
+        key: const ValueKey('format-download'),
+        label: label,
+        icon: _at == null ? VI.download_rounded : VI.schedule_rounded,
+        onPressed: enabled && !_busy ? _download : null,
+      ),
     );
   }
 

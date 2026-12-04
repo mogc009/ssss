@@ -10,12 +10,16 @@ import 'package:vidora/core/theme/vk_tokens.dart';
 import 'package:vidora/features/youtube/yt_api.dart';
 import 'package:vidora/features/youtube/yt_shorts_screen.dart';
 import 'download_resume.dart';
+import 'engine_footprint.dart';
+import 'library_duplicates.dart';
 import 'playback_markers_test.dart';
 import 'startup_timing.dart';
 
 void main() {
   final binding = IntegrationTestWidgetsFlutterBinding.ensureInitialized();
+  registerEngineFootprintTest(binding);
   registerDownloadResumeTest();
+  registerLibraryDuplicateTest();
   registerPlaybackMarkerTest();
   registerStartupTimingTest(binding);
   const engine = MethodChannel('vidora/engine');
@@ -44,6 +48,43 @@ void main() {
     (binding.reportData ??= <String, dynamic>{})['first_frame_ms'] = firstFrameMs;
     debugPrint('Media journey first frame observed in $firstFrameMs ms');
     await until(() => player.value.position > Duration.zero);
+    final fixtureBytes = await low.readAsBytes();
+    final http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(() => http.close(force: true));
+    http.listen((request) async {
+      final response = request.response;
+      final range = RegExp(r'^bytes=(\d+)-').firstMatch(request.headers.value(HttpHeaders.rangeHeader) ?? '');
+      final offset = range == null ? 0 : int.parse(range.group(1)!);
+      if (offset >= fixtureBytes.length) {
+        response.statusCode = HttpStatus.requestedRangeNotSatisfiable;
+        response.headers.set(HttpHeaders.contentRangeHeader, 'bytes */${fixtureBytes.length}');
+      } else {
+        response.headers.contentType = ContentType('video', 'mp4');
+        response.headers.set(HttpHeaders.acceptRangesHeader, 'bytes');
+        if (range != null) {
+          response.statusCode = HttpStatus.partialContent;
+          response.headers.set(HttpHeaders.contentRangeHeader,
+              'bytes $offset-${fixtureBytes.length - 1}/${fixtureBytes.length}');
+        }
+        response.contentLength = fixtureBytes.length - offset;
+        response.add(fixtureBytes.sublist(offset));
+      }
+      await response.close();
+    });
+    await player.pause();
+    final online = WatchPlayer();
+    try {
+      final onlineClock = Stopwatch()..start();
+      await online.open('http://127.0.0.1:${http.port}/low.mp4', {},
+          autoPlay: true, fastStart: true, waitForFirstFrame: true);
+      expect(online.firstFrame, isTrue);
+      await until(() => online.value.isPlaying);
+      binding.reportData!['remote_fixture_first_frame_ms'] = onlineClock.elapsedMilliseconds;
+    } finally {
+      online.dispose();
+    }
+    await player.play();
+    await until(() => player.value.isPlaying);
     final invalid = WatchPlayer();
     try {
       await expectLater(

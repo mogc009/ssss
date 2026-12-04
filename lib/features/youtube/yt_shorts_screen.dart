@@ -170,14 +170,16 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
     if (!mounted || next >= _items.length || _plannedNext == next) return;
     _plannedNext = next;
 
-    final thumbnail = _items[next].thumbnail;
-    if (thumbnail.isNotEmpty) unawaited(precacheImage(NetworkImage(thumbnail), context, onError: (_, __) {}));
-
     try {
       final wifi = await Engine.isUnmeteredWifi();
       final prefs = await SharedPreferences.getInstance();
       if (!mounted || _plannedNext != next || next != _index + 1) return;
       final saveData = prefs.getBool(AppSettings.shortsDataSaverKey) ?? true;
+      final thumbnail = _items[next].thumbnail;
+      if ((wifi || !saveData) && thumbnail.isNotEmpty) {
+        final cover = ResizeImage.resizeIfNeeded(540, null, NetworkImage(thumbnail));
+        unawaited(precacheImage(cover, context, onError: (_, __) {}));
+      }
       if (wifi) {
         _preloadMonitor?.cancel();
         _preloadMonitor = Timer.periodic(const Duration(seconds: 2), (timer) async {
@@ -436,10 +438,10 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
       if (c == null || !c.value.isInitialized)
         ImageFiltered(
           imageFilter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-          child: Image.network(v.thumbnail, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+          child: Image.network(v.thumbnail, cacheWidth: 540, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
         )
       else
-        Image.network(v.thumbnail, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+        Image.network(v.thumbnail, cacheWidth: 540, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
       if (c != null && c.value.isInitialized)
         TweenAnimationBuilder<double>(
           tween: Tween(begin: 0, end: 1),

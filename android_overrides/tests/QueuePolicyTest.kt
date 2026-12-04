@@ -24,6 +24,28 @@ class QueuePolicyTest {
         assertEquals("retry", QueuePolicy.nextStage(wifi, backingOff = true))
         assertEquals("", QueuePolicy.nextStage(wifi, backingOff = false))
     }
+    @Test fun processRestartOnlyRequeuesInterruptedWorkers() {
+        assertEquals("queued", QueuePolicy.restoredStatus("running"))
+        assertEquals("queued", QueuePolicy.restoredStatus("queued"))
+        assertEquals("paused", QueuePolicy.restoredStatus("paused"))
+        assertEquals("done", QueuePolicy.restoredStatus("done"))
+        assertEquals("error", QueuePolicy.restoredStatus("error"))
+    }
+    @Test fun defaultRouteSwitchRestartsOnlyWhenThereIsAUsableNewRoute() {
+        assertEquals(true, QueuePolicy.switchRequiresResume(10L, 11L, null))
+        assertEquals(false, QueuePolicy.switchRequiresResume(10L, 11L, "waiting_wifi"))
+        assertEquals(false, QueuePolicy.switchRequiresResume(11L, 11L, null))
+        assertEquals(false, QueuePolicy.switchRequiresResume(null, 11L, null))
+        assertEquals(false, QueuePolicy.switchRequiresResume(11L, null, "waiting_network"))
+    }
+    @Test fun diskBudgetUsesOnlyRemainingBytesAndProtectsOtherJobsAndTheOs() {
+        val margin = QueuePolicy.SPACE_MARGIN_BYTES
+        assertEquals(true, QueuePolicy.diskCanFit(margin + 75L, 100L, 45L, 20L))
+        assertEquals(false, QueuePolicy.diskCanFit(margin + 74L, 100L, 45L, 20L))
+        assertEquals(true, QueuePolicy.diskCanFit(margin, -1L, 0L))
+        assertEquals(false, QueuePolicy.diskCanFit(margin - 1, -1L, 0L))
+        assertEquals(false, QueuePolicy.diskCanFit(margin, Long.MAX_VALUE, 0L, Long.MAX_VALUE))
+    }
     @Test fun resumeAppendsOnlyFromExactOffsetWithConsistentRange() {
         assertEquals(128L..255L, QueuePolicy.partialRange("bytes 128-255/256", 128L))
         assertEquals(128L..255L, QueuePolicy.partialRange("bytes 128-255/*", 128L))

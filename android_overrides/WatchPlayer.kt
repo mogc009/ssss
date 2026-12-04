@@ -9,6 +9,7 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
@@ -53,7 +54,15 @@ class WatchPlayer(private val context: Context, engine: FlutterEngine) {
             "create" -> {
                 val entry = textures.createSurfaceTexture()
                 val surface = Surface(entry.surfaceTexture())
-                val player = ExoPlayer.Builder(context).build()
+                val builder = ExoPlayer.Builder(context)
+                if (call.argument<Boolean>("fastStart") == true) {
+                    builder.setLoadControl(DefaultLoadControl.Builder()
+                        .setBufferDurationsMsForStreaming(DefaultLoadControl.DEFAULT_MIN_BUFFER_MS,
+                            DefaultLoadControl.DEFAULT_MAX_BUFFER_MS, 600,
+                            DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS)
+                        .build())
+                }
+                val player = builder.build()
                 player.setAudioAttributes(androidx.media3.common.AudioAttributes.DEFAULT, true)
                 player.setVideoSurface(surface)
                 val session = Session(entry, surface, player)
@@ -78,6 +87,7 @@ class WatchPlayer(private val context: Context, engine: FlutterEngine) {
                 val audio = call.argument<String>("audio").orEmpty()
                 s.firstFrame = false
                 p.setMediaSource(if (audio.isEmpty()) video else MergingMediaSource(video, source(audio)), call.argument<Number>("position")?.toLong() ?: 0)
+                p.playWhenReady = call.argument<Boolean>("autoPlay") == true
                 p.prepare()
             }
             "align" -> {

@@ -18,6 +18,7 @@ current["timing_fixture_version"] = 1
 Path("performance.json").write_text(json.dumps(current, indent=2) + "\n")
 
 measurements = {
+    "remote_fixture_first_frame_ms": ("أول صورة من فيديو HTTP تجريبي", "ms"),
     "first_frame_ms": ("أول صورة من ملف محلي", "ms"),
     "cached_search_result_ms": ("أول نتيجة بحث محفوظة", "ms"),
     "library_first_item_ms": ("أول عنصر ظاهر في مكتبة الاختبار", "ms"),
@@ -37,3 +38,10 @@ for key, (name, unit) in measurements.items():
     else:
         print(f"| {name} | {now:,} {unit} | — | — |")
 print("\nتوقيت التشغيل والبحث والمكتبة مقاس ببيانات اختبار على محاكي أندرويد.")
+if "debug_fixture_engine_after_bytes" in current:
+    before_engine = current["debug_fixture_engine_before_bytes"]
+    after_engine = current["debug_fixture_engine_after_bytes"]
+    print(f"\nملفات المحرك في نسخة المحاكي قبل التجهيز وبعده: {before_engine:,} ← {after_engine:,} بايت.")
+    installed = current.get("debug_fixture_installed_app_bytes")
+    if installed is not None:
+        print(f"حجم تثبيت نسخة المحاكي التجريبية حسب أندرويد: {installed:,} بايت (مش حجم تثبيت نسخة الموبايل).")

@@ -31,7 +31,8 @@ import 'yt_watch_sheet.dart';
 class YtWatchScreen extends StatefulWidget {
   final YtVideo video;
   final Duration? start;
-  const YtWatchScreen({super.key, required this.video, this.start});
+  final Stopwatch? startup;
+  const YtWatchScreen({super.key, required this.video, this.start, this.startup});
   @override
   State<YtWatchScreen> createState() => _YtWatchScreenState();
 }
@@ -43,6 +44,9 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
   final _history = <YtVideo>[];
 
   WatchPlayer? _vc;
+  WatchPlayer? _pendingWatch;
+  int? _relatedPrefetchToken;
+  Duration? _resumeAfterFailure;
   bool _streamLoading = true;
   bool _opening = false;
   String? _streamErr;
@@ -81,7 +85,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
     _scroll.addListener(_onScroll);
     // the state already starts in "loading": read the stream and the page data in parallel
     final tok = ++_token;
-    unawaited(_loadStream(_cur, tok, resume: widget.start));
+    unawaited(_loadStream(_cur, tok, resume: widget.start, startup: widget.startup));
     unawaited(_loadData(_cur, tok));
   }
 
@@ -99,6 +103,8 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
   // ------------------------------------------------------------------ loading
   void _releasePlayer() {
     _cancelQualityChange();
+    _pendingWatch?.dispose();
+    _pendingWatch = null;
     final c = _vc;
     if (c != null && c.value.isInitialized) {
       unawaited(WatchHistory.save(_cur.id, _title, _ended ? Duration.zero : c.value.position));
@@ -118,13 +124,14 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
   }
 
   /// Starts [v]: the stream (to play) and the page data (details + related) are read in parallel.
-  void _start(YtVideo v) {
+  void _start(YtVideo v, {Stopwatch? startup}) {
     _releasePlayer();
     _hide?.cancel();
     final tok = ++_token;
     setState(() {
       _ps = null;
       _psAudioUrl = '';
+      _resumeAfterFailure = null;
       _retryCached = _refreshLink = false;
       _manual = false;
       _checkpoint = -1;
@@ -141,18 +148,19 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
       _controls = true;
     });
     if (_scroll.hasClients) _scroll.jumpTo(0);
-    unawaited(_loadStream(v, tok));
+    unawaited(_loadStream(v, tok, startup: startup));
     unawaited(_loadData(v, tok));
   }
 
   /// Opens another video on this page and remembers the current one for the back button.
   void _goto(YtVideo v) {
     if (v.id == _cur.id) return;
+    final startup = Stopwatch()..start();
     _history.add(_cur);
-    _start(v);
+    _start(v, startup: startup);
   }
 
-  Future<void> _loadStream(YtVideo v, int tok, {Duration? resume}) async {
+  Future<void> _loadStream(YtVideo v, int tok, {Duration? resume, Stopwatch? startup}) async {
     _lookup?.cancel();
     final lookup = _lookup = PlaybackLookup();
     _opening = false;
@@ -160,14 +168,16 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
     var audioUrl = cached == null ? '' : _psAudioUrl;
     final refresh = _refreshLink;
     _retryCached = false;
-    final timer = Stopwatch()..start();
+    final timer = startup ?? (Stopwatch()..start());
+    _resumeAfterFailure = resume;
     int? resolvedMs;
     bool opening = false;
     WatchPlayer? pending;
     bool current() => mounted && tok == _token && identical(_lookup, lookup);
     try {
       if (!_manual && cached == null) {
-        final preferred = await WatchPlayer.channel.invokeMethod<int>('preferred') ?? 0;
+        final preferred = await WatchPlayer.channel.invokeMethod<int>('preferred')
+            .timeout(const Duration(milliseconds: 350), onTimeout: () => null) ?? 0;
         if (!current()) return;
         _maxH = preferred;
       }
@@ -188,20 +198,23 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
       opening = true;
       setState(() => _opening = true);
       final c = WatchPlayer();
-      pending = c;
-      await c.open(stream.url, stream.headers, audio: audioUrl, start: resume);
+      pending = _pendingWatch = c;
+      await c.open(stream.url, stream.headers, audio: audioUrl, start: resume,
+          autoPlay: true, fastStart: true, waitForFirstFrame: true);
       if (!current()) return;
+      timer.stop();
+      DiagLog.add('playback', 'stage=first_frame elapsedMs=${timer.elapsedMilliseconds} resolveMs=$resolvedMs');
       if (_audioOnly) await c.audio(true);
       if (!current()) return;
-      await c.play();
-      if (!current()) return;
       c.addListener(_tick);
-      pending = null;
+      pending = _pendingWatch = null;
       setState(() {
         _vc = c;
+        _resumeAfterFailure = null;
         _streamLoading = false;
         _refreshLink = false;
       });
+      unawaited(_prefetchRelatedWhenReady(tok));
       _poke();
     } catch (e) {
       if (!current()) return;
@@ -220,8 +233,21 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
             : detail;
       });
     } finally {
+      if (identical(_pendingWatch, pending)) _pendingWatch = null;
       pending?.dispose();
     }
+  }
+
+  void _cancelStream() {
+    _lookup?.cancel();
+    _lookup = null;
+    _pendingWatch?.dispose();
+    _pendingWatch = null;
+    setState(() {
+      _streamLoading = false;
+      _opening = false;
+      _streamErr = 'ألغيت تجهيز الفيديو';
+    });
   }
 
   void _retryStream() {
@@ -230,7 +256,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
       _streamLoading = true;
       _streamErr = null;
     });
-    unawaited(_loadStream(_cur, _token));
+    unawaited(_loadStream(_cur, _token, resume: _resumeAfterFailure));
   }
 
   Future<void> _loadData(YtVideo v, int tok) async {
@@ -247,13 +273,22 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
         _related
           ..clear()
           ..addAll([for (final r in d.related.videos) if (r.id != v.id) r]);
-        unawaited(Engine.prefetch([for (final r in _related.take(3)) r.url]));
         _relNext = d.related.next;
       });
+      unawaited(_prefetchRelatedWhenReady(tok));
     } catch (e) {
       if (!mounted || tok != _token) return;
       setState(() => _dataErr = e);
     }
+  }
+
+  Future<void> _prefetchRelatedWhenReady(int token) async {
+    if (_vc?.firstFrame != true || _related.isEmpty || _relatedPrefetchToken == token) return;
+    _relatedPrefetchToken = token;
+    try {
+      if (!await Engine.isUnmeteredWifi() || !mounted || token != _token || _vc?.firstFrame != true) return;
+      await Engine.prefetch([for (final r in _related.take(2)) r.url]);
+    } catch (_) {}
   }
 
   Future<void> _loadRelated() async {
@@ -294,6 +329,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
       _cancelQualityChange();
       c.removeListener(_tick);
       _vc = null;
+      _resumeAfterFailure = v.position;
       scheduleMicrotask(c.dispose);
       setState(() { _streamErr = 'حصل خطأ أثناء التشغيل. جرب تاني'; _refreshLink = true; });
       return;
@@ -477,7 +513,19 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
     }
   }
 
-  void _download() => showFormatSheet(context, _cur.url, seed: _cur.toSearchItem());
+  Future<void> _download() => _openDownload(_cur);
+
+  Future<void> _openDownload(YtVideo video) async {
+    final player = _vc;
+    final wasPlaying = player?.value.isPlaying ?? false;
+    try {
+      if (wasPlaying) await player!.pause();
+      if (!mounted) return;
+      await showFormatSheet(context, video.url, seed: video.toSearchItem());
+    } finally {
+      if (mounted && wasPlaying && identical(_vc, player)) await player!.play();
+    }
+  }
 
   Future<void> _listen() async {
     if (_committingQuality) return;
@@ -608,7 +656,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
                 key: ValueKey(v.id),
                 video: v,
                 onOpen: () => _goto(v),
-                onDownload: () => showFormatSheet(context, v.url, seed: v.toSearchItem()),
+                onDownload: () => _openDownload(v),
               );
             }
             return _relatedFooter(context);
@@ -638,7 +686,11 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
           Image.network(_cur.thumbnail, fit: BoxFit.cover, color: Colors.black.withValues(alpha: 0.45), colorBlendMode: BlendMode.darken, errorBuilder: (_, __, ___) => const SizedBox.shrink())
         else
           Center(child: AspectRatio(aspectRatio: v!.aspectRatio <= 0 ? 16 / 9 : v.aspectRatio, child: _audioOnly ? const Center(child: Icon(Icons.headphones, color: Colors.white, size: 48)) : Texture(textureId: c.texture!))),
-        if (_streamLoading) Center(child: PreparationProgress(_opening ? 'فتح المشغّل' : 'تجهيز الفيديو', key: ValueKey(_lookup), opening: _opening)),
+        if (_streamLoading) Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          PreparationProgress(_opening ? 'فتح المشغّل' : 'تجهيز الفيديو', key: ValueKey(_lookup), opening: _opening),
+          const SizedBox(height: 6),
+          VkButton(label: 'إلغاء', mode: VkButtonMode.secondary, expand: false, onPressed: _cancelStream),
+        ])),
         if (_streamErr != null) _playerError(context),
         if (ready && v!.isBuffering && v.isPlaying) const Center(child: SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))),
         if (ready && !_streamLoading && _streamErr == null) AnimatedOpacity(

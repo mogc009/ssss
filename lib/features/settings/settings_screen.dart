@@ -26,6 +26,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBindingObserver {
   bool _updating = false;
+  String? _engineVersion;
   bool _testing = false;
   Map<String,int> _watch = {};
   bool _appUpdating = false;
@@ -48,6 +49,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
     WidgetsBinding.instance.addObserver(this);
     _loadOpts();
     _loadPerms();
+    _refreshEngine();
     AdBlock.init().then((_) {
       if (mounted) setState(() {});
     });
@@ -112,13 +114,21 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
     }
   }
 
+  Future<void> _refreshEngine() async {
+    try {
+      final engine = await Engine.engineStatus();
+      if (mounted) setState(() => _engineVersion = engine['version'] as String?);
+    } catch (_) {}
+  }
+
   Future<void> _update() async {
     setState(() => _updating = true);
     try {
       final r = await Engine.updateEngine();
       _snack(friendlyUpdate(r));
+      await _refreshEngine();
     } catch (e) {
-      _snack('تعذر تحديث المحرك: ${friendlyError(e)}');
+      _snack(engineUpdateError(e));
     } finally {
       if (mounted) setState(() => _updating = false);
     }
@@ -412,7 +422,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
             VkCell(
               leading: _icon(VI.system_update_alt_rounded),
               title: 'تحديث المحرك',
-              subtitle: 'لو موقع وقف يحمّل، حدّث المحرك',
+              subtitle: _updating
+                  ? 'بنجهّز ونختبر الإصدار قبل تفعيله…'
+                  : (_engineVersion == null ? 'التحديث بيتجرب قبل تفعيله' : 'الإصدار الحالي: $_engineVersion'),
               trailing: _updating ? _spin() : null,
               onTap: _updating ? null : _update,
             ),

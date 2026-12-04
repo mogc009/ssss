@@ -10,6 +10,10 @@ import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
 import android.os.Build
+import android.os.ParcelFileDescriptor
+import android.system.Os
+import android.system.OsConstants
+import android.system.StructStat
 import android.provider.DocumentsContract
 import android.provider.MediaStore
 import android.util.Size
@@ -22,6 +26,7 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
@@ -39,6 +44,9 @@ object DeviceMedia {
     private val thumbnailWorkers = ThreadPoolExecutor(2, 2, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(48))
     private val thumbnailRequests = mutableMapOf<Pair<String, Boolean>, MutableList<MethodChannel.Result>>()
     private val thumbnailWrites = AtomicInteger()
+    // Independent of the thumbnail and download pools. No background scans or persistent hashes.
+    private val duplicateWorker = ThreadPoolExecutor(1, 1, 0L, TimeUnit.MILLISECONDS, ArrayBlockingQueue(1))
+    private val duplicateScans = mutableMapOf<String, AtomicBoolean>()
 
     private class Grant(val result: MethodChannel.Result, val deleteDirect: Boolean, val retry: () -> Any?)
     private var pendingGrant: Grant? = null
@@ -65,6 +73,16 @@ object DeviceMedia {
             }
             "thumb" -> requestThumbnail(activity.applicationContext, call.argument<String>("uri")!!,
                 call.argument<Boolean>("video") == true, result)
+            "libraryDuplicates" -> {
+                val token = call.argument<String>("token").orEmpty()
+                val paths = call.argument<List<String>>("paths").orEmpty()
+                if (token.isEmpty()) { result.error("INVALID_SCAN", "تعذّر بدء الفحص", null); return }
+                startDuplicateScan(activity.applicationContext, token, paths, result)
+            }
+            "cancelLibraryDuplicates" -> {
+                call.argument<String>("token")?.let { duplicateScans[it]?.set(true) }
+                result.success(null)
+            }
             "rename" -> {
                 val uri = Uri.parse(call.argument<String>("uri")!!)
                 val name = call.argument<String>("name") ?: ""
@@ -75,6 +93,102 @@ object DeviceMedia {
                 withGrant(activity, runtime, result, uri, true) { delete(activity, uri) }
             }
             else -> result.notImplemented()
+        }
+    }
+
+    private data class ScanFile(val path: String, val size: Long, val device: Long, val inode: Long, val modified: Long) {
+        fun sameSnapshot(stat: StructStat) =
+            size == stat.st_size && device == stat.st_dev && inode == stat.st_ino && modified == stat.st_mtime
+    }
+
+    private fun openLocalMedia(ctx: Context, path: String): ParcelFileDescriptor? {
+        val uri = Uri.parse(path)
+        return when (uri.scheme) {
+            "content" -> ctx.contentResolver.openFileDescriptor(uri, "r")
+            "file" -> uri.path?.let { ParcelFileDescriptor.open(File(it), ParcelFileDescriptor.MODE_READ_ONLY) }
+            null -> File(path).takeIf { it.isAbsolute }?.let {
+                ParcelFileDescriptor.open(it, ParcelFileDescriptor.MODE_READ_ONLY)
+            }
+            else -> null
+        }
+    }
+
+    private fun mediaSnapshot(ctx: Context, path: String): ScanFile? =
+        openLocalMedia(ctx, path)?.use { fd ->
+            val stat = Os.fstat(fd.fileDescriptor)
+            if (!OsConstants.S_ISREG(stat.st_mode) || stat.st_size <= 0) return@use null
+            ScanFile(path, stat.st_size, stat.st_dev, stat.st_ino, stat.st_mtime)
+        }
+
+    private fun completeHash(ctx: Context, file: ScanFile, cancelled: AtomicBoolean): String? {
+        val fd = openLocalMedia(ctx, file.path) ?: return null
+        ParcelFileDescriptor.AutoCloseInputStream(fd).use { stream ->
+            if (!file.sameSnapshot(Os.fstat(fd.fileDescriptor))) return null
+            val digest = MessageDigest.getInstance("SHA-256")
+            val buffer = ByteArray(128 * 1024)
+            var count = 0L
+            while (!cancelled.get()) {
+                val read = stream.read(buffer)
+                if (read < 0) break
+                digest.update(buffer, 0, read)
+                count += read
+                if (count > file.size) return null
+            }
+            if (cancelled.get() || count != file.size || !file.sameSnapshot(Os.fstat(fd.fileDescriptor))) return null
+            return android.util.Base64.encodeToString(digest.digest(), android.util.Base64.NO_WRAP)
+        }
+    }
+
+    private fun startDuplicateScan(ctx: Context, token: String, paths: List<String>, result: MethodChannel.Result) {
+        if (duplicateScans.containsKey(token)) {
+            result.error("BUSY", "الفحص شغّال بالفعل", null)
+            return
+        }
+        val cancelled = AtomicBoolean(false)
+        duplicateScans[token] = cancelled
+        try {
+            duplicateWorker.execute {
+                try {
+                    android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND)
+                    var unreadable = 0
+                    val sameSizes = linkedMapOf<Long, MutableList<ScanFile>>()
+                    val physicalFiles = hashSetOf<Pair<Long, Long>>()
+                    for (path in paths.distinct()) {
+                        if (cancelled.get()) break
+                        val file = runCatching { mediaSnapshot(ctx, path) }.getOrNull()
+                        if (file == null) unreadable++
+                        else if (physicalFiles.add(file.device to file.inode)) {
+                            sameSizes.getOrPut(file.size) { mutableListOf() }.add(file)
+                        }
+                    }
+                    val groups = mutableListOf<List<String>>()
+                    for (candidates in sameSizes.values) {
+                        if (cancelled.get()) break
+                        if (candidates.size < 2) continue
+                        val sameContent = linkedMapOf<String, MutableList<String>>()
+                        for (file in candidates) {
+                            if (cancelled.get()) break
+                            val hash = runCatching { completeHash(ctx, file, cancelled) }.getOrNull()
+                            if (hash == null) unreadable++
+                            else sameContent.getOrPut(hash) { mutableListOf() }.add(file.path)
+                        }
+                        groups.addAll(sameContent.values.filter { it.size > 1 })
+                    }
+                    MainThread.post {
+                        duplicateScans.remove(token)
+                        result.success(mapOf("groups" to if (cancelled.get()) emptyList<List<String>>() else groups,
+                            "unreadable" to unreadable, "cancelled" to cancelled.get()))
+                    }
+                } catch (e: Exception) {
+                    MainThread.post {
+                        duplicateScans.remove(token)
+                        result.error("SCAN", "تعذّر فحص الملفات", null)
+                    }
+                }
+            }
+        } catch (e: RejectedExecutionException) {
+            duplicateScans.remove(token)
+            result.error("BUSY", "فيه فحص تاني شغّال، جرّب بعد شوية", null)
         }
     }
 

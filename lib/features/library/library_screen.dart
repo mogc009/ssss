@@ -1,6 +1,10 @@
-import '../../core/icons/vk_icons.dart';
+import 'dart:async';
+
+import 'package:flutter/foundation.dart' show setEquals;
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../../core/icons/vk_icons.dart';
 import '../../core/player/play.dart';
 import '../../core/player/listen_history.dart';
 import '../../core/player/watch_history.dart';
@@ -20,6 +24,8 @@ import '../media_tools/convert_sheet.dart';
 import '../player/listen_history_view.dart';
 import '../vault/vault_screen.dart';
 import '../whatsapp/status_screen.dart';
+import 'library_duplicates.dart';
+import 'library_filter.dart';
 import 'library_thumbnail.dart';
 
 /// Library of everything downloaded: search, sort, list/grid, multi-select, delete, info, open elsewhere.
@@ -31,44 +37,129 @@ class LibraryScreen extends ConsumerStatefulWidget {
 
 class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   int _tab = 0; // 0 all, 1 video, 2 music, 3 listening history
-  int _sort = 0; // 0 newest, 1 oldest, 2 name
+  LibraryOrder _sort = LibraryOrder.newest;
   bool _grid = false;
   bool _searching = false;
   String _query = '';
   final _sel = <String>{};
   final _search = TextEditingController();
+  final _scanner = LibraryDuplicateScanner();
+  LibraryDuplicates? _duplicates;
+  Set<String>? _scannedPaths;
+  String? _scanToken;
+  bool _duplicatesOnly = false;
 
   @override
   void dispose() {
+    final token = _scanToken;
+    if (token != null) unawaited(_scanner.cancel(token));
     _search.dispose();
     super.dispose();
   }
 
   List<DownloadItem>? _lastSource;
   List<DownloadItem> _visible = const [];
-  (int, int, String)? _lastFilter;
+  (int, LibraryOrder, String, LibraryDuplicates?)? _lastFilter;
 
-  List<DownloadItem> _files(List<DownloadItem> all) {
-    final filter = (_tab, _sort, _query);
+  static Set<String> _downloadPaths(List<DownloadItem> all) =>
+      {for (final d in all) if (isLibraryMedia(d)) d.path!};
+
+  List<DownloadItem> _files(List<DownloadItem> all, Map<String, int> groups) {
+    final filter = (_tab, _sort, _query, _duplicatesOnly ? _duplicates : null);
     if (identical(_lastSource, all) && _lastFilter == filter) return _visible;
     _lastSource = all;
     _lastFilter = filter;
-    var l = all.where((d) => !d.isFile && d.status == DlStatus.done && d.path != null).toList();
-    if (_tab == 1) l = l.where((d) => !d.audio).toList();
-    if (_tab == 2) l = l.where((d) => d.audio).toList();
-    final q = _query.trim().toLowerCase();
-    if (q.isNotEmpty) l = l.where((d) => d.title.toLowerCase().contains(q)).toList();
-    switch (_sort) {
-      case 1:
-        l.sort((a, b) => a.createdAt.compareTo(b.createdAt));
-        break;
-      case 2:
-        l.sort((a, b) => a.title.toLowerCase().compareTo(b.title.toLowerCase()));
-        break;
-      default:
-        l.sort((a, b) => b.createdAt.compareTo(a.createdAt));
+    if (_tab == 3) return _visible = const [];
+    final filtered = filterLibraryMedia(all, tab: _tab, order: _sort,
+        query: _query, matchingPaths: _duplicatesOnly ? groups.keys.toSet() : null);
+    if (!_duplicatesOnly) return _visible = filtered;
+    final byGroup = <int, List<DownloadItem>>{};
+    for (final item in filtered) {
+      byGroup.putIfAbsent(groups[item.path]!, () => []).add(item);
     }
-    return _visible = l;
+    return _visible = byGroup.values.expand((items) => items).toList();
+  }
+
+  Future<void> _scanDuplicates() async {
+    if (_scanToken != null) return;
+    final paths = _downloadPaths(ref.read(downloadsProvider));
+    final scan = _scanner.scan(paths);
+    setState(() {
+      _sel.clear();
+      _scanToken = scan.token;
+    });
+    try {
+      final result = await scan.result;
+      if (!mounted || _scanToken != scan.token || result.cancelled) return;
+      setState(() {
+        _duplicates = result;
+        _scannedPaths = paths;
+        _duplicatesOnly = true;
+      });
+    } catch (_) {
+      if (!mounted || _scanToken != scan.token) return;
+      ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('تعذّر فحص النسخ. جرّب تاني.')));
+    } finally {
+      if (mounted && _scanToken == scan.token) setState(() => _scanToken = null);
+    }
+  }
+
+  void _cancelDuplicateScan() {
+    final token = _scanToken;
+    if (token == null) return;
+    setState(() => _scanToken = null);
+    unawaited(_scanner.cancel(token));
+  }
+
+  Widget _duplicateControls(Map<String, int> groups, bool changed) {
+    final scan = _duplicates;
+    if (_scanToken != null) {
+      return ListTile(
+        dense: true,
+        leading: const SizedBox.square(dimension: 18, child: CircularProgressIndicator(strokeWidth: 2)),
+        title: const Text('بنقارن محتوى الملفات على الجهاز…'),
+        trailing: TextButton(onPressed: _cancelDuplicateScan, child: const Text('إلغاء الفحص')),
+      );
+    }
+    final count = groups.values.toSet().length;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(Sp.lg, Sp.sm, Sp.lg, 0),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Wrap(spacing: Sp.sm, runSpacing: Sp.xs, crossAxisAlignment: WrapCrossAlignment.center, children: [
+          VkChip(
+            label: 'النسخ المكررة',
+            icon: VI.copy_rounded,
+            selected: _duplicatesOnly,
+            onTap: () {
+              if (scan == null || (!_duplicatesOnly && changed)) {
+                unawaited(_scanDuplicates());
+              } else {
+                setState(() => _duplicatesOnly = !_duplicatesOnly);
+              }
+            },
+          ),
+          if (scan != null)
+            IconButton(
+              tooltip: 'إعادة فحص النسخ',
+              visualDensity: VisualDensity.compact,
+              onPressed: _scanDuplicates,
+              icon: const Ico(VI.refresh_rounded, size: 19),
+            ),
+        ]),
+        if (_duplicatesOnly && scan != null && (count > 0 || scan.unreadable > 0 || changed))
+          Padding(
+            padding: const EdgeInsets.only(top: Sp.xs),
+            child: Text(
+              [
+                if (count > 0) 'نسخ متطابقة في ${count} مجموعة. مفيش حذف تلقائي.',
+                if (scan.unreadable > 0) '${scan.unreadable} ملف ما اتفحصش.',
+                if (changed) 'الملفات اتغيّرت من آخر فحص.',
+              ].join(' '),
+              style: context.tt.bodySmall,
+            ),
+          ),
+      ]),
+    );
   }
 
   Future<void> _play(DownloadItem d, List<DownloadItem> shown) {
@@ -117,11 +208,20 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   void _toggle(String id) => setState(() => _sel.contains(id) ? _sel.remove(id) : _sel.add(id));
 
   Future<void> _delete(List<DownloadItem> items) async {
+    if (items.isEmpty) return;
+    final selectedPaths = items.map((item) => item.path).toSet();
+    final remaining = _downloadPaths(ref.read(downloadsProvider));
+    final clearsGroup = _duplicatesOnly && (_duplicates?.groups.any((group) {
+      final existing = group.where(remaining.contains).toList();
+      return existing.length > 1 && existing.every(selectedPaths.contains);
+    }) ?? false);
     final ok = await showDialog<bool>(
       context: context,
       builder: (ctx) => AlertDialog(
         title: Text(items.length == 1 ? 'حذف الملف؟' : 'حذف ${items.length} ملف؟'),
-        content: const Text('هيتحذف الملف من الجهاز نهائيًا.'),
+        content: Text(clearsGroup
+            ? 'محدّد كل نسخ ملف واحد أو أكتر. لو كمّلت، مش هتتبقى نسخة منهم على الجهاز.'
+            : items.length == 1 ? 'هيتحذف الملف من الجهاز نهائيًا.' : 'الملفات المحددة هتتحذف من الجهاز نهائيًا.'),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, false), child: const Text('إلغاء')),
           FilledButton(
@@ -231,7 +331,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
   Widget build(BuildContext context) {
     final vk = context.vk;
     final all = ref.watch(downloadsProvider);
-    final files = _files(all);
+    final currentPaths = _duplicates == null ? const <String>{} : _downloadPaths(all);
+    final duplicateGroups = _duplicates?.visibleGroupNumbers(currentPaths) ?? const <String, int>{};
+    final pathsChanged = _scannedPaths != null && !setEquals(_scannedPaths, currentPaths);
+    final files = _files(all, duplicateGroups);
     final selecting = _sel.isNotEmpty;
 
     return Column(children: [
@@ -263,6 +366,7 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           : PanelHeader(
               title: 'المكتبة',
               leading: IconButton(
+                tooltip: _searching ? 'إغلاق البحث' : 'بحث في المكتبة',
                 icon: Ico(_searching ? VI.close_rounded : VI.search_rounded),
                 onPressed: () => setState(() {
                   _searching = !_searching;
@@ -287,12 +391,25 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                   controller: _search,
                   autofocus: true,
                   onChanged: (v) => setState(() => _query = v),
-                  decoration: InputDecoration(hintText: 'ابحث في المكتبة', prefixIcon: Ico(VI.search_rounded, color: vk.textTertiary)),
+                  textInputAction: TextInputAction.search,
+                  decoration: InputDecoration(
+                    hintText: _tab == 3 ? 'ابحث في سجل الاستماع' : 'اسم، مصدر أو جودة',
+                    prefixIcon: Ico(VI.search_rounded, color: vk.textTertiary),
+                    suffixIcon: _query.isEmpty ? null : IconButton(
+                      tooltip: 'امسح البحث',
+                      icon: const Ico(VI.close_rounded),
+                      onPressed: () => setState(() { _search.clear(); _query = ''; }),
+                    ),
+                  ),
                 ),
               )
             : const SizedBox(width: double.infinity),
       ),
-      VkTabs(labels: const ['الكل', 'فيديو', 'موسيقى', 'الاستماع'], index: _tab, onChanged: (i) => setState(() => _tab = i)),
+      VkTabs(labels: const ['الكل', 'فيديو', 'موسيقى', 'الاستماع'], index: _tab, onChanged: (i) => setState(() {
+        _tab = i;
+        _sel.clear();
+      })),
+      if (_tab != 3 && !selecting) _duplicateControls(duplicateGroups, pathsChanged),
       SizedBox(
         height: 52,
         child: ListView(scrollDirection: Axis.horizontal, padding: const EdgeInsets.symmetric(horizontal: Sp.lg, vertical: Sp.sm), children: [
@@ -306,14 +423,15 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
           const SizedBox(width: Sp.sm),
           VkChip(label: 'الخزنة', icon: VI.lock_outline_rounded, onTap: () => Navigator.push(context, MaterialPageRoute(builder: (_) => const VaultScreen()))),
           const SizedBox(width: Sp.sm),
-          PopupMenuButton<int>(
+          PopupMenuButton<LibraryOrder>(
             onSelected: (v) => setState(() => _sort = v),
             itemBuilder: (_) => const [
-              PopupMenuItem(value: 0, child: Text('الأحدث أولًا')),
-              PopupMenuItem(value: 1, child: Text('الأقدم أولًا')),
-              PopupMenuItem(value: 2, child: Text('الاسم')),
+              PopupMenuItem(value: LibraryOrder.newest, child: Text('الأحدث أولًا')),
+              PopupMenuItem(value: LibraryOrder.oldest, child: Text('الأقدم أولًا')),
+              PopupMenuItem(value: LibraryOrder.title, child: Text('الاسم')),
+              PopupMenuItem(value: LibraryOrder.largest, child: Text('الأكبر حجمًا')),
             ],
-            child: IgnorePointer(child: VkChip(label: const ['الأحدث', 'الأقدم', 'الاسم'][_sort], icon: VI.sort_rounded, selected: true, onTap: () {})),
+            child: IgnorePointer(child: VkChip(label: const ['الأحدث', 'الأقدم', 'الاسم', 'الأكبر'][_sort.index], icon: VI.sort_rounded, selected: true, onTap: () {})),
           ),
         ]),
       ),
@@ -323,8 +441,10 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
             : files.isEmpty
             ? EmptyState(
                 icon: VI.folder_open_rounded,
-                title: _query.isNotEmpty ? 'مفيش نتائج' : 'المكتبة فاضية',
-                subtitle: _query.isNotEmpty ? 'جرب كلمات تانية.' : 'الفيديوهات والأغاني اللي تحمّلها هتظهر هنا.',
+                title: _query.isNotEmpty ? 'مفيش نتائج' : _duplicatesOnly ? 'مفيش نسخ متطابقة هنا' : 'المكتبة فاضية',
+                subtitle: _query.isNotEmpty ? 'جرّب اسم أو جودة أو مصدر مختلف.'
+                    : _duplicatesOnly ? 'الفحص بيقارن محتوى الملفات، مش الاسم بس.'
+                    : 'الفيديوهات والأغاني اللي تحمّلها هتظهر هنا.',
               )
             : _grid
                 ? GridView.builder(
@@ -361,7 +481,9 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                             ),
                           ),
                           const SizedBox(height: Sp.xs),
-                          Text(d.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.bodyMedium),
+                          Text(d.title, maxLines: _duplicatesOnly ? 1 : 2, overflow: TextOverflow.ellipsis, style: context.tt.bodyMedium),
+                          if (_duplicatesOnly && duplicateGroups.containsKey(d.path))
+                            Text('مجموعة مطابقة ${duplicateGroups[d.path]}', style: context.tt.bodySmall, maxLines: 1, overflow: TextOverflow.ellipsis),
                         ]),
                       );
                     },
@@ -388,6 +510,8 @@ class _LibraryScreenState extends ConsumerState<LibraryScreen> {
                                 Text(d.title, maxLines: 2, overflow: TextOverflow.ellipsis, style: context.tt.bodyLarge),
                                 const SizedBox(height: 2),
                                 Text('${d.audio ? 'صوت' : 'فيديو'} · ${d.label}', style: context.tt.bodySmall),
+                                if (_duplicatesOnly && duplicateGroups.containsKey(d.path))
+                                  Text('مجموعة مطابقة ${duplicateGroups[d.path]}', style: context.tt.bodySmall),
                               ]),
                             ),
                             if (selecting)

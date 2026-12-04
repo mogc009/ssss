@@ -19,8 +19,10 @@ class WatchPlayer extends ValueNotifier<VideoPlayerValue> {
     String audio = '',
     Duration? start,
     bool waitForFirstFrame = false,
+    bool autoPlay = false,
+    bool fastStart = false,
   }) async {
-    final id = texture ?? await channel.invokeMethod<int>('create');
+    final id = texture ?? await channel.invokeMethod<int>('create', {'fastStart': fastStart});
     if (id == null) throw StateError('تعذر إنشاء المشغّل');
     if (_closed) {
       await channel.invokeMethod<void>('dispose', {'id': id});
@@ -31,7 +33,7 @@ class WatchPlayer extends ValueNotifier<VideoPlayerValue> {
     _timer = null;
     _ready = false;
     firstFrame = false;
-    await channel.invokeMethod<void>('source', {'id': id, 'url': url, 'audio': audio, 'headers': headers, 'position': start?.inMilliseconds ?? 0});
+    await channel.invokeMethod<void>('source', {'id': id, 'url': url, 'audio': audio, 'headers': headers, 'position': start?.inMilliseconds ?? 0, 'autoPlay': autoPlay});
     await _waitUntilReady(waitForFirstFrame);
     _timer = Timer.periodic(const Duration(milliseconds: 250), (_) async {
       if (_closed || _reading) return;
@@ -47,7 +49,7 @@ class WatchPlayer extends ValueNotifier<VideoPlayerValue> {
     while (!_closed && clock.elapsed < const Duration(seconds: 12)) {
       await _read();
       if (!_closed && _ready && (!waitForFirstFrame || firstFrame)) return;
-      await Future<void>.delayed(const Duration(milliseconds: 100));
+      await Future<void>.delayed(const Duration(milliseconds: 40));
     }
     throw TimeoutException('فتح المشغّل');
   }

@@ -174,6 +174,31 @@ class FileResult(val name: String, val mime: String, val bytes: Long)
 object FileSaver {
     private const val MAX_REDIRECTS = 10
 
+    private fun recoveryMarker(part: File) = android.util.AtomicFile(File(part.parentFile, part.name + ".finished"))
+
+    /** A fully downloaded temporary file can be published after a process kill without a new request. */
+    fun completed(part: File): FileResult? = runCatching {
+        val info = JSONObject(String(recoveryMarker(part).readFully(), Charsets.UTF_8))
+        val bytes = info.getLong("bytes")
+        if (!part.isFile || bytes < 0 || part.length() != bytes) return null
+        val name = FileNames.clean(info.getString("name"))
+        if (name.isBlank()) return null
+        FileResult(name, info.getString("mime"), bytes)
+    }.getOrNull()
+
+    private fun checkpoint(part: File, result: FileResult) {
+        val file = recoveryMarker(part)
+        val stream = file.startWrite()
+        try {
+            val payload = JSONObject().put("bytes", result.bytes).put("name", result.name).put("mime", result.mime)
+            stream.write(payload.toString().toByteArray(Charsets.UTF_8))
+            file.finishWrite(stream)
+        } catch (e: Exception) {
+            file.failWrite(stream)
+            throw e
+        }
+    }
+
     private fun cookieHeader(url: String, jar: Map<String, String>): String? {
         val merged = LinkedHashMap<String, String>()
         runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()?.split(";")?.forEach { part ->
@@ -233,6 +258,7 @@ object FileSaver {
     fun download(
         ctx: Context, job: JSONObject, part: File,
         cancelled: () -> Boolean, track: (HttpURLConnection?) -> Unit,
+        reserve: (alreadyHave: Long, total: Long) -> Unit,
         onMeta: (name: String, mime: String, total: Long) -> Unit, onProgress: (done: Long, total: Long) -> Unit,
     ): FileResult {
         val original = job.getString("url")
@@ -248,8 +274,10 @@ object FileSaver {
         val entity = File(part.parentFile, part.name + ".validator")
         while (true) {
             if (cancelled()) throw InterruptedException()
-            val existing = if (part.exists()) part.length() else 0L
-            val savedValidator = if (existing > 0) runCatching { entity.readText() }.getOrNull()?.takeIf { it.isNotBlank() } else null
+            val bytesOnDisk = if (part.isFile) part.length() else 0L
+            val savedValidator = if (bytesOnDisk > 0) runCatching { entity.readText() }.getOrNull()?.trim()?.takeIf { it.isNotBlank() } else null
+            // Without a stored validator, appending could mix two different versions of a file.
+            val existing = if (savedValidator == null) 0L else bytesOnDisk
             val conn = open(url, ua, referer, jar, existing, savedValidator)
             track(conn)
             try {
@@ -311,6 +339,7 @@ object FileSaver {
                 }
                 name = FileNames.ensureExt(name, resolvedMime)
                 val mime = if (resolvedMime == "application/octet-stream") FileNames.mimeFor(name) else resolvedMime
+                reserve(bytesOnDisk, total)
                 onMeta(name, mime, total)
                 var done = if (append) existing else 0L
                 var last = 0L
@@ -318,7 +347,10 @@ object FileSaver {
                 conn.inputStream.use { input ->
                     FileOutputStream(part, append).use { out ->
                         // Opening in overwrite mode truncates first, before storing the new entity identity.
-                        if (!append || responseValidator != null) entity.writeText(responseValidator.orEmpty())
+                        if (!append) {
+                            recoveryMarker(part).delete()
+                            entity.writeText(responseValidator.orEmpty())
+                        } else if (responseValidator != null) entity.writeText(responseValidator)
                         val buf = ByteArray(65536)
                         while (true) {
                             if (cancelled()) throw InterruptedException()
@@ -328,15 +360,22 @@ object FileSaver {
                             out.write(buf, 0, n)
                             done += n
                             val now = SystemClock.elapsedRealtime()
-                            if (now - last >= 300) { last = now; onProgress(done, total) }
+                            if (now - last >= 300) {
+                                last = now
+                                reserve(done, total)
+                                onProgress(done, total)
+                            }
                         }
+                        if ((end < 0 || done == end) && (total < 0 || done == total)) out.fd.sync()
                     }
                 }
                 if ((end >= 0 && done != end) || (total >= 0 && done != total)) {
                     throw IOException("read error: الاتصال اتقطع قبل ما الملف يكتمل")
                 }
+                val result = FileResult(name, mime, done)
+                checkpoint(part, result)
                 onProgress(done, total)
-                return FileResult(name, mime, done)
+                return result
             } finally {
                 track(null)
                 conn.disconnect()

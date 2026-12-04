@@ -41,6 +41,11 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     /** Jobs waiting out a short back-off before an automatic retry. */
     private val holding = mutableMapOf<String, Long>()
     private val savedProgressAt = mutableMapOf<String, Long>()
+    private val diskLock = Any()
+    private val reservedBytes = mutableMapOf<String, Long>()
+    private val committing = ConcurrentHashMap.newKeySet<String>()
+    private var lastDefaultNetwork: Long? = null
+    private var serviceRequested = false
     private val ui = Handler(Looper.getMainLooper())
     var sink: EventChannel.EventSink? = null
     /** EventChannel sinks must only be touched on the main thread. */
@@ -80,11 +85,17 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     private val prefs = getSharedPreferences("queue", MODE_PRIVATE)
     init {
         db.execSQL("CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY, data TEXT NOT NULL)")
-        db.execSQL("CREATE TABLE IF NOT EXISTS publications(id TEXT PRIMARY KEY, uri TEXT NOT NULL, copied INTEGER NOT NULL, source TEXT NOT NULL)")
+        db.execSQL("CREATE TABLE IF NOT EXISTS publications(id TEXT PRIMARY KEY, uri TEXT NOT NULL, copied INTEGER NOT NULL, source TEXT NOT NULL, bytes INTEGER NOT NULL DEFAULT -1)")
+        val hasBytes = db.rawQuery("PRAGMA table_info(publications)", null).use { cursor ->
+            var found = false
+            while(cursor.moveToNext()) if(cursor.getString(1) == "bytes") found = true
+            found
+        }
+        if(!hasBytes) db.execSQL("ALTER TABLE publications ADD COLUMN bytes INTEGER NOT NULL DEFAULT -1")
         db.rawQuery("SELECT data FROM jobs ORDER BY id",null).use { c ->
             while(c.moveToNext()) {
                 val j = JSONObject(c.getString(0))
-                if(j.optString("status")=="running") j.put("status","queued")
+                j.put("status", QueuePolicy.restoredStatus(j.optString("status")))
                 if(j.optString("status")=="queued") j.put("stage","").put("speed","").put("eta",0)
                 rows[j.getString("id")] = j
             }
@@ -159,22 +170,31 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         networkChanged()
         if(service == null && rows.values.any { it.optString("status")=="queued" }) wake()
     }
+    private data class Publication(val uri:Uri,val copied:Boolean,val source:File,val bytes:Long)
     private fun publication(id:String):String? {
-        val info=db.rawQuery("SELECT uri,copied,source FROM publications WHERE id=?",arrayOf(id)).use {
-            if(!it.moveToFirst()) null else Triple(Uri.parse(it.getString(0)),it.getInt(1)==1,File(it.getString(2)))
+        val info=db.rawQuery("SELECT uri,copied,source,bytes FROM publications WHERE id=?",arrayOf(id)).use {
+            if(!it.moveToFirst()) null else Publication(Uri.parse(it.getString(0)),it.getInt(1)==1,File(it.getString(2)),it.getLong(3))
         } ?: return null
-        val uri=info.first
-        val document=android.provider.DocumentsContract.isDocumentUri(this,uri)
-        if(info.second || !info.third.exists()) {
+        val uri=info.uri
+        val document=DocumentsContract.isDocumentUri(this,uri)
+        // Process death can land between an atomic move and the SQLite update. Check
+        // the pending destination itself rather than assuming any missing source moved.
+        val moved=!document && !info.source.exists() && info.bytes >= 0L && runCatching {
+            contentResolver.openFileDescriptor(uri,"r")?.use { it.statSize == info.bytes } == true
+        }.getOrDefault(false)
+        if(info.copied || moved) {
             if(!document) check(contentResolver.update(uri,ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING,0) },null,null)==1)
             return uri.toString()
         }
-        if(document) android.provider.DocumentsContract.deleteDocument(contentResolver,uri) else contentResolver.delete(uri,null,null)
+        // Don't create a second destination if the provider refuses to discard the
+        // unfinished one. The original receipt remains available for a manual retry.
+        if(document) check(DocumentsContract.deleteDocument(contentResolver,uri)) { "تعذّر تنظيف محاولة الحفظ السابقة" }
+        else contentResolver.delete(uri,null,null)
         db.delete("publications","id=?",arrayOf(id))
         return null
     }
     private fun recordTarget(id:String?,uri:Uri,file:File) {
-        if(id!=null) db.execSQL("INSERT OR REPLACE INTO publications VALUES(?,?,0,?)",arrayOf(id,uri.toString(),file.path))
+        if(id!=null) db.execSQL("INSERT OR REPLACE INTO publications(id,uri,copied,source,bytes) VALUES(?,?,0,?,?)",arrayOf(id,uri.toString(),file.path,file.length()))
     }
     private fun copied(id:String?) {
         if(id!=null) db.execSQL("UPDATE publications SET copied=1 WHERE id=?",arrayOf(id))
@@ -211,8 +231,18 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         dl.listFiles()?.forEach { if(it.name in ids) partial+=sizeOf(it) else orphan+=sizeOf(it) }
         val updates=sizeOf(File(cacheDir,"updates"))
         val cache=(sizeOf(cacheDir)-updates).coerceAtLeast(0)+sizeOf(externalCacheDir)
+        val app = applicationInfo
+        val archives = listOf(app.sourceDir) + (app.splitSourceDirs?.toList() ?: emptyList())
+        val footprint = runCatching {
+            val manager = getSystemService(android.app.usage.StorageStatsManager::class.java)
+            manager?.queryStatsForPackage(app.storageUuid ?: android.os.storage.StorageManager.UUID_DEFAULT, packageName, android.os.Process.myUserHandle())
+        }.getOrNull()
+        val native = sizeOf(File(app.nativeLibraryDir))
         return mapOf("engine" to sizeOf(File(noBackupFilesDir,"youtubedl-android")),"updates" to updates,
-            "cache" to cache,"partial" to partial,"orphan" to orphan,"vault" to sizeOf(File(filesDir,"vault")))
+            "cache" to cache,"partial" to partial,"orphan" to orphan,"vault" to sizeOf(File(filesDir,"vault")),
+            "apk" to archives.sumOf { File(it).length() }, "native" to native,
+            "appBytes" to (footprint?.appBytes ?: -1L), "dataBytes" to (footprint?.dataBytes ?: -1L),
+            "freeBytes" to filesDir.usableSpace)
     }
     /** Removes only data that can be recreated: caches, update packages and abandoned temp folders. */
     fun cleanStorage(ids:Set<String>):Boolean {
@@ -225,11 +255,39 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
 
     fun wake() {
         if(service != null) { pump(); return }
-        if(rows.values.none { it.optString("status")=="queued" }) return
-        try { DownloadService.start(this,"جارٍ التحميل…",-1) }
-        catch(e:Exception) {
-            rows.values.filter { it.optString("status")=="queued" }.forEach { change(it,"error",describe(e)) }
+        if(serviceRequested || rows.values.none { it.optString("status")=="queued" }) return
+        try {
+            DownloadService.start(this,"جارٍ التحميل…",-1)
+            serviceRequested = true
+            // Do not wedge wakeups if the OS accepts the start but never delivers it.
+            ui.postDelayed({ if(service == null) serviceRequested = false }, 10_000L)
+        } catch(e:Exception) {
+            serviceRequested = false
+            val deferred = e is IllegalStateException && (e.javaClass.simpleName == "ForegroundServiceStartNotAllowedException" || Build.VERSION.SDK_INT < 31)
+            rows.values.filter { it.optString("status")=="queued" }.forEach {
+                if(deferred) { it.put("stage","waiting_app"); change(it,"queued") }
+                else change(it,"error",describe(e))
+            }
         }
+    }
+
+    fun resumeFromVisibleApp() { wake() }
+    fun serviceStarted(host: DownloadService) { serviceRequested = false; service = host }
+
+    private fun deferForForeground() {
+        lastDefaultNetwork = null
+        running.toList().forEach { restartForQueue(it, "waiting_app") }
+        rows.values.filter { it.optString("status")=="queued" }.forEach {
+            it.put("stage", "waiting_app").put("speed", "").put("eta", 0)
+            change(it, "queued")
+        }
+    }
+
+    fun serviceGone(host: DownloadService) {
+        if(service !== host) return
+        service = null
+        serviceRequested = false
+        deferForForeground()
     }
     private fun change(j:JSONObject,status:String, error:String?=null) {
         j.put("status",status).put("error",error)
@@ -254,12 +312,8 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         }
     }
     fun cancelAll() {
-        rows.values.filter { it.optString("status") in listOf("queued","running") }.toList().forEach {
-            val id=it.getString("id")
-            forget(id)
-            emitSink(mapOf("removed" to id))
-        }
-        pump()
+        bulk(rows.values.filter { it.optString("status") in listOf("queued","running") }
+            .map { it.getString("id") }.filterNot(committing::contains), "remove")
     }
     fun pauseAll() { rows.keys.toList().forEach { pause(it) }; pump() }
     fun resume(id:String) {
@@ -282,7 +336,8 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
             "remove" -> {
                 ids.forEach { pause(it) }
                 ids.forEach { id -> db.delete("jobs","id=?",arrayOf(id)); rows.remove(id)
-                    if(id !in running) File(getExternalFilesDir(null),"dl/$id").deleteRecursively()
+                    holding.remove(id)
+                    if(id !in running) workspaceDir(id).deleteRecursively()
                     emitSink(mapOf("removed" to id)) }
                 pump()
             }
@@ -301,7 +356,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         db.delete("jobs","id=?",arrayOf(id))
         rows.remove(id)
         holding.remove(id)
-        if(id !in running) File(getExternalFilesDir(null),"dl/$id").deleteRecursively()
+        if(id !in running) workspaceDir(id).deleteRecursively()
         pump()
     }
     fun networkChanged() {
@@ -311,6 +366,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     @Volatile var heldReason:String?=null
     private var lastRate=-1
     private fun restartForQueue(id: String, stage: String) {
+        if(id in committing) return
         val row = rows[id]?.takeIf { it.optString("status") == "running" } ?: return
         row.put("stage", stage).put("speed", "").put("eta", 0)
         change(row, "queued")
@@ -323,9 +379,13 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         if(queued.isEmpty() && running.isEmpty()) { heldReason=null; service=null; host.stopSelf(); return }
         val hold=PowerRules.holdReason(this)
         val cm = getSystemService(ConnectivityManager::class.java)
-        val caps = cm?.getNetworkCapabilities(cm.activeNetwork)
+        val network = cm?.activeNetwork
+        val caps = network?.let { cm?.getNetworkCapabilities(it) }
         val wifi = caps?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
         val online = caps?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        val networkHandle = network?.networkHandle
+        val previousNetwork = lastDefaultNetwork
+        lastDefaultNetwork = networkHandle
         val wait = QueuePolicy.networkWait(online, prefs.getBoolean("wifi", false), wifi)
             ?: hold?.let { "waiting_rule" }
         val reason = when (wait) {
@@ -348,6 +408,11 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         if (wait != null) {
             running.toList().forEach { restartForQueue(it, wait) }
             return
+        }
+        // The network changed while Wi-Fi-only was off: reconnect using the new
+        // default route, and reuse the same partial bytes instead of duplicating jobs.
+        if(QueuePolicy.switchRequiresResume(previousNetwork, networkHandle, wait)) {
+            running.toList().forEach { restartForQueue(it, "resume") }
         }
         // the speed schedule changed: restart running downloads so they pick up the new limit
         val rateNow=PowerRules.rateKb(this,prefs.getInt("rate",0))
@@ -495,15 +560,25 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         ready = true
     }
 
+    private val engineRelease by lazy { EngineRelease(applicationContext) }
+    private val checkingUpdate = java.util.concurrent.atomic.AtomicBoolean()
+
+    fun engineStatus(): Map<String, Any?> {
+        ensureInit()
+        return reading { engineRelease.status() }
+    }
+
     fun updateNow(): String {
-        check(engineLock.writeLock().tryLock(20, java.util.concurrent.TimeUnit.SECONDS)) { "المحرك مشغول، جرّب بعد انتهاء التحميل" }
+        check(checkingUpdate.compareAndSet(false, true)) { "engine update busy" }
         try {
-            val r = YoutubeDL.getInstance().updateYoutubeDL(applicationContext)
-            getSharedPreferences("vidora", Context.MODE_PRIVATE).edit()
-                .putLong("last_update", System.currentTimeMillis()).apply()
-            return r?.toString() ?: "محدّث"
+            ensureInit()
+            return engineRelease.update { replace ->
+                val lock = engineLock.writeLock()
+                check(lock.tryLock(2, java.util.concurrent.TimeUnit.SECONDS)) { "engine update busy" }
+                try { replace() } finally { lock.unlock() }
+            }
         } finally {
-            engineLock.writeLock().unlock()
+            checkingUpdate.set(false)
         }
     }
 
@@ -512,11 +587,14 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         try {
             val prefs = getSharedPreferences("vidora", Context.MODE_PRIVATE)
             val last = prefs.getLong("last_update", 0L)
-            if (System.currentTimeMillis() - last <= 6L * 3600 * 1000) return
+            if (System.currentTimeMillis() - maxOf(last, prefs.getLong("last_auto_attempt", 0L)) <= 24L * 3600 * 1000) return
             Thread.sleep(8_000)
             var waits = 0
             while ((active.get() > 0 || inflight.get() > 0) && waits < 20) { Thread.sleep(30_000); waits++ }
-            if (active.get() == 0 && inflight.get() == 0) updateNow()
+            if (active.get() == 0 && inflight.get() == 0) {
+                prefs.edit().putLong("last_auto_attempt", System.currentTimeMillis()).apply()
+                updateNow()
+            }
         } catch (e: Throwable) {
         }
     }
@@ -559,9 +637,13 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
                 (m["bytes"] as? Long)?.let { row.put("bytes",it) }
                 (m["title"] as? String)?.let { row.put("title",it) }
                 (m["mime"] as? String)?.let { row.put("mime",it) }
-                save(row)
-                db.delete("publications","id=?",arrayOf(id))
-                pool.execute { File(getExternalFilesDir(null),"dl/$id").deleteRecursively() }
+                db.beginTransaction()
+                try {
+                    save(row)
+                    db.delete("publications","id=?",arrayOf(id))
+                    db.setTransactionSuccessful()
+                } finally { db.endTransaction() }
+                pool.execute { workspaceDir(id).deleteRecursively() }
             }
             "error" -> {
                 if (row.optString("status") != "running") return@post
@@ -825,6 +907,20 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         }
     }
 
+    private fun workspaceDir(id: String) = File(getExternalFilesDir(null) ?: filesDir, "dl/$id")
+
+    private fun reserveSpace(id: String, dir: File, total: Long = -1L, have: Long = 0L) {
+        synchronized(diskLock) {
+            val other = reservedBytes.filterKeys { it != id }.values.fold(0L) { sum, bytes ->
+                if(Long.MAX_VALUE - sum < bytes) Long.MAX_VALUE else sum + bytes
+            }
+            if(!QueuePolicy.diskCanFit(dir.usableSpace, total, have, other)) {
+                throw java.io.IOException("المساحة مش كفاية للتحميل، فضّي مساحة وجرّب تاني")
+            }
+            if(total > 0L) reservedBytes[id] = total - have.coerceIn(0L, total)
+        }
+    }
+
     private fun startDownload(id: String, row: JSONObject) {
         val url=row.getString("url"); val title=row.getString("title")
         val folder=row.optString("group")
@@ -845,9 +941,10 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
                     emit(mapOf("id" to id,"type" to "done","path" to previous))
                     return@execute
                 }
-                if(isFile) { downloadFile(id,job); return@execute }
+                val dir = workspaceDir(id).apply { check(isDirectory || mkdirs()) { "تعذّر فتح مساحة التحميل" } }
+                reserveSpace(id, dir)
+                if(isFile) { downloadFile(id,job,dir); return@execute }
                 ensureInit()
-                val dir = File(getExternalFilesDir(null), "dl/$id").apply { mkdirs() }
                 reading {
                     check(!stopped.contains(id))
                     val cached=if(job.optInt("item",0)==0 && job.optString("referer").isEmpty()) freshInfo(url) else null
@@ -879,6 +976,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
                     ?: throw IllegalStateException("لم يتم العثور على الملف الناتج")
                 check(!stopped.contains(id))
                 val bytes=out.length()
+                committing.add(id)
                 emitSaving(id)
                 val published = publish(out, false,job=id,folder=folder)
                 emit(mapOf("id" to id, "type" to "done", "path" to published, "bytes" to bytes))
@@ -889,14 +987,16 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
                 }
             } finally {
                 if (wakeLock.isHeld) wakeLock.release()
+                synchronized(diskLock) { reservedBytes.remove(id) }
                 processIds.remove(id,process)
                 progressTime.remove(id)
                 progressMap.remove(id)
                 active.decrementAndGet()
                 ui.post {
+                    committing.remove(id)
                     running.remove(id)
                     savedProgressAt.remove(id)
-                    if(id !in rows) File(getExternalFilesDir(null),"dl/$id").deleteRecursively()
+                    if(id !in rows) workspaceDir(id).deleteRecursively()
                     pump()
                 }
             }
@@ -908,12 +1008,17 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     /** Queues a direct download of any file (pdf, zip, apk...). Returns the id of the new row, or of the identical one already waiting. */
     fun fileDownload(url:String,filename:String?,ua:String?,referer:String?,mime:String?):String {
         require(url.startsWith("http://") || url.startsWith("https://")) { "الرابط لازم يبدأ بـ http أو https" }
-        rows.values.firstOrNull { it.optString("kind")=="file" && it.optString("url")==url && it.optString("status") in listOf("queued","running","paused","error") }?.let { existing ->
+        rows.values.firstOrNull { row ->
+            row.optString("kind")=="file" && row.optString("url")==url &&
+                (row.optString("status") in listOf("queued","running","paused","error") ||
+                    row.optString("status")=="done" && hasPublishedFile(row.optString("path")))
+        }?.let { existing ->
             val id=existing.getString("id")
             if(existing.optString("status") in listOf("paused","error")) resume(id)
             return id
         }
-        val created=fileSeq.updateAndGet { maxOf(it+1,System.currentTimeMillis()*1000) }
+                var created=fileSeq.updateAndGet { maxOf(it+1,System.currentTimeMillis()*1000) }
+        while(rows.containsKey(created.toString())) created=fileSeq.incrementAndGet()
         val id=created.toString()
         val given=FileNames.clean(filename ?: "")
         val title=given.ifEmpty { FileNames.fromUrl(url) }.ifEmpty { "ملف" }
@@ -930,12 +1035,21 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         return if(mib>=1024) "%.2fGiB".format(java.util.Locale.US,mib/1024) else if(mib>=1) "%.1fMiB".format(java.util.Locale.US,mib) else "%.0fKiB".format(java.util.Locale.US,bytes/1024.0)
     }
 
-    private fun downloadFile(id:String,job:JSONObject) {
-        val dir=File(getExternalFilesDir(null),"dl/$id").apply { mkdirs() }
+    private fun hasPublishedFile(path: String): Boolean {
+        if(path.isBlank()) return false
+        return runCatching {
+            val uri = Uri.parse(path)
+            if(uri.scheme == "content") contentResolver.openFileDescriptor(uri, "r")?.use { true } == true
+            else File(if(uri.scheme == "file") uri.path.orEmpty() else path).isFile
+        }.getOrDefault(false)
+    }
+
+    private fun downloadFile(id:String,job:JSONObject,dir:File) {
         val part=File(dir,"data.part")
         var lastBytes=-1L; var lastTime=0L; var rate=0.0
-        val result=FileSaver.download(this,job,part,{ stopped.contains(id) },
+        val result=FileSaver.completed(part) ?: FileSaver.download(this,job,part,{ stopped.contains(id) },
             { c -> if(c==null) { fileConns.remove(id) } else { fileConns[id]=c } },
+            { existing,total -> reserveSpace(id, dir, total, existing) },
             { name,mime,_ -> emit(mapOf("id" to id,"type" to "meta","title" to name,"label" to FileNames.labelFor(name),"mime" to mime)) },
             { done,total ->
                 val now=android.os.SystemClock.elapsedRealtime()
@@ -953,6 +1067,7 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
                 refreshNotification()
             })
         check(!stopped.contains(id))
+        committing.add(id)
         emitSaving(id)
         val published=publishDownload(part,result.name,result.mime,id)
         val shown=displayName(Uri.parse(published)) ?: result.name
@@ -968,6 +1083,15 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
     private fun displayName(uri:Uri):String? = runCatching {
         contentResolver.query(uri,arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),null,null,null)?.use { c -> if(c.moveToFirst()) c.getString(0) else null }
     }.getOrNull()
+
+    private fun moveIntoPendingMedia(file: File, uri: Uri, job: String?): Boolean =
+        job != null && Build.VERSION.SDK_INT >= 30 && runCatching {
+            val path = contentResolver.query(uri, arrayOf(MediaStore.MediaColumns.DATA), null, null, null)
+                ?.use { cursor -> if(cursor.moveToFirst()) cursor.getString(0) else null }
+            require(!path.isNullOrBlank())
+            java.nio.file.Files.move(file.toPath(), File(path).toPath(),
+                java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+        }.isSuccess
 
     /** Copies a finished download into public Downloads/ibetoo (or the folder chosen in settings). Returns the uri. */
     fun publishDownload(file:File,name:String,mime:String,job:String?):String {
@@ -990,7 +1114,10 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         val uri=contentResolver.insert(MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY),values) ?: error("تعذر إنشاء الملف في التنزيلات")
         try {
             recordTarget(job,uri,file)
-            requireNotNull(contentResolver.openOutputStream(uri)).use { out -> file.inputStream().use { it.copyTo(out) } }
+            if(!moveIntoPendingMedia(file, uri, job)) {
+                if(job != null) reserveSpace(job, file.parentFile ?: filesDir, file.length())
+                requireNotNull(contentResolver.openOutputStream(uri)).use { out -> file.inputStream().use { it.copyTo(out) } }
+            }
             copied(job)
             check(contentResolver.update(uri,ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING,0) },null,null)==1)
         } catch(e:Throwable) {
@@ -1109,13 +1236,10 @@ class DownloadRuntime private constructor(ctx:Context): ContextWrapper(ctx) {
         val uri = contentResolver.insert(collection, values) ?: error("تعذر إنشاء ملف المعرض")
         try {
             recordTarget(job,uri,file)
-            // Some volumes permit an atomic rename to the app-owned pending media path.
-            val moved=job!=null && Build.VERSION.SDK_INT>=30 && runCatching {
-                val path=contentResolver.query(uri,arrayOf(MediaStore.MediaColumns.DATA),null,null,null)?.use { c -> if(c.moveToFirst()) c.getString(0) else null }
-                require(!path.isNullOrBlank())
-                java.nio.file.Files.move(file.toPath(),File(path).toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE,java.nio.file.StandardCopyOption.REPLACE_EXISTING)
-            }.isSuccess
-            if(!moved) requireNotNull(contentResolver.openOutputStream(uri)).use { out -> copyMedia(file,vault,out) }
+            if(!moveIntoPendingMedia(file, uri, job)) {
+                if(job != null) reserveSpace(job, file.parentFile ?: filesDir, file.length())
+                requireNotNull(contentResolver.openOutputStream(uri)).use { out -> copyMedia(file,vault,out) }
+            }
             copied(job)
             check(contentResolver.update(uri, ContentValues().apply { put(MediaStore.MediaColumns.IS_PENDING,0) },null,null)==1)
         } catch(e: Throwable) {

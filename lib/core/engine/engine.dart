@@ -39,6 +39,21 @@ String friendlyUpdate(String? status) {
   return 'حالة المحرك: $status';
 }
 
+/// Update failures are actionable; raw transport and package errors stay out of the UI.
+String engineUpdateError(Object error) {
+  final raw = rawError(error).toLowerCase();
+  final reason = switch (raw) {
+    final value when value.contains('engine update busy') => 'التحديث أو التحميل شغّال. جرّب بعد ما يخلص.',
+    final value when failKind(value) == FailKind.space => 'المساحة مش كفاية. فضّي مساحة وجرّب تاني.',
+    final value when failKind(value) == FailKind.network || value.contains('http error') =>
+      'المصدر مش متاح دلوقتي. راجع الاتصال وجرّب بعد شوية.',
+    final value when value.contains('checksum') || value.contains('self-check') || value.contains('verification') =>
+      'النسخة الجديدة ماعدّتش الفحص. جرّب التحديث لاحقًا.',
+    _ => 'التحديث ماكملش. جرّب بعد شوية.',
+  };
+  return '$reason المحرك الحالي ما اتغيّرش.';
+}
+
 enum FailKind { space, format, network, login, other }
 
 FailKind failKind(String? raw) {
@@ -136,7 +151,12 @@ class DownloadOption {
   final int? height;
   final String afmt; // mp3 | m4a (audio only)
   final int abr; // audio bitrate in kbps, 0 = best
-  const DownloadOption(this.label, this.audio, this.selector, [this.bytes, this.height, this.afmt = 'mp3', this.abr = 0]);
+  /// Most format selectors may mux or transcode, so a byte count is usually an estimate.
+  final bool bytesExact;
+  const DownloadOption(this.label, this.audio, this.selector, [this.bytes, this.height, this.afmt = 'mp3', this.abr = 0])
+      : bytesExact = false;
+  const DownloadOption.withSize(this.label, this.audio, this.selector,
+      {required this.bytes, required this.bytesExact, this.height, this.afmt = 'mp3', this.abr = 0});
 
   /// Builds an option from a stored quality preference without needing to analyse the link first.
   static DownloadOption forQuality(String q) {
@@ -294,15 +314,17 @@ class MediaInfo {
 
     final dur = (j['duration'] as num?)?.toInt();
     int? sizeOf(Map f) {
-      final s = ((f['filesize'] ?? f['filesize_approx']) as num?)?.toInt();
-      if (s != null && s > 0) return s;
+      for (final field in ['filesize', 'filesize_approx']) {
+        final s = (f[field] as num?)?.toInt();
+        if (s != null && s > 0) return s;
+      }
       final tbr = (f['tbr'] as num?)?.toDouble();
-      if (tbr != null && dur != null && tbr > 0) return (tbr * dur * 125).round();
+      if (tbr != null && tbr.isFinite && dur != null && tbr > 0 && dur > 0) return (tbr * dur * 125).round();
       return null;
     }
 
     int? bestAudio, bestM4a;
-    final bestByHeight = <int, int?>{};
+    final bestByHeight = <int, ({int? size, bool muxed})>{};
     for (final f in fmts) {
       final vc = f['vcodec'], ac = f['acodec'];
       final h = (f['height'] as num?)?.toInt();
@@ -313,23 +335,40 @@ class MediaInfo {
       } else if (h != null && vc != 'none') {
         final s = sizeOf(f);
         final cur = bestByHeight[h];
-        if (!bestByHeight.containsKey(h) || (s != null && (cur == null || s > cur))) bestByHeight[h] = s;
+        if (cur == null || (s != null && (cur.size == null || s > cur.size!))) {
+          bestByHeight[h] = (size: s, muxed: ac != null && ac != 'none');
+        }
       }
     }
 
+    // The byte count is exact only for a single already-muxed HTTP source.
+    final only = fmts.length == 1 ? fmts.single : const <String, Object?>{};
+    final exact = (only['filesize'] as num?)?.toInt();
+    final exactHeight = exact != null &&
+            exact > 0 &&
+            only['vcodec'] != null &&
+            only['vcodec'] != 'none' &&
+            only['acodec'] != null &&
+            only['acodec'] != 'none' &&
+            const {'http', 'https'}.contains(only['protocol'])
+        ? (only['height'] as num?)?.toInt()
+        : null;
     final heights = bestByHeight.keys.where((h) => h >= 144).toList()..sort((a, b) => b.compareTo(a));
     final opts = <DownloadOption>[
       for (final h in heights)
-        DownloadOption(
+        DownloadOption.withSize(
           '${h}p',
           false,
           'bv*[height<=$h]+ba/b[height<=$h]/b',
-          bestByHeight[h] == null ? null : bestByHeight[h]! + (bestAudio ?? 0),
-          h,
+          bytes: bestByHeight[h]!.size == null
+              ? null
+              : bestByHeight[h]!.size! + (bestByHeight[h]!.muxed ? 0 : bestAudio ?? 0),
+          bytesExact: h == exactHeight,
+          height: h,
         ),
       DownloadOption('M4A · سريع', true, 'ba[ext=m4a]/ba/b', bestM4a ?? bestAudio, null, 'm4a', 0),
-      DownloadOption('MP3 · 128K', true, 'ba/b', dur == null ? bestAudio : dur * 16000, null, 'mp3', 128),
-      DownloadOption('MP3 · 320K', true, 'ba/b', dur == null ? bestAudio : dur * 40000, null, 'mp3', 320),
+      DownloadOption('MP3 · 128K', true, 'ba/b', dur == null || dur <= 0 ? null : dur * 16000, null, 'mp3', 128),
+      DownloadOption('MP3 · 320K', true, 'ba/b', dur == null || dur <= 0 ? null : dur * 40000, null, 'mp3', 320),
     ];
     if (heights.isEmpty) {
       opts.insert(0, const DownloadOption('أفضل جودة', false, 'bv*+ba/b'));
@@ -903,6 +942,9 @@ class Engine {
   }) =>
       _m.invokeMethod<String>('saveBytes', {'name': name, 'mime': mime, 'base64': base64, 'append': append, 'done': done});
   static Future<void> delete(String uri) => _m.invokeMethod('delete', {'uri': uri});
+  static Future<Map<String, Object?>> engineStatus() async =>
+      await _m.invokeMapMethod<String, Object?>('engineStatus') ?? const {};
+
   static Future<String?> updateEngine() async {
     final status = await _m.invokeMethod<String>('updateEngine');
     PlaybackLookup.clearCache();
