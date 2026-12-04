@@ -483,7 +483,7 @@ class PlaybackActivity : Activity() {
 
     private fun chooseSpeed() {
         val player = controller ?: return
-        val selected = speeds.indexOf(player.playbackParameters.speed)
+        val selected = speeds.indexOfFirst { it == player.playbackParameters.speed }
         android.app.AlertDialog.Builder(this).setTitle("سرعة التشغيل")
             .setSingleChoiceItems(speeds.map(::speedLabel).toTypedArray(), selected) { dialog, index ->
                 player.setPlaybackSpeed(speeds[index])
