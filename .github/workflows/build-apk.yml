@@ -194,18 +194,25 @@ jobs:
             exit 1
           fi
           gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern ibetoo.apk --output "$RUNNER_TEMP/previous-ibetoo.apk"
-          apksigner=$(find "$ANDROID_HOME/build-tools" -name apksigner | sort -V | tail -1)
+          # Keep the command output format stable across hosted runner image updates.
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x "$tools/aapt" || ! -x "$tools/apksigner" ]]; then sdkmanager "build-tools;36.0.0"; fi
+          fail() { echo "::error::$*"; exit 1; }
           fingerprints() {
-            "$apksigner" verify --print-certs "$1" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' | sort
+            "$tools/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' | sort
           }
-          current=$(fingerprints ibetoo.apk)
-          [[ -n "$current" && "$current" == "$(fingerprints "$RUNNER_TEMP/previous-ibetoo.apk")" ]]
-          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt | sort -V | tail -1)
-          "$aapt" dump badging ibetoo.apk | awk '/^package: / { print }' > "$RUNNER_TEMP/ibetoo-package"
-          old_code=$("$aapt" dump badging "$RUNNER_TEMP/previous-ibetoo.apk" | awk -F"'" '/^package: / && $2 == "com.vidora.vidora" { print $4 }')
-          [[ "$old_code" =~ ^[0-9]+$ ]]
-          (( old_code <= 1000 + GITHUB_RUN_NUMBER ))
-          grep -q "name='com.vidora.vidora' versionCode='$((1000 + GITHUB_RUN_NUMBER))'" "$RUNNER_TEMP/ibetoo-package"
+          current=$(fingerprints ibetoo.apk) || fail "New APK signature verification failed."
+          prior=$(fingerprints "$RUNNER_TEMP/previous-ibetoo.apk") || fail "Previous APK signature verification failed."
+          [[ -n "$current" && -n "$prior" ]] || fail "Could not read APK signing certificates."
+          [[ "$current" == "$prior" ]] || fail "APK signing certificates do not match."
+          package_code() {
+            "$tools/aapt" dump badging "$1" | awk -F"'" '/^package: / && $2 == "com.vidora.vidora" { print $4 }'
+          }
+          old_code=$(package_code "$RUNNER_TEMP/previous-ibetoo.apk") || fail "Cannot inspect the previous APK."
+          new_code=$(package_code ibetoo.apk) || fail "Cannot inspect the new APK."
+          [[ "$old_code" =~ ^[0-9]+$ && "$new_code" =~ ^[0-9]+$ ]] || fail "Unexpected APK package identifier or version."
+          (( old_code <= new_code && new_code == 1000 + GITHUB_RUN_NUMBER )) || fail "Unexpected APK versionCode (previous: $old_code, new: $new_code)."
+          echo "Matching release certificate; APK versionCode $old_code -> $new_code."
       - uses: actions/download-artifact@v4
         with:
           name: media-performance
