@@ -174,6 +174,31 @@ class FileResult(val name: String, val mime: String, val bytes: Long)
 object FileSaver {
     private const val MAX_REDIRECTS = 10
 
+    private fun recoveryMarker(part: File) = android.util.AtomicFile(File(part.parentFile, part.name + ".finished"))
+
+    /** A fully downloaded temporary file can be published after a process kill without a new request. */
+    fun completed(part: File): FileResult? = runCatching {
+        val info = JSONObject(String(recoveryMarker(part).readFully(), Charsets.UTF_8))
+        val bytes = info.getLong("bytes")
+        if (!part.isFile || bytes < 0 || part.length() != bytes) return null
+        val name = FileNames.clean(info.getString("name"))
+        if (name.isBlank()) return null
+        FileResult(name, info.getString("mime"), bytes)
+    }.getOrNull()
+
+    private fun checkpoint(part: File, result: FileResult) {
+        val file = recoveryMarker(part)
+        val stream = file.startWrite()
+        try {
+            val payload = JSONObject().put("bytes", result.bytes).put("name", result.name).put("mime", result.mime)
+            stream.write(payload.toString().toByteArray(Charsets.UTF_8))
+            file.finishWrite(stream)
+        } catch (e: Exception) {
+            file.failWrite(stream)
+            throw e
+        }
+    }
+
     private fun cookieHeader(url: String, jar: Map<String, String>): String? {
         val merged = LinkedHashMap<String, String>()
         runCatching { CookieManager.getInstance().getCookie(url) }.getOrNull()?.split(";")?.forEach { part ->
@@ -193,7 +218,7 @@ object FileSaver {
         }
     }
 
-    private fun open(url: String, ua: String, referer: String, jar: Map<String, String>, from: Long): HttpURLConnection {
+    private fun open(url: String, ua: String, referer: String, jar: Map<String, String>, from: Long, validator: String?): HttpURLConnection {
         require(url.startsWith("http://") || url.startsWith("https://")) { "الرابط لازم يبدأ بـ http أو https" }
         return (URL(url).openConnection() as HttpURLConnection).apply {
             connectTimeout = 20000; readTimeout = 30000; instanceFollowRedirects = false
@@ -202,9 +227,16 @@ object FileSaver {
             setRequestProperty("Accept-Encoding", "identity")
             if (referer.startsWith("http")) setRequestProperty("Referer", referer)
             cookieHeader(url, jar)?.let { setRequestProperty("Cookie", it) }
-            if (from > 0) setRequestProperty("Range", "bytes=$from-")
+            if (from > 0) {
+                setRequestProperty("Range", "bytes=$from-")
+                validator?.let { setRequestProperty("If-Range", it) }
+            }
         }
     }
+
+    private fun validator(conn: HttpURLConnection): String? =
+        conn.getHeaderField("ETag")?.takeIf { it.startsWith('"') && it.endsWith('"') }
+            ?: conn.getHeaderField("Last-Modified")?.takeIf { it.isNotBlank() }
 
     private fun readLimited(conn: HttpURLConnection, limit: Int): String {
         val out = java.io.ByteArrayOutputStream()
@@ -226,6 +258,7 @@ object FileSaver {
     fun download(
         ctx: Context, job: JSONObject, part: File,
         cancelled: () -> Boolean, track: (HttpURLConnection?) -> Unit,
+        reserve: (alreadyHave: Long, total: Long) -> Unit,
         onMeta: (name: String, mime: String, total: Long) -> Unit, onProgress: (done: Long, total: Long) -> Unit,
     ): FileResult {
         val original = job.getString("url")
@@ -238,12 +271,17 @@ object FileSaver {
         var confirmTries = 0
         var redirects = 0
         var restarts = 0
+        val entity = File(part.parentFile, part.name + ".validator")
         while (true) {
             if (cancelled()) throw InterruptedException()
-            val existing = if (part.exists()) part.length() else 0L
-            val conn = open(url, ua, referer, jar, existing)
+            val bytesOnDisk = if (part.isFile) part.length() else 0L
+            val savedValidator = if (bytesOnDisk > 0) runCatching { entity.readText() }.getOrNull()?.trim()?.takeIf { it.isNotBlank() } else null
+            // Without a stored validator, appending could mix two different versions of a file.
+            val existing = if (savedValidator == null) 0L else bytesOnDisk
+            val conn = open(url, ua, referer, jar, existing, savedValidator)
             track(conn)
             try {
+                if (cancelled()) throw InterruptedException()
                 val code = conn.responseCode
                 collectCookies(conn, jar)
                 if (code in 300..399 && code != 304) {
@@ -255,9 +293,8 @@ object FileSaver {
                 }
                 if (code == 416) {
                     // The saved part does not fit the file any more: start over once.
-                    conn.disconnect()
                     if (existing == 0L || restarts++ >= 1) throw IOException("HTTP error 416")
-                    part.delete()
+                    if (!part.delete()) throw IOException("تعذّر إعادة بدء التحميل")
                     continue
                 }
                 if (code != 200 && code != 206) throw IOException("HTTP error $code")
@@ -280,10 +317,17 @@ object FileSaver {
                 if (html && disposition == null && givenMime != "text/html" && FileNames.extOf(givenName) != "html") {
                     throw IOException("الرابط ده رجّع صفحة ويب مش ملف، ممكن يكون محتاج تسجيل دخول")
                 }
-                val append = code == 206 && existing > 0
-                if (!append && part.exists()) part.delete()
+                val contentRange = conn.getHeaderField("Content-Range")
+                val range = if (code == 206) QueuePolicy.partialRange(contentRange, existing) else null
+                val responseValidator = validator(conn)
+                if (code == 206 && (range == null || savedValidator != null && responseValidator != null && responseValidator != savedValidator)) {
+                    if (existing == 0L || restarts++ >= 1) throw IOException("read error: نطاق الملف غير صالح")
+                    if (!part.delete()) throw IOException("تعذّر إعادة بدء التحميل")
+                    continue
+                }
+                val append = range != null && existing > 0
                 val total = if (code == 206) {
-                    conn.getHeaderField("Content-Range")?.substringAfter('/', "")?.trim()?.toLongOrNull() ?: -1L
+                    contentRange?.substringAfter('/', "")?.trim()?.toLongOrNull() ?: -1L
                 } else conn.contentLengthLong
                 var name = FileNames.fromDisposition(disposition)
                     ?: givenName.ifEmpty { FileNames.fromUrl(url).ifEmpty { FileNames.fromUrl(original) } }
@@ -295,26 +339,43 @@ object FileSaver {
                 }
                 name = FileNames.ensureExt(name, resolvedMime)
                 val mime = if (resolvedMime == "application/octet-stream") FileNames.mimeFor(name) else resolvedMime
+                reserve(bytesOnDisk, total)
                 onMeta(name, mime, total)
                 var done = if (append) existing else 0L
                 var last = 0L
+                val end = range?.last?.plus(1) ?: total
                 conn.inputStream.use { input ->
                     FileOutputStream(part, append).use { out ->
+                        // Opening in overwrite mode truncates first, before storing the new entity identity.
+                        if (!append) {
+                            recoveryMarker(part).delete()
+                            entity.writeText(responseValidator.orEmpty())
+                        } else if (responseValidator != null) entity.writeText(responseValidator)
                         val buf = ByteArray(65536)
                         while (true) {
                             if (cancelled()) throw InterruptedException()
                             val n = input.read(buf)
                             if (n < 0) break
+                            if (end >= 0 && n > end - done) throw IOException("read error: حجم البيانات أكبر من الحجم المتوقع")
                             out.write(buf, 0, n)
                             done += n
                             val now = SystemClock.elapsedRealtime()
-                            if (now - last >= 300) { last = now; onProgress(done, total) }
+                            if (now - last >= 300) {
+                                last = now
+                                reserve(done, total)
+                                onProgress(done, total)
+                            }
                         }
+                        if ((end < 0 || done == end) && (total < 0 || done == total)) out.fd.sync()
                     }
                 }
-                if (total > 0 && done != total) throw IOException("read error: الاتصال اتقطع قبل ما الملف يكتمل")
+                if ((end >= 0 && done != end) || (total >= 0 && done != total)) {
+                    throw IOException("read error: الاتصال اتقطع قبل ما الملف يكتمل")
+                }
+                val result = FileResult(name, mime, done)
+                checkpoint(part, result)
                 onProgress(done, total)
-                return FileResult(name, mime, done)
+                return result
             } finally {
                 track(null)
                 conn.disconnect()

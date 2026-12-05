@@ -7,6 +7,7 @@ import android.os.Handler
 import android.os.Looper
 import androidx.core.content.ContextCompat
 import android.net.Uri
+import androidx.media3.common.C
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackParameters
@@ -39,6 +40,16 @@ object PlayerBridge {
         return q
     }
 
+    internal fun videoController(): MediaController? = controller?.takeIf { isVideo(it) }
+
+    private fun isVideo(c: MediaController): Boolean {
+        return when (c.currentMediaItem?.mediaMetadata?.extras?.getString("kind")) {
+            "video" -> true
+            "audio" -> false
+            else -> c.currentTracks.containsType(C.TRACK_TYPE_VIDEO)
+        }
+    }
+
     fun connect(ctx: Context) {
         if (future != null) return
         val app = ctx.applicationContext
@@ -60,7 +71,7 @@ object PlayerBridge {
         }, ContextCompat.getMainExecutor(app))
     }
 
-    // ---- the last queue survives closing the app (local audio files only) ----
+    // ---- the last downloaded-media queue survives closing the app ----
     private val persistTask = Runnable { persistNow() }
     private var restoreTries = 0
 
@@ -103,7 +114,8 @@ object PlayerBridge {
         runCatching {
             val j = JSONObject(raw)
             val arr = j.getJSONArray("items")
-            val known = DownloadRuntime.get(app).playlist(true).associateBy { it.mediaId }
+            val downloads = DownloadRuntime.get(app)
+            val known = (downloads.playlist(true) + downloads.playlist(false)).associateBy { it.mediaId }
             val list = ArrayList<MediaItem>()
             for (i in 0 until arr.length()) known[arr.getJSONObject(i).getString("uri")]?.let { list.add(it) }
             if (list.isEmpty()) return
@@ -208,7 +220,7 @@ object PlayerBridge {
         })
         val item = MediaItem.Builder().setMediaId(page).setUri(stream).setMediaMetadata(meta.build()).build()
         val saved = appContext?.getSharedPreferences("playback", Context.MODE_PRIVATE)?.getLong(page, 0) ?: 0L
-        c.setMediaItem(item, saved)
+        c.setMediaItem(item, call.argument<Number>("start")?.toLong() ?: saved)
         c.prepare()
         c.play()
     }
@@ -228,6 +240,7 @@ object PlayerBridge {
             "uri" to c.currentMediaItem!!.mediaId,
             "title" to titleOf(c.currentMediaItem!!),
             "playing" to c.isPlaying,
+            "playWhenReady" to c.playWhenReady,
             "buffering" to (c.playbackState == Player.STATE_BUFFERING),
             "pos" to c.currentPosition,
             "dur" to (if (c.duration > 0) c.duration else 0L),
@@ -242,6 +255,9 @@ object PlayerBridge {
             "art" to (c.currentMediaItem!!.mediaMetadata.artworkUri?.toString() ?: ""),
             "artist" to (c.currentMediaItem!!.mediaMetadata.artist?.toString() ?: ""),
             "stream" to c.currentMediaItem!!.mediaId.startsWith("http"),
+            "video" to isVideo(c),
+            "videoWidth" to c.videoSize.width,
+            "videoHeight" to c.videoSize.height,
             "error" to (c.playerError?.errorCodeName ?: ""),
         )
     }
@@ -303,7 +319,7 @@ object PlayerBridge {
             // Retry never replays the dead link: the page is looked up again from scratch (a local file just restarts)
             "retry" -> { val app = appContext; if (app == null || !StreamRecovery.recover(app, c, true)) { c.prepare(); c.play() } }
             "toggle" -> {
-                if (c.isPlaying) c.pause() else {
+                if (c.playWhenReady) c.pause() else {
                     if (c.playbackState == Player.STATE_ENDED) c.seekTo(0)
                     c.play()
                 }

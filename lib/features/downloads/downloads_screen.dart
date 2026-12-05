@@ -293,6 +293,8 @@ String _stageLabel(String stage) {
   switch (stage) {
     case 'prepare':
       return 'بنجهز الرابط';
+    case 'resume':
+      return 'بنستكمل التحميل';
     case 'video':
       return 'تحميل الصورة';
     case 'audio':
@@ -302,7 +304,9 @@ String _stageLabel(String stage) {
     case 'convert':
       return 'تحويل الصوت';
     case 'finish':
-      return 'اللمسات الأخيرة';
+      return 'تجهيز الملف النهائي';
+    case 'saving':
+      return 'جارٍ حفظ الملف';
     default:
       return 'جارٍ التحميل';
   }
@@ -322,14 +326,21 @@ class _ActiveTile extends ConsumerWidget {
     Color subColor = vk.textSecondary;
     switch (item.status) {
       case DlStatus.queued:
-        sub = item.stage == 'retry' ? 'هنحاول تاني تلقائيًا بعد لحظات' : 'في الانتظار · ${item.label}';
+        sub = switch (item.stage) {
+          'waiting_network' => 'مستني رجوع الاتصال بالإنترنت',
+          'waiting_wifi' => 'مستني الاتصال بالواي فاي',
+          'waiting_app' => 'هيكمل لما تفتح التطبيق',
+          'waiting_rule' => 'مستني حسب إعدادات جدولة التحميل',
+          'retry' => 'هيحاول تاني تلقائيًا بعد لحظات',
+          _ => 'في الانتظار · ${item.label}',
+        };
         break;
       case DlStatus.running:
         sub = '${_stageLabel(item.stage)} · ${item.label}';
         details = [
           if (item.speed.isNotEmpty) item.speed.replaceAll('iB', 'B'),
           if (item.size.isNotEmpty) item.size.replaceAll('iB', 'B'),
-          if (item.eta > 0 && item.speed.isNotEmpty) 'ETA ${fmtDuration(item.eta)}',
+          if (item.eta > 0 && item.speed.isNotEmpty) 'باقي ${fmtDuration(item.eta)}',
         ].join('  •  ');
         break;
       case DlStatus.paused:
@@ -344,7 +355,8 @@ class _ActiveTile extends ConsumerWidget {
         break;
     }
     final running = item.status == DlStatus.running || item.status == DlStatus.queued;
-    final showBar = item.status == DlStatus.running || item.status == DlStatus.paused;
+    final showBar = item.status == DlStatus.running || item.status == DlStatus.paused ||
+        (item.status == DlStatus.queued && item.progress > 0);
 
     return Padding(
       padding: const EdgeInsets.only(bottom: Sp.sm),
@@ -392,7 +404,8 @@ class _ActiveTile extends ConsumerWidget {
               ),
               const SizedBox(height: 6),
               Row(children: [
-                Text(percent, style: context.tt.labelMedium?.copyWith(color: vk.accent, fontWeight: FontWeight.w700)),
+                if (item.progress > 0)
+                  Text(percent, style: context.tt.labelMedium?.copyWith(color: vk.accent, fontWeight: FontWeight.w700)),
                 const SizedBox(width: Sp.sm),
                 Expanded(
                   child: Text(details,

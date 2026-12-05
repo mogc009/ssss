@@ -1,3 +1,4 @@
+import 'media_search_request.dart';
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -36,6 +37,21 @@ String friendlyUpdate(String? status) {
   if (s == 'DONE') return 'تم تحديث المحرك بنجاح ✅';
   if (s.isEmpty) return 'المحرك محدّث ✅';
   return 'حالة المحرك: $status';
+}
+
+/// Update failures are actionable; raw transport and package errors stay out of the UI.
+String engineUpdateError(Object error) {
+  final raw = rawError(error).toLowerCase();
+  final reason = switch (raw) {
+    final value when value.contains('engine update busy') => 'التحديث أو التحميل شغّال. جرّب بعد ما يخلص.',
+    final value when failKind(value) == FailKind.space => 'المساحة مش كفاية. فضّي مساحة وجرّب تاني.',
+    final value when failKind(value) == FailKind.network || value.contains('http error') =>
+      'المصدر مش متاح دلوقتي. راجع الاتصال وجرّب بعد شوية.',
+    final value when value.contains('checksum') || value.contains('self-check') || value.contains('verification') =>
+      'النسخة الجديدة ماعدّتش الفحص. جرّب التحديث لاحقًا.',
+    _ => 'التحديث ماكملش. جرّب بعد شوية.',
+  };
+  return '$reason المحرك الحالي ما اتغيّرش.';
 }
 
 enum FailKind { space, format, network, login, other }
@@ -135,7 +151,12 @@ class DownloadOption {
   final int? height;
   final String afmt; // mp3 | m4a (audio only)
   final int abr; // audio bitrate in kbps, 0 = best
-  const DownloadOption(this.label, this.audio, this.selector, [this.bytes, this.height, this.afmt = 'mp3', this.abr = 0]);
+  /// Most format selectors may mux or transcode, so a byte count is usually an estimate.
+  final bool bytesExact;
+  const DownloadOption(this.label, this.audio, this.selector, [this.bytes, this.height, this.afmt = 'mp3', this.abr = 0])
+      : bytesExact = false;
+  const DownloadOption.withSize(this.label, this.audio, this.selector,
+      {required this.bytes, required this.bytesExact, this.height, this.afmt = 'mp3', this.abr = 0});
 
   /// Builds an option from a stored quality preference without needing to analyse the link first.
   static DownloadOption forQuality(String q) {
@@ -293,15 +314,17 @@ class MediaInfo {
 
     final dur = (j['duration'] as num?)?.toInt();
     int? sizeOf(Map f) {
-      final s = ((f['filesize'] ?? f['filesize_approx']) as num?)?.toInt();
-      if (s != null && s > 0) return s;
+      for (final field in ['filesize', 'filesize_approx']) {
+        final s = (f[field] as num?)?.toInt();
+        if (s != null && s > 0) return s;
+      }
       final tbr = (f['tbr'] as num?)?.toDouble();
-      if (tbr != null && dur != null && tbr > 0) return (tbr * dur * 125).round();
+      if (tbr != null && tbr.isFinite && dur != null && tbr > 0 && dur > 0) return (tbr * dur * 125).round();
       return null;
     }
 
     int? bestAudio, bestM4a;
-    final bestByHeight = <int, int?>{};
+    final bestByHeight = <int, ({int? size, bool muxed})>{};
     for (final f in fmts) {
       final vc = f['vcodec'], ac = f['acodec'];
       final h = (f['height'] as num?)?.toInt();
@@ -312,23 +335,40 @@ class MediaInfo {
       } else if (h != null && vc != 'none') {
         final s = sizeOf(f);
         final cur = bestByHeight[h];
-        if (!bestByHeight.containsKey(h) || (s != null && (cur == null || s > cur))) bestByHeight[h] = s;
+        if (cur == null || (s != null && (cur.size == null || s > cur.size!))) {
+          bestByHeight[h] = (size: s, muxed: ac != null && ac != 'none');
+        }
       }
     }
 
+    // The byte count is exact only for a single already-muxed HTTP source.
+    final only = fmts.length == 1 ? fmts.single : const <String, Object?>{};
+    final exact = (only['filesize'] as num?)?.toInt();
+    final exactHeight = exact != null &&
+            exact > 0 &&
+            only['vcodec'] != null &&
+            only['vcodec'] != 'none' &&
+            only['acodec'] != null &&
+            only['acodec'] != 'none' &&
+            const {'http', 'https'}.contains(only['protocol'])
+        ? (only['height'] as num?)?.toInt()
+        : null;
     final heights = bestByHeight.keys.where((h) => h >= 144).toList()..sort((a, b) => b.compareTo(a));
     final opts = <DownloadOption>[
       for (final h in heights)
-        DownloadOption(
+        DownloadOption.withSize(
           '${h}p',
           false,
           'bv*[height<=$h]+ba/b[height<=$h]/b',
-          bestByHeight[h] == null ? null : bestByHeight[h]! + (bestAudio ?? 0),
-          h,
+          bytes: bestByHeight[h]!.size == null
+              ? null
+              : bestByHeight[h]!.size! + (bestByHeight[h]!.muxed ? 0 : bestAudio ?? 0),
+          bytesExact: h == exactHeight,
+          height: h,
         ),
       DownloadOption('M4A · سريع', true, 'ba[ext=m4a]/ba/b', bestM4a ?? bestAudio, null, 'm4a', 0),
-      DownloadOption('MP3 · 128K', true, 'ba/b', dur == null ? bestAudio : dur * 16000, null, 'mp3', 128),
-      DownloadOption('MP3 · 320K', true, 'ba/b', dur == null ? bestAudio : dur * 40000, null, 'mp3', 320),
+      DownloadOption('MP3 · 128K', true, 'ba/b', dur == null || dur <= 0 ? null : dur * 16000, null, 'mp3', 128),
+      DownloadOption('MP3 · 320K', true, 'ba/b', dur == null || dur <= 0 ? null : dur * 40000, null, 'mp3', 320),
     ];
     if (heights.isEmpty) {
       opts.insert(0, const DownloadOption('أفضل جودة', false, 'bv*+ba/b'));
@@ -396,7 +436,9 @@ class SearchItem {
 class StreamQuality {
   final int height;
   final bool muxed;
-  const StreamQuality(this.height, this.muxed);
+  final String url, audioUrl;
+  final Map<String, String> headers;
+  const StreamQuality(this.height, this.muxed, {this.url = '', this.audioUrl = '', this.headers = const {}});
 }
 
 class AudioTrackInfo {
@@ -420,7 +462,10 @@ class PreviewStream {
     final ref = r['referer']?.toString() ?? '';
     final qs = <StreamQuality>[
       for (final q in (r['qualities'] as List? ?? const []))
-        if (q is Map) StreamQuality((q['height'] as num?)?.toInt() ?? 0, q['muxed'] == true),
+        if (q is Map) StreamQuality((q['height'] as num?)?.toInt() ?? 0, q['muxed'] == true, url: q['url']?.toString() ?? '', audioUrl: q['audioUrl']?.toString() ?? '', headers: {
+          if (q['ua'] is String && q['ua'] != '') 'User-Agent': q['ua'] as String,
+          if (q['referer'] is String && q['referer'] != '') 'Referer': q['referer'] as String,
+        }),
     ];
     final ts = <AudioTrackInfo>[
       for (final t in (r['audioTracks'] as List? ?? const []))
@@ -492,6 +537,155 @@ class _CachedSearch {
   final List<SearchItem> items;
   final DateTime at;
   _CachedSearch(this.items, this.at);
+}
+
+typedef _PlaybackKey = (String, int);
+
+class _PlaybackRequest {
+  final String id;
+  final Set<PlaybackLookup> owners = {};
+  late final Future<PreviewStream> result;
+  bool keepResult = true;
+  bool complete = false;
+  _PlaybackRequest(this.id);
+}
+
+/// Owns one subscription to a stream request shared by watch pages and Shorts.
+class PlaybackLookup {
+  static int _next = 0;
+  static final _pending = <(_PlaybackKey, bool), _PlaybackRequest>{};
+  static final _ready = <_PlaybackKey, (PreviewStream, DateTime)>{};
+  final String id = 'playback-${DateTime.now().microsecondsSinceEpoch}-${_next++}';
+  final _cancelled = Completer<void>();
+  (_PlaybackKey, bool)? _key;
+  _PlaybackRequest? _request;
+
+  static String _pageKey(String url) {
+    final uri = Uri.tryParse(url);
+    if (uri == null) return url;
+    final parts = uri.pathSegments;
+    final host = uri.host.toLowerCase();
+    const youtube = {'youtube.com', 'www.youtube.com', 'm.youtube.com', 'music.youtube.com'};
+    final String? videoId;
+    if (host == 'youtu.be' && parts.length == 1) {
+      videoId = parts.first;
+    } else if (youtube.contains(host) && parts.length == 2 && parts.first == 'shorts') {
+      videoId = parts.last;
+    } else if (youtube.contains(host) && uri.path == '/watch') {
+      videoId = uri.queryParameters['v'];
+    } else {
+      return url;
+    }
+    if (videoId == null || !RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(videoId)) return url;
+    return 'youtube:$videoId';
+  }
+
+  static DateTime _validUntil(PreviewStream stream, DateTime now) {
+    // Keep unknown-lifetime URLs briefly. Known signed URLs are never reused near expiration.
+    var until = now.add(const Duration(seconds: 45));
+    for (final url in [stream.url, for (final q in stream.qualities) ...[q.url, q.audioUrl]]) {
+      final expiry = Uri.tryParse(url)?.queryParameters['expire'];
+      final seconds = int.tryParse(expiry ?? '');
+      if (seconds == null || seconds <= 0 || seconds > 4000000000) continue;
+      final deadline = DateTime.fromMillisecondsSinceEpoch(seconds * 1000).subtract(const Duration(seconds: 30));
+      if (deadline.isBefore(until)) until = deadline;
+    }
+    return until;
+  }
+
+  Future<PreviewStream> resolve(String url, int height, {bool fallback = false}) async {
+    Engine._blockAdultUrl(url);
+    if (_cancelled.isCompleted) throw StateError('Playback cancelled');
+    if (_request != null) throw StateError('Playback lookup already active');
+    final key = (_pageKey(url), height);
+    final refreshKey = (key, true);
+    final existingRefresh = _pending[refreshKey];
+    if (fallback) {
+      _ready.remove(key);
+      final original = _pending[(key, false)];
+      if (original != null) original.keepResult = false;
+    } else if (existingRefresh == null) {
+      final cached = _ready.remove(key);
+      if (cached != null && cached.$2.isAfter(DateTime.now())) {
+        _ready[key] = cached;
+        return cached.$1;
+      }
+    }
+    final lookupKey = existingRefresh == null ? (key, fallback) : refreshKey;
+    final request = _pending.putIfAbsent(lookupKey, () {
+      final created = _PlaybackRequest(id);
+      created.result = _resolveNative(created, lookupKey, url, height, fallback);
+      return created;
+    });
+    request.owners.add(this);
+    _request = request;
+    _key = lookupKey;
+    try {
+      final stream = await Future.any<PreviewStream>([
+        request.result,
+        _cancelled.future.then<PreviewStream>((_) => throw StateError('Playback cancelled')),
+      ]);
+      if (_cancelled.isCompleted) throw StateError('Playback cancelled');
+      return stream;
+    } finally {
+      request.owners.remove(this);
+      _request = null;
+      _key = null;
+    }
+  }
+
+  static Future<PreviewStream> _resolveNative(
+    _PlaybackRequest request, (_PlaybackKey, bool) key, String url, int height, bool fallback,
+  ) async {
+    try {
+      final info = await Engine._m.invokeMapMethod<String, dynamic>('playbackLookup', {
+        'id': request.id, 'url': url, 'height': height, 'fallback': fallback,
+      }).timeout(const Duration(seconds: 28));
+      final stream = PreviewStream.fromInfo(info ?? {});
+      if (request.keepResult && identical(_pending[key], request)) {
+        final now = DateTime.now();
+        final expiry = _validUntil(stream, now);
+        if (expiry.isAfter(now)) {
+          _ready.removeWhere((_, cached) => !cached.$2.isAfter(now));
+          _ready[key.$1] = (stream, expiry);
+          if (_ready.length > 40) _ready.remove(_ready.keys.first);
+        }
+      }
+      return stream;
+    } on TimeoutException {
+      _cancelNative(request.id);
+      rethrow;
+    } finally {
+      request.complete = true;
+      if (identical(_pending[key], request)) _pending.remove(key);
+    }
+  }
+
+  static void _cancelNative(String id) {
+    unawaited(Engine._m.invokeMethod<void>('cancelPlaybackLookup', id).catchError((Object _) {}));
+  }
+
+  void cancel() {
+    if (_cancelled.isCompleted) return;
+    _cancelled.complete();
+    final request = _request;
+    final key = _key;
+    if (key == null || request == null) return;
+    request.owners.remove(this);
+    if (request.owners.isEmpty && !request.complete) {
+      if (identical(_pending[key], request)) _pending.remove(key);
+      _cancelNative(request.id);
+    }
+  }
+
+  static void clearCache() {
+    _ready.clear();
+    for (final request in _pending.values) {
+      request.keepResult = false;
+    }
+    // Current owners may finish, but lookups for a new account must use a new request.
+    _pending.clear();
+  }
 }
 
 /// Thin Dart wrapper over the native yt-dlp/FFmpeg engine (see MainActivity.kt).
@@ -567,35 +761,39 @@ class Engine {
       .where((e) => e.url.isNotEmpty)
       .toList();
 
-  static Future<List<SearchItem>> search(String query) async {
+  static Future<List<SearchItem>> search(String query, {MediaSearchRequest? request}) async {
+    request?.checkActive();
     final bare = query.replaceFirst(RegExp(r'^(yt|sc)search\d*:'), '');
     if (AdultGuard.isAdultQuery(bare) || AdultGuard.isAdultUrl(bare)) {
       AdultGuard.warn();
       throw const AdultBlockedException();
     }
-    final s = await _m.invokeMethod<String>('search', {'query': query});
+    final s = await _m.invokeMethod<String>('search', {'query': query, if (request != null) 'searchId': request.id});
     return _cleanItems(_entries(await _decode(s!)));
   }
 
   /// Fast path: YouTube results come straight from an HTTP call (no Python start-up).
   /// Falls back to yt-dlp when the fast path fails or when SoundCloud is selected.
-  static Future<List<SearchItem>> searchWeb(String q, {bool soundcloud = false}) async {
+  static Future<List<SearchItem>> searchWeb(String q, {bool soundcloud = false, MediaSearchRequest? request, bool refresh = false}) async {
+    request?.checkActive();
     if (AdultGuard.isAdultQuery(q)) {
       AdultGuard.warn();
       throw const AdultBlockedException();
     }
     final key = '${soundcloud ? 'sc' : 'yt'}|${q.toLowerCase()}';
     final hit = _searchCache[key];
-    if (hit != null && DateTime.now().difference(hit.at) < const Duration(minutes: 5)) return hit.items;
+    if (!refresh && hit != null && DateTime.now().difference(hit.at) < const Duration(minutes: 5)) return hit.items;
     var items = <SearchItem>[];
     if (!soundcloud) {
       try {
-        final s = await _m.invokeMethod<String>('fastSearch', {'query': q});
+        final s = await _m.invokeMethod<String>('fastSearch', {'query': q, if (request != null) 'searchId': request.id});
         final list = jsonDecode(s!) as List;
         items = _cleanItems(list.whereType<Map>().map(SearchItem.fromJson).where((e) => e.url.isNotEmpty).toList());
       } catch (_) {}
     }
-    if (items.isEmpty) items = await search('${soundcloud ? 'scsearch' : 'ytsearch'}20:$q');
+    request?.checkActive();
+    if (items.isEmpty) items = await search('${soundcloud ? 'scsearch' : 'ytsearch'}20:$q', request: request);
+    request?.checkActive();
     if (items.isNotEmpty) {
       _searchCache[key] = _CachedSearch(items, DateTime.now());
       if (_searchCache.length > 20) _searchCache.remove(_searchCache.keys.first);
@@ -603,9 +801,9 @@ class Engine {
     return items;
   }
 
-  static Future<List<String>> suggest(String q) async {
+  static Future<List<String>> suggest(String q, {HttpClient? client}) async {
     if (AdultGuard.isAdultQuery(q)) return const [];
-    final http = HttpClient()..connectionTimeout = const Duration(seconds: 3);
+    final http = (client ?? HttpClient())..connectionTimeout = const Duration(seconds: 3);
     try {
       final req = await http.getUrl(
         Uri.https('suggestqueries.google.com', '/complete/search', {'client': 'firefox', 'ds': 'yt', 'hl': 'ar', 'q': q}),
@@ -744,11 +942,23 @@ class Engine {
   }) =>
       _m.invokeMethod<String>('saveBytes', {'name': name, 'mime': mime, 'base64': base64, 'append': append, 'done': done});
   static Future<void> delete(String uri) => _m.invokeMethod('delete', {'uri': uri});
-  static Future<String?> updateEngine() => _m.invokeMethod<String>('updateEngine');
+  static Future<Map<String, Object?>> engineStatus() async =>
+      await _m.invokeMapMethod<String, Object?>('engineStatus') ?? const {};
+
+  static Future<String?> updateEngine() async {
+    final status = await _m.invokeMethod<String>('updateEngine');
+    PlaybackLookup.clearCache();
+    return status;
+  }
   static Future<void> requestNotifications() => _m.invokeMethod('requestNotif');
   static Future<bool> isWifi() async => (await _m.invokeMethod<bool>('isWifi')) ?? true;
   static Future<bool> pickFolder() async => (await _m.invokeMethod<bool>('folder')) ?? false;
-  static Future<bool> pickCookies() async => (await _m.invokeMethod<bool>('cookies')) ?? false;
+  static Future<bool> isUnmeteredWifi() async => (await _m.invokeMethod<bool>('isWifi', {'unmetered': true})) ?? false;
+  static Future<bool> pickCookies() async {
+    final changed = (await _m.invokeMethod<bool>('cookies')) ?? false;
+    if (changed) PlaybackLookup.clearCache();
+    return changed;
+  }
   static Future<void> retitle(String id, String title, String? thumbnail) =>
       _m.invokeMethod('retitle', {'id': id, 'title': title, 'thumbnail': thumbnail});
 

@@ -1,6 +1,8 @@
+import '../../core/engine/media_search_request.dart';
 import '../../core/safety/adult_guard.dart';
 import '../../core/icons/vk_icons.dart';
 import 'dart:async';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../../core/engine/engine.dart';
@@ -14,6 +16,7 @@ import '../formats/format_sheet.dart';
 import '../youtube/yt_api.dart';
 import '../youtube/yt_shorts_screen.dart';
 import 'result_tile.dart';
+import 'search_cache.dart';
 import 'yt_search_results.dart';
 
 /// Another tab can ask the search page to look something up.
@@ -41,7 +44,12 @@ class _SearchScreenState extends State<SearchScreen> {
   List<String> _suggest = const [];
   List<String> _recent = const [];
   Timer? _debounce;
-  int _token = 0;
+  static const _recentKey = 'recent_searches';
+  late final Future<SharedPreferences> _preferences;
+  SearchCache? _cache;
+  MediaSearchRequest? _request;
+  HttpClient? _suggestionsHttp;
+  String _activeQuery = '';
   int _suggestToken = 0;
 
   static const _defaults = ['أغاني حديثة', 'قرآن كريم', 'مباريات اليوم', 'مسلسلات رمضان', 'دروس برمجة', 'كوميديا'];
@@ -52,8 +60,10 @@ class _SearchScreenState extends State<SearchScreen> {
     _focus.addListener(() {
       if (mounted) setState(() {});
     });
-    _loadRecent();
+    _preferences = SharedPreferences.getInstance();
+    unawaited(_loadRecent());
     searchRequest.addListener(_onSearchRequest);
+    YtApi.signedIn.addListener(_onSessionChanged);
     WidgetsBinding.instance.addPostFrameCallback((_) => _onSearchRequest());
   }
 
@@ -64,46 +74,104 @@ class _SearchScreenState extends State<SearchScreen> {
     _go(q);
   }
 
+  void _onSessionChanged() {
+    setState(() {
+      _cancelSearch();
+      _searched = false;
+      _activeQuery = '';
+      _setResults(CachedSearchPage());
+      _err = null;
+    });
+  }
+
   @override
   void dispose() {
-    _debounce?.cancel();
+    _cancelSuggestions();
+    _request?.cancel();
     searchRequest.removeListener(_onSearchRequest);
+    YtApi.signedIn.removeListener(_onSessionChanged);
     _c.dispose();
     _focus.dispose();
     super.dispose();
   }
 
   Future<void> _loadRecent() async {
-    final p = await SharedPreferences.getInstance();
-    if (mounted) setState(() => _recent = p.getStringList('recent_searches') ?? const []);
+    try {
+      final prefs = await _preferences;
+      if (!mounted) return;
+      setState(() {
+        _recent = prefs.getStringList(_recentKey) ?? const [];
+        _cache = SearchCache(prefs);
+        final cached = _loading && !YtApi.signedIn.value ? _cache!.lookup(_activeQuery) : null;
+        if (cached != null) _setResults(cached);
+      });
+    } catch (_) {
+      // Search still works when device storage is unavailable.
+    }
   }
 
   Future<void> _remember(String q) async {
-    final list = [q, ..._recent.where((e) => e != q)].take(10).toList();
-    setState(() => _recent = list);
-    (await SharedPreferences.getInstance()).setStringList('recent_searches', list);
+    try {
+      final prefs = await _preferences;
+      if (!mounted) return;
+      final key = SearchCache.key(q);
+      final list = [q, ..._recent.where((e) => SearchCache.key(e) != key)].take(10).toList();
+      setState(() => _recent = list);
+      await prefs.setStringList(_recentKey, list);
+    } catch (_) {}
   }
 
   Future<void> _clearRecent() async {
     setState(() => _recent = const []);
-    (await SharedPreferences.getInstance()).remove('recent_searches');
+    await _cache?.clear();
+    await (await _preferences).remove(_recentKey);
+  }
+
+  void _cancelSuggestions() {
+    _suggestToken++;
+    _debounce?.cancel();
+    _suggestionsHttp?.close(force: true);
+    _suggestionsHttp = null;
+  }
+
+  void _cancelSearch() {
+    _request?.cancel();
+    _request = null;
+    _loading = false;
   }
 
   bool _looksLikeSite(String q) => !q.contains(' ') && RegExp(r'^[\w-]+(\.[\w-]+)+(/.*)?$').hasMatch(q);
 
-  void _onChanged(String v) {
-    _debounce?.cancel();
-    final q = v.trim();
-    if (q.isEmpty || extractMediaLink(q) != null || _looksLikeSite(q)) {
-      setState(() => _suggest = const []);
-      return;
-    }
-    setState(() {});
-    _debounce = Timer(const Duration(milliseconds: 180), () async {
-      final t = ++_suggestToken;
-      final r = await Engine.suggest(q);
-      if (mounted && t == _suggestToken) setState(() => _suggest = r);
+  void _onChanged(String value) {
+    _cancelSuggestions();
+    final q = value.trim();
+    final key = SearchCache.key(q);
+    final canSuggest = q.isNotEmpty && extractMediaLink(q) == null && !_looksLikeSite(q) && !AdultGuard.isAdultQuery(q);
+    setState(() {
+      if (key != SearchCache.key(_activeQuery)) {
+        _cancelSearch();
+        _activeQuery = '';
+        _searched = false;
+        _setResults(CachedSearchPage());
+        _err = null;
+      }
+      _suggest = canSuggest ? _recent.where((r) => SearchCache.key(r).startsWith(key)).take(6).toList() : const [];
     });
+    if (!canSuggest) return;
+    final token = _suggestToken;
+    _debounce = Timer(const Duration(milliseconds: 180), () async {
+      final http = _suggestionsHttp = HttpClient();
+      final suggestions = await Engine.suggest(q, client: http);
+      if (!mounted || token != _suggestToken) return;
+      _suggestionsHttp = null;
+      setState(() => _suggest = {..._suggest, ...suggestions}.take(8).toList());
+    });
+  }
+
+  void _setResults(CachedSearchPage page) {
+    _yt = page.youtube;
+    _ytQuery = _activeQuery;
+    _items = page.items;
   }
 
   Future<void> _go([String? preset]) async {
@@ -112,6 +180,11 @@ class _SearchScreenState extends State<SearchScreen> {
       _c.selection = TextSelection.collapsed(offset: preset.length);
     }
     final q = _c.text.trim();
+    _cancelSuggestions();
+    setState(() {
+      _cancelSearch();
+      _suggest = const [];
+    });
     if (q.isEmpty) return;
     if (AdultGuard.isAdultQuery(q) || (_looksLikeSite(q) && AdultGuard.isAdultUrl(q))) {
       FocusScope.of(context).unfocus();
@@ -119,11 +192,8 @@ class _SearchScreenState extends State<SearchScreen> {
       return;
     }
     FocusScope.of(context).unfocus();
-    _debounce?.cancel();
-    setState(() => _suggest = const []);
     final link = extractMediaLink(q);
     if (link != null) {
-      // a media page -> choose quality; any other address -> browse it
       if (looksLikeMedia(link)) {
         showFormatSheet(context, link);
       } else {
@@ -135,43 +205,45 @@ class _SearchScreenState extends State<SearchScreen> {
       openInBrowser('https://$q');
       return;
     }
-    final token = ++_token;
+    final request = _request = MediaSearchRequest();
+    bool isCurrent() => mounted && identical(request, _request);
     setState(() {
+      final cached = YtApi.signedIn.value ? null : _cache?.lookup(q);
+      if (cached != null || SearchCache.key(q) != SearchCache.key(_activeQuery)) {
+        _activeQuery = q;
+        _setResults(cached ?? CachedSearchPage());
+      }
       _loading = true;
       _err = null;
       _searched = true;
     });
-    _remember(q);
+    unawaited(_remember(q));
     try {
-      // YouTube first, organised like YouTube: its own result types in separate tabs/rows
-      YtPage? yt;
+      YtPage? youtube;
       try {
-        yt = await YtApi.search(q);
+        youtube = await YtApi.search(q, request: request, refresh: true);
       } on AdultBlockedException {
         rethrow;
       } catch (_) {
-        yt = null; // offline innertube / layout change: the yt-dlp path below still works
+        // The extractor provides a fallback when the mixed search isn't available.
       }
-      if (!mounted || token != _token) return;
-      if (yt != null && (yt.videos.isNotEmpty || yt.playlists.isNotEmpty || yt.channels.isNotEmpty)) {
-        setState(() {
-          _yt = yt;
-          _ytQuery = q;
-          _items = const [];
-        });
-        return;
-      }
-      final r = await Engine.searchWeb(q);
-      if (!mounted || token != _token) return;
-      setState(() {
-        _yt = null;
-        _items = r;
-      });
+      if (!isCurrent()) return;
+      final hasYouTubeResults = youtube != null &&
+          (youtube.videos.isNotEmpty || youtube.playlists.isNotEmpty || youtube.channels.isNotEmpty);
+      final page = hasYouTubeResults
+          ? CachedSearchPage(youtube: youtube)
+          : CachedSearchPage(items: await Engine.searchWeb(q, request: request, refresh: true));
+      if (!isCurrent()) return;
+      setState(() => _setResults(page));
+      final cache = _cache;
+      if (cache != null && !YtApi.signedIn.value) cache.store(q, page).ignore();
     } catch (e) {
-      if (!mounted || token != _token) return;
-      setState(() => _err = e);
+      if (isCurrent()) setState(() => _err = e);
     } finally {
-      if (mounted && token == _token) setState(() => _loading = false);
+      if (isCurrent()) setState(() {
+        _request = null;
+        _loading = false;
+      });
     }
   }
 
@@ -232,23 +304,11 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
         ]),
       ),
-      Expanded(
-        child: AnimatedSwitcher(
-          duration: const Duration(milliseconds: 140),
-          child: KeyedSubtree(key: ValueKey(_stateKey()), child: _body(vk)),
-        ),
-      ),
+      Expanded(child: _body(vk)),
     ]);
   }
 
-  String _stateKey() {
-    if (_showSuggestions) return 'sug';
-    if (_loading) return 'load';
-    if (_err != null) return 'err';
-    if (!_searched) return 'home';
-    if (_yt != null) return 'yt$_ytQuery';
-    return 'res${_items.length}';
-  }
+  bool get _hasResults => _yt != null || _items.isNotEmpty;
 
   bool get _showSuggestions => _focus.hasFocus && _c.text.trim().isNotEmpty && _suggest.isNotEmpty;
 
@@ -272,7 +332,7 @@ class _SearchScreenState extends State<SearchScreen> {
           ),
       ]);
     }
-    if (_loading) {
+    if (_loading && !_hasResults) {
       return ListView.separated(
         physics: const NeverScrollableScrollPhysics(),
         padding: const EdgeInsets.all(Sp.lg),
@@ -291,7 +351,7 @@ class _SearchScreenState extends State<SearchScreen> {
         ]),
       );
     }
-    if (_err != null) {
+    if (_err != null && !_hasResults) {
       final raw = rawError(_err!);
       return EmptyState(
         icon: VI.wifi_off_rounded,
@@ -350,27 +410,37 @@ class _SearchScreenState extends State<SearchScreen> {
         ),
       ]);
     }
-    if (_yt != null) return YtSearchResults(key: ValueKey(_ytQuery), query: _ytQuery, initial: _yt!);
+    if (_yt != null) {
+      return _withRefreshStatus(
+        YtSearchResults(key: ValueKey(_ytQuery), query: _ytQuery, initial: _yt!, refreshing: _loading),
+      );
+    }
     if (_items.isEmpty) {
       return const EmptyState(icon: VI.search_off_rounded, title: 'مفيش نتائج', subtitle: 'جرب كلمات تانية.');
     }
-    return ListView.builder(
+    return _withRefreshStatus(ListView.builder(
       padding: const EdgeInsets.only(top: Sp.xs, bottom: Sp.xl),
       itemCount: _items.length,
       cacheExtent: 600,
       itemBuilder: (context, i) {
         final it = _items[i];
-        final row = SearchResultTile(item: it, onOpenShort: it.isShort ? () => _openShorts(it) : null);
-        // entrance animation only for the first screenful; later rows scroll with zero extra work
-        if (i >= 8) return row;
-        return TweenAnimationBuilder<double>(
-          tween: Tween(begin: 0, end: 1),
-          duration: Duration(milliseconds: 180 + i * 30),
-          curve: Curves.easeOutCubic,
-          child: row,
-          builder: (context, v, child) => Opacity(opacity: v, child: Transform.translate(offset: Offset(0, 12 * (1 - v)), child: child)),
-        );
+        return SearchResultTile(item: it, onOpenShort: it.isShort ? () => _openShorts(it) : null);
       },
-    );
+    ));
   }
+  Widget _withRefreshStatus(Widget results) {
+    return Column(children: [
+      SizedBox(height: 2, child: _loading ? const LinearProgressIndicator() : null),
+      if (_err != null)
+        Padding(
+          padding: const EdgeInsetsDirectional.only(start: Sp.lg, end: Sp.sm),
+          child: Row(children: [
+            const Expanded(child: Text('النتائج المحفوظة · تعذّر التحديث')),
+            TextButton(onPressed: () => _go(), child: const Text('إعادة المحاولة')),
+          ]),
+        ),
+      Expanded(child: results),
+    ]);
+  }
+
 }

@@ -90,13 +90,15 @@ object Net {
     class Reply(val code: Int, val body: String)
 
     /** POSTs [json] and returns the status with the body text; never throws for a non-2xx answer. */
-    fun postJson(url: String, json: String, headers: Map<String, String>, readMs: Int = 12000): Reply {
+    internal fun postJson(url: String, json: String, headers: Map<String, String>, readMs: Int = 12000, search: SearchJob? = null): Reply {
         val req = Request.Builder().url(url)
             .post(json.toRequestBody("application/json".toMediaType()))
             .apply { headers.forEach { (k, v) -> header(k, v) } }
             .build()
         val c = client.newBuilder().readTimeout(readMs.toLong(), TimeUnit.MILLISECONDS).build()
-        c.newCall(req).execute().use { r -> return Reply(r.code, r.body?.string() ?: "") }
+        val call = c.newCall(req)
+        search?.attach(call)
+        call.execute().use { r -> return Reply(r.code, r.body?.string() ?: "") }
     }
 
     /** True when [url] answers a one-byte range request with the given identity. */

@@ -51,7 +51,25 @@ object StreamResolver {
         },
     )
 
-    private val cache = ConcurrentHashMap<String, Resolved>()
+    private const val MAX_CACHED = 48
+    private const val MAX_PREFETCH = 4
+    private val cache = LinkedHashMap<String, Resolved>(16, .75f, true)
+
+    @Synchronized
+    private fun cached(id: String): Resolved? {
+        val now = System.currentTimeMillis()
+        cache.entries.removeAll { it.value.expiresAt <= now }
+        return cache[id]
+    }
+
+    @Synchronized
+    private fun remember(id: String, entry: Resolved) {
+        val now = System.currentTimeMillis()
+        cache.entries.removeAll { it.value.expiresAt <= now }
+        if (entry.expiresAt <= now) return
+        cache[id] = entry
+        while (cache.size > MAX_CACHED) cache.remove(cache.entries.first().key)
+    }
     private val pool = Executors.newFixedThreadPool(3)
     private val inflight = ConcurrentHashMap<String, Boolean>()
 
@@ -166,7 +184,7 @@ object StreamResolver {
      * refused client costs nothing; without it they are asked in order (the VR one has the richest format list).
      */
     fun resolve(id: String, force: Boolean = false, skip: Set<String> = emptySet(), pick: ((Resolved) -> Fmt?)? = null): Resolved {
-        if (!force) cache[id]?.let {
+        if (!force) cached(id)?.let {
             if (it.expiresAt > System.currentTimeMillis() && it.client !in skip && (pick == null || pick(it) != null)) return it
         }
         val clients = CLIENTS.filter { it.name !in skip }
@@ -175,7 +193,7 @@ object StreamResolver {
             for (c in clients) {
                 try {
                     val r = attempt(id, c, null)
-                    cache[id] = r
+                    remember(id, r)
                     return r
                 } catch (e: Throwable) { last = e }
             }
@@ -186,7 +204,7 @@ object StreamResolver {
                 repeat(clients.size) {
                     try {
                         val r = done.take().get()
-                        cache[id] = r
+                        remember(id, r)
                         return r
                     } catch (e: java.util.concurrent.ExecutionException) { last = e.cause }
                 }
@@ -195,14 +213,17 @@ object StreamResolver {
         throw IllegalStateException(last?.message ?: "no stream")
     }
 
+    @Synchronized
     fun invalidate(id: String) { cache.remove(id) }
 
     /** Looks the ids up in the background so their links are cached before the person taps them. */
     fun prefetch(ids: Collection<String>) {
         for (id in ids.take(6)) {
-            val cached = cache[id]
-            if (cached != null && cached.expiresAt > System.currentTimeMillis()) continue
-            if (inflight.putIfAbsent(id, true) != null) continue
+            if (cached(id) != null) continue
+            val accepted = synchronized(inflight) {
+                inflight.size < MAX_PREFETCH && inflight.putIfAbsent(id, true) == null
+            }
+            if (!accepted) continue
             pool.execute { try { resolve(id, false, emptySet()) { pickMuxed(it, 0) } } catch (_: Throwable) { } finally { inflight.remove(id) } }
         }
     }
@@ -255,7 +276,10 @@ object StreamResolver {
 
     private fun extras(r: Resolved): Map<String, Any?> = mapOf(
         "videoId" to r.videoId, "client" to r.client,
-        "qualities" to qualities(r).map { mapOf("height" to it.first, "muxed" to it.second) },
+        "qualities" to qualities(r).map { (height, muxed) ->
+            val format = if (muxed) pickMuxed(r, height) else pickVideoOnly(r, height)
+            mapOf("height" to height, "muxed" to muxed, "url" to format?.url, "audioUrl" to (if (muxed) null else pickAudio(r, false, null)?.url), "ua" to r.ua)
+        },
         "audioTracks" to audioTracks(r).map { mapOf("id" to it.trackId, "name" to it.trackName, "isDefault" to it.trackDefault) },
     )
 

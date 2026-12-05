@@ -59,7 +59,11 @@ class _StorageScreenState extends State<StorageScreen> {
         title: title,
         subtitle: subtitle,
         trailing: Text(
-          (_usage?[key] ?? 0) == 0 ? '0 B' : fmtBytes(_usage?[key]),
+          switch (_usage?[key]) {
+            null || < 0 => 'غير متاح',
+            0 => '0 B',
+            final bytes => fmtBytes(bytes),
+          },
           textDirection: TextDirection.ltr,
           style: context.tt.labelLarge,
         ),
@@ -77,6 +81,13 @@ class _StorageScreenState extends State<StorageScreen> {
           child: _usage == null
               ? const Center(child: CircularProgressIndicator())
               : ListView(padding: const EdgeInsets.only(top: Sp.md, bottom: Sp.xl), children: [
+                  VkGroup(header: 'تثبيت التطبيق', children: [
+                    _row('apk', 'ملفات APK المثبّتة', 'حجم حزمة التطبيق على الجهاز', VI.downloading_rounded),
+                    _row('appBytes', 'حجم التطبيق حسب أندرويد', 'بيشمل حزم التطبيق والمكتبات المدمجة وملفات التثبيت', VI.memory_rounded),
+                    _row('dataBytes', 'بيانات التطبيق', 'يشمل الملفات المؤقتة وبيانات التشغيل', VI.cached_rounded),
+                    _row('native', 'المكتبات الأصلية', 'جزء من حجم التطبيق، مش مساحة إضافية', VI.memory_rounded),
+                    _row('freeBytes', 'المساحة الفاضية للجهاز', 'على مساحة تخزين التطبيق', VI.cleaning_services_rounded),
+                  ]),
                   VkGroup(header: 'تقدر تنضفها', children: [
                     _row('cache', 'الملفات المؤقتة', 'صور مصغرة وبيانات تصفح مؤقتة', VI.cached_rounded),
                     _row('updates', 'ملفات التحديث', 'نسخ APK اتنزلت للتحديث', VI.system_update_rounded),
@@ -91,7 +102,7 @@ class _StorageScreenState extends State<StorageScreen> {
                     ),
                   ),
                   VkGroup(header: 'أساسية (مش هتتمسح)', children: [
-                    VkCell(leading: Ico(VI.memory_rounded, color: context.vk.accent), title: 'المحرك'),
+                    _row('engine', 'ملفات تشغيل المحرك', 'جزء من بيانات التطبيق. ممكن تزيد بعد أول تشغيل للمحرك', VI.memory_rounded),
                     _row('partial', 'تحميلات غير مكتملة', 'محفوظة عشان تكمّل من مكانك', VI.downloading_rounded),
                     _row('vault', 'الخزنة الخاصة', 'ملفاتك المشفرة', VI.shield_outlined),
                   ]),

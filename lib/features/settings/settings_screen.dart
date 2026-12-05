@@ -2,6 +2,7 @@ import '../../core/icons/vk_icons.dart';
 import 'package:flutter/material.dart';
 import 'package:webview_flutter/webview_flutter.dart';
 import 'engine_check_sheet.dart';
+import '../../core/player/watch_player.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../core/engine/engine.dart';
 import '../../core/settings/settings_provider.dart';
@@ -25,7 +26,9 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBindingObserver {
   bool _updating = false;
+  String? _engineVersion;
   bool _testing = false;
+  Map<String,int> _watch = {};
   bool _appUpdating = false;
   Map<dynamic, dynamic> _opts = {};
   Map<String, bool> _perms = {};
@@ -46,6 +49,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
     WidgetsBinding.instance.addObserver(this);
     _loadOpts();
     _loadPerms();
+    _refreshEngine();
     AdBlock.init().then((_) {
       if (mounted) setState(() {});
     });
@@ -90,6 +94,8 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
   Future<void> _loadOpts() async {
     try {
       final r = await NativeOptions.load();
+      final watch = await WatchPlayer.channel.invokeMapMethod<String,int>('preferences');
+      if (mounted) _watch = watch ?? {};
       if (mounted) setState(() => _opts = r);
     } catch (_) {}
   }
@@ -101,10 +107,18 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
   Future<void> _opt(String name, [Object? value]) async {
     try {
       await NativeOptions.set(name, value);
+      if (name == 'clearCookies' || name == 'cookies') PlaybackLookup.clearCache();
       await _loadOpts();
     } catch (e) {
       _snack(rawError(e));
     }
+  }
+
+  Future<void> _refreshEngine() async {
+    try {
+      final engine = await Engine.engineStatus();
+      if (mounted) setState(() => _engineVersion = engine['version'] as String?);
+    } catch (_) {}
   }
 
   Future<void> _update() async {
@@ -112,8 +126,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
     try {
       final r = await Engine.updateEngine();
       _snack(friendlyUpdate(r));
+      await _refreshEngine();
     } catch (e) {
-      _snack('تعذر تحديث المحرك: ${friendlyError(e)}');
+      _snack(engineUpdateError(e));
     } finally {
       if (mounted) setState(() => _updating = false);
     }
@@ -217,6 +232,26 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
       ),
       Expanded(
         child: ListView(padding: const EdgeInsets.only(top: Sp.md, bottom: Sp.xl), children: [
+          VkGroup(header: 'جودة المشاهدة', children: [
+            for (final network in ['wifi', 'mobile'])
+              VkCell(leading: _icon(network == 'wifi' ? VI.wifi_rounded : VI.signal_cellular_alt_rounded),
+                title: network == 'wifi' ? 'على الواي فاي' : 'على الباقة',
+                subtitle: (_watch[network] ?? 0) == 0 ? 'تلقائي' : '${_watch[network]}p',
+                trailing: _chev(), onTap: () async {
+                  final choice = await _pick('جودة المشاهدة', {'0': 'تلقائي', for (final h in [144,240,360,480,720,1080,1440,2160]) '$h': '${h}p'}, '${_watch[network] ?? 0}');
+                  if (choice == null) return;
+                  final height = int.parse(choice);
+                  await WatchPlayer.channel.invokeMethod<void>('save', {'network': network, 'height': height});
+                  if (mounted) setState(() => _watch[network] = height);
+                }),
+            VkCell(
+              leading: _icon(VI.data_saver_on_rounded),
+              title: 'توفير الباقة في Shorts',
+              subtitle: 'تجهيز صورة المقطع التالي على الباقة',
+              trailing: Switch(value: s.shortsDataSaver, onChanged: n.setShortsDataSaver),
+              onTap: () => n.setShortsDataSaver(!s.shortsDataSaver),
+            ),
+          ]),
           VkGroup(header: 'التحميل', children: [
             VkCell(
               leading: _icon(VI.high_quality_rounded),
@@ -387,7 +422,9 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> with WidgetsBin
             VkCell(
               leading: _icon(VI.system_update_alt_rounded),
               title: 'تحديث المحرك',
-              subtitle: 'لو موقع وقف يحمّل، حدّث المحرك',
+              subtitle: _updating
+                  ? 'بنجهّز ونختبر الإصدار قبل تفعيله…'
+                  : (_engineVersion == null ? 'التحديث بيتجرب قبل تفعيله' : 'الإصدار الحالي: $_engineVersion'),
               trailing: _updating ? _spin() : null,
               onTap: _updating ? null : _update,
             ),

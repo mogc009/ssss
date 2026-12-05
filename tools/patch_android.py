@@ -98,6 +98,9 @@ for version in (26,33):
 # Brand vectors made by tools/gen_brand.py: the 'ib' mark, its monochrome (themed icon) twin and the notification glyph.
 for f in (ROOT/"android_overrides/icons/drawable").glob("*.xml"):
     shutil.copy(f, res/"drawable"/f.name)
+for f in (ROOT/"android_overrides/layout").glob("*.xml"):
+    (res/"layout").mkdir(exist_ok=True)
+    shutil.copy(f, res/"layout"/f.name)
 # Launch screen (one splash only): the same mark as the launcher icon, centred, never stretched.
 # Android 12+ draws the system splash from windowSplashScreen* (no extra delay, then the app appears);
 # Android 9-11 show the window background below. Light theme: white window with the dark icon tile; dark theme: dark window.
@@ -134,6 +137,8 @@ PLAYER_ICONS = {
     "ib_headphones": "headphones_rounded", "ib_aspect": "aspect_rounded", "ib_rotate": "screen_rotation_rounded",
     "ib_repeat": "repeat_rounded", "ib_repeat_one": "repeat_one_rounded", "ib_cc": "subtitles_rounded",
     "ib_close": "close_rounded", "ib_speed": "speed_rounded",
+    "ib_collapse": "keyboard_arrow_down_rounded", "ib_queue_music": "queue_music_rounded",
+    "ib_video": "ondemand_video_rounded",
 }
 (res/"drawable").mkdir(exist_ok=True)
 for icon_name, glyph in PLAYER_ICONS.items():

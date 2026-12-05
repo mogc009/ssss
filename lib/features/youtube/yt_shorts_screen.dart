@@ -1,10 +1,14 @@
 import 'dart:async';
+import '../../core/player/watch_player.dart';
+import '../../core/widgets/preparation_progress.dart';
 import 'dart:ui' show ImageFilter;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:video_player/video_player.dart';
 import '../../core/engine/engine.dart';
 import '../../core/icons/vk_icons.dart';
+import '../../core/settings/settings_provider.dart';
 import '../../core/theme/vk_tokens.dart';
 import '../../core/widgets/components.dart';
 import '../formats/format_sheet.dart';
@@ -29,12 +33,15 @@ class YtShortsScreen extends StatefulWidget {
 
 class _Slot {
   VideoPlayerController? c;
+  VideoPlayerController? preparing;
   bool loading = false;
+  bool opening = false;
+  bool bufferingAhead = false;
   bool failed = false;
+  PlaybackLookup? lookup;
+  bool refresh = false;
   int token = 0;
 }
-
-/// Stream urls resolved ahead of time (id -> stream), so a swipe finds the address already waiting.
 
 class _YtShortsScreenState extends State<YtShortsScreen> {
   late final PageController _pc;
@@ -50,6 +57,8 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
   bool _muted = false;
   bool _hint = true;
   Timer? _hintTimer;
+  Timer? _preloadMonitor;
+  int? _plannedNext;
 
   @override
   void initState() {
@@ -77,11 +86,10 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
   @override
   void dispose() {
     _hintTimer?.cancel();
-    for (final s in _slots.values) {
-      s.token++;
-      s.c?.dispose();
+    _preloadMonitor?.cancel();
+    for (final i in _slots.keys.toList()) {
+      _dropSlot(i);
     }
-    _slots.clear();
     _pc.dispose();
     super.dispose();
   }
@@ -132,7 +140,7 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
       if (p.next == null) _exhausted = true;
       if (added > 0) {
         setState(() {});
-        _ensure(_index + 1);
+        if (_slots[_index]?.c != null) unawaited(_planNext());
       }
     } catch (_) {
       _exhausted = true; // paging simply stops; swiping back still works
@@ -145,107 +153,126 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
 
   // ------------------------------------------------------------------ players
 
-  final _streams = <String, Future<PreviewStream>>{};
+  void _dropSlot(int index) {
+    final slot = _slots.remove(index);
+    if (slot == null) return;
+    slot.token++;
+    slot.lookup?.cancel();
+    slot.c?.removeListener(_tick);
+    slot.c?.dispose();
+    final preparing = slot.preparing;
+    slot.preparing = null;
+    preparing?.dispose();
+  }
 
-  /// A playable address for one short: YouTube's player API first (fast), yt-dlp only if that fails.
-  Future<PreviewStream> _resolve(YtVideo v, {bool slow = false}) {
-    if (slow) _streams.remove(v.id);
-    final f = _streams.putIfAbsent(v.id, () async {
-      if (!slow) {
-        try {
-          return await YtChannelApi.fastStream(v.id).timeout(const Duration(seconds: 7));
-        } catch (_) {}
+  Future<void> _planNext() async {
+    final next = _index + 1;
+    if (!mounted || next >= _items.length || _plannedNext == next) return;
+    _plannedNext = next;
+
+    try {
+      final wifi = await Engine.isUnmeteredWifi();
+      final prefs = await SharedPreferences.getInstance();
+      if (!mounted || _plannedNext != next || next != _index + 1) return;
+      final saveData = prefs.getBool(AppSettings.shortsDataSaverKey) ?? true;
+      final thumbnail = _items[next].thumbnail;
+      if ((wifi || !saveData) && thumbnail.isNotEmpty) {
+        final cover = ResizeImage.resizeIfNeeded(540, null, NetworkImage(thumbnail));
+        unawaited(precacheImage(cover, context, onError: (_, __) {}));
       }
-      return Engine.previewStream(v.url).timeout(const Duration(seconds: 45));
-    });
-    f.then((_) {}, onError: (Object _) {
-      _streams.remove(v.id);
-    });
-    return f;
+      if (wifi) {
+        _preloadMonitor?.cancel();
+        _preloadMonitor = Timer.periodic(const Duration(seconds: 2), (timer) async {
+          try {
+            if (await Engine.isUnmeteredWifi()) return;
+          } catch (_) {
+            // A missing network state is treated as metered.
+          }
+          if (!mounted || next != _index + 1 || !identical(_preloadMonitor, timer)) return;
+          if (_slots[next]?.bufferingAhead == true) _dropSlot(next);
+          _preloadMonitor?.cancel();
+          _plannedNext = null;
+          if (_slots[_index]?.c != null) unawaited(_planNext());
+        });
+        unawaited(_ensure(next, prepareAhead: true));
+      } else if (!saveData) {
+        // Resolve metadata only. Do not create a decoder or start buffering media on the data plan.
+        unawaited(_ensure(next, linkOnly: true));
+      }
+    } catch (_) {
+      // The cover is already warming. Network policy is best effort and fails closed.
+    }
   }
 
   void _focus() {
-    for (final e in _slots.entries) {
-      if (e.key != _index) e.value.c?.pause();
+    _preloadMonitor?.cancel();
+    _plannedNext = null;
+    for (final k in _slots.keys.toList()) {
+      if (k == _index) continue;
+      _dropSlot(k);
     }
-    _ensure(_index);
-    _ensure(_index + 1);
-    // look further ahead: only the (cheap) addresses and the cover pictures, not the players
-    for (var k = _index + 2; k <= _index + 4 && k < _items.length; k++) {
-      _resolve(_items[k]);
+    final current = _slots[_index];
+    if (current != null) current.bufferingAhead = false;
+    unawaited(_ensure(_index));
+    final player = current?.c;
+    if (player != null) {
+      if (!_paused) unawaited(player.play());
+      unawaited(_planNext());
     }
-    for (var k = _index + 1; k <= _index + 3 && k < _items.length; k++) {
-      final t = _items[k].thumbnail;
-      if (t.isNotEmpty) precacheImage(NetworkImage(t), context).catchError((_) {});
-    }
-    final stale = [for (final k in _slots.keys) if ((k - _index).abs() > 1) k];
-    for (final k in stale) {
-      final s = _slots.remove(k)!;
-      s.token++;
-      s.c?.removeListener(_tick);
-      s.c?.dispose();
-    }
-    // forget addresses that fell out of the window (a stale resolve is simply never used)
-    final keep = <String>{
-      for (var k = _index - 2; k <= _index + 4; k++)
-        if (k >= 0 && k < _items.length) _items[k].id,
-    };
-    _streams.removeWhere((id, _) => !keep.contains(id));
-    final cur = _slots[_index]?.c;
-    if (cur != null && !_paused) cur.play();
   }
 
   void _tick() {
     if (mounted) setState(() {});
   }
 
-  Future<VideoPlayerController?> _open(YtVideo v, _Slot slot, int token, {required bool slow}) async {
-    final s = await _resolve(v, slow: slow);
-    if (!mounted || token != slot.token) return null;
-    final c = VideoPlayerController.networkUrl(Uri.parse(s.url), httpHeaders: s.headers);
-    try {
-      await c.initialize();
-    } catch (e) {
-      await c.dispose();
-      rethrow;
-    }
-    if (!mounted || token != slot.token) {
-      await c.dispose();
-      return null;
-    }
-    return c;
-  }
-
-  Future<void> _ensure(int i) async {
+  Future<void> _ensure(int i, {bool prepareAhead = false, bool linkOnly = false}) async {
     if (i < 0 || i >= _items.length) return;
     final slot = _slots.putIfAbsent(i, _Slot.new);
     if (slot.c != null || slot.loading) return;
     slot.loading = true;
+    slot.bufferingAhead = prepareAhead;
+    slot.opening = false;
     slot.failed = false;
     final token = ++slot.token;
+    final lookup = slot.lookup = PlaybackLookup();
+    bool current() => mounted && slot.token == token;
+    VideoPlayerController? pending;
     if (mounted) setState(() {});
     try {
-      VideoPlayerController? c;
-      try {
-        c = await _open(_items[i], slot, token, slow: false);
-      } catch (_) {
-        // the quick address did not play: ask yt-dlp for a proper one
-        if (!mounted || token != slot.token) return;
-        c = await _open(_items[i], slot, token, slow: true);
-      }
-      if (c == null) return;
+      final height = await WatchPlayer.channel.invokeMethod<int>('preferred') ?? 0;
+      if (!current()) return;
+      final stream = await lookup.resolve(_items[i].url, height == 0 ? 480 : height, fallback: slot.refresh);
+      if (!current()) return;
+      final canBuffer = i == _index || (!linkOnly && await Engine.isUnmeteredWifi());
+      if (!current() || (!canBuffer && i != _index)) return;
+      final c = VideoPlayerController.networkUrl(Uri.parse(stream.url), httpHeaders: stream.headers);
+      setState(() => slot.opening = true);
+      pending = slot.preparing = c;
+      slot.refresh = true;
+      await c.initialize().timeout(const Duration(seconds: 12));
+      if (!current()) return;
       await c.setLooping(true);
       await c.setVolume(_muted ? 0 : 1);
+      if (!current()) return;
+      pending = slot.preparing = null;
       slot.c = c;
-      if (i == _index) c.addListener(_tick);
-      if (i == _index && !_paused) await c.play();
-      slot.loading = false;
-      if (mounted) setState(() {});
+      if (i == _index) {
+        c.addListener(_tick);
+        if (!_paused) await c.play();
+        if (current() && i == _index) unawaited(_planNext());
+      }
     } catch (_) {
-      if (!mounted || token != slot.token) return;
-      slot.loading = false;
-      slot.failed = true;
-      setState(() {});
+      if (!current()) return;
+      slot.c?.removeListener(_tick);
+      await slot.c?.dispose();
+      slot.c = null;
+      slot.failed = i == _index;
+    } finally {
+      if (pending != null && identical(slot.preparing, pending)) {
+        slot.preparing = null;
+        await pending.dispose();
+      }
+      if (current()) setState(() => slot.loading = false);
     }
   }
 
@@ -411,10 +438,10 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
       if (c == null || !c.value.isInitialized)
         ImageFiltered(
           imageFilter: ImageFilter.blur(sigmaX: 14, sigmaY: 14),
-          child: Image.network(v.thumbnail, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+          child: Image.network(v.thumbnail, cacheWidth: 540, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
         )
       else
-        Image.network(v.thumbnail, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
+        Image.network(v.thumbnail, cacheWidth: 540, fit: BoxFit.cover, gaplessPlayback: true, errorBuilder: (_, __, ___) => const SizedBox.shrink()),
       if (c != null && c.value.isInitialized)
         TweenAnimationBuilder<double>(
           tween: Tween(begin: 0, end: 1),
@@ -427,8 +454,8 @@ class _YtShortsScreenState extends State<YtShortsScreen> {
         ),
       // tap = play / pause
       Positioned.fill(child: GestureDetector(behavior: HitTestBehavior.opaque, onTap: current ? _toggle : null)),
-      if (slot != null && slot.loading) const Center(child: SizedBox(width: 24, height: 24, child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white))),
-      if (slot != null && slot.failed)
+      if (slot != null && slot.loading && current) Center(child: PreparationProgress(slot.opening ? 'فتح المشغّل' : 'تجهيز الشورت', key: ValueKey(slot.lookup), opening: slot.opening)),
+      if (slot != null && slot.failed && current)
         Center(
           child: GestureDetector(
             onTap: () {

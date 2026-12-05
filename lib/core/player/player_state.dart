@@ -5,13 +5,14 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 @immutable
 class PlayerSnapshot {
-  final bool active, playing, buffering, hasNext, hasPrev, shuffle, stream;
+  final bool active, playing, playWhenReady, buffering, hasNext, hasPrev, shuffle, stream, video;
   final String uri, title, art, artist, error;
-  final int pos, dur, index, count, repeat, sleepLeft;
+  final int pos, dur, index, count, repeat, sleepLeft, videoWidth, videoHeight;
   final double speed;
   const PlayerSnapshot({
     this.active = false,
     this.playing = false,
+    this.playWhenReady = false,
     this.buffering = false,
     this.hasNext = false,
     this.hasPrev = false,
@@ -26,6 +27,9 @@ class PlayerSnapshot {
     this.sleepLeft = 0,
     this.speed = 1,
     this.stream = false,
+    this.video = false,
+    this.videoWidth = 0,
+    this.videoHeight = 0,
     this.art = '',
     this.artist = '',
     this.error = '',
@@ -34,6 +38,7 @@ class PlayerSnapshot {
   factory PlayerSnapshot.fromMap(Map m) => PlayerSnapshot(
         active: m['active'] == true,
         playing: m['playing'] == true,
+        playWhenReady: (m['playWhenReady'] ?? m['playing']) == true,
         buffering: m['buffering'] == true,
         hasNext: m['hasNext'] == true,
         hasPrev: m['hasPrev'] == true,
@@ -48,15 +53,19 @@ class PlayerSnapshot {
         sleepLeft: (m['sleepLeft'] as num?)?.toInt() ?? 0,
         speed: (m['speed'] as num?)?.toDouble() ?? 1,
         stream: m['stream'] == true,
+        video: m['video'] == true,
+        videoWidth: (m['videoWidth'] as num?)?.toInt() ?? 0,
+        videoHeight: (m['videoHeight'] as num?)?.toInt() ?? 0,
         art: (m['art'] ?? '').toString(),
         artist: (m['artist'] ?? '').toString(),
         error: (m['error'] ?? '').toString(),
       );
 
   PlayerSnapshot withPlaying(bool v) => PlayerSnapshot(
-        active: active, playing: v, buffering: buffering, hasNext: hasNext, hasPrev: hasPrev, shuffle: shuffle,
+        active: active, playing: v, playWhenReady: v, buffering: buffering, hasNext: hasNext, hasPrev: hasPrev, shuffle: shuffle,
         uri: uri, title: title, pos: pos, dur: dur, index: index, count: count, repeat: repeat, sleepLeft: sleepLeft,
-        speed: speed, stream: stream, art: art, artist: artist, error: error,
+        speed: speed, stream: stream, video: video, videoWidth: videoWidth, videoHeight: videoHeight,
+        art: art, artist: artist, error: error,
       );
 
   double get progress => dur <= 0 ? 0 : (pos / dur).clamp(0.0, 1.0).toDouble();
@@ -66,6 +75,7 @@ class PlayerSnapshot {
       o is PlayerSnapshot &&
       o.active == active &&
       o.playing == playing &&
+      o.playWhenReady == playWhenReady &&
       o.buffering == buffering &&
       o.hasNext == hasNext &&
       o.hasPrev == hasPrev &&
@@ -80,6 +90,9 @@ class PlayerSnapshot {
       o.sleepLeft == sleepLeft &&
       o.speed == speed &&
       o.stream == stream &&
+      o.video == video &&
+      o.videoWidth == videoWidth &&
+      o.videoHeight == videoHeight &&
       o.art == art &&
       o.artist == artist &&
       o.error == error;
@@ -154,7 +167,7 @@ class PlayerNotifier extends StateNotifier<PlayerSnapshot> with WidgetsBindingOb
 
   /// Flips the play/pause icon at once; the native side confirms on the next poll.
   Future<void> toggle() {
-    if (state.active) state = state.withPlaying(!state.playing);
+    if (state.active) state = state.withPlaying(!state.playWhenReady);
     return _opQuick('toggle');
   }
   Future<void> next() => _op('next');
@@ -188,7 +201,7 @@ class PlayerNotifier extends StateNotifier<PlayerSnapshot> with WidgetsBindingOb
   }
 
   /// Opens the native video screen for the current item (already loaded, so it does not restart).
-  Future<void> openVideo(String uri) => _ch.invokeMethod('play', {'uri': uri, 'audio': false});
+  Future<void> openVideo(String uri) => _ch.invokeMethod('play', {'uri': uri, 'audio': false, 'resumePlayer': true});
 
   @override
   void dispose() {

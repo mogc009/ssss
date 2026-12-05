@@ -24,15 +24,15 @@ class DownloadService : Service() {
     private val rulesTick = object: Runnable { override fun run() { runtime.pump(); rulesHandler.postDelayed(this,30000) } }
     private val powerReceiver = object: android.content.BroadcastReceiver() { override fun onReceive(c:Context,i:Intent) { runtime.pump() } }
     override fun onCreate() {
-        super.onCreate(); runtime.service=this; cm.registerDefaultNetworkCallback(callback)
+        super.onCreate(); cm.registerDefaultNetworkCallback(callback)
         val f=android.content.IntentFilter().apply { addAction(Intent.ACTION_POWER_CONNECTED); addAction(Intent.ACTION_POWER_DISCONNECTED); addAction(Intent.ACTION_BATTERY_LOW); addAction(Intent.ACTION_BATTERY_OKAY) }
         registerReceiver(powerReceiver,f); rulesHandler.postDelayed(rulesTick,30000)
     }
     override fun onDestroy() {
         rulesHandler.removeCallbacks(rulesTick); try { unregisterReceiver(powerReceiver) } catch(_:Throwable) {}
-        cm.unregisterNetworkCallback(callback); if(runtime.service===this) runtime.service=null; super.onDestroy()
+        cm.unregisterNetworkCallback(callback); if(runtime.service===this) runtime.serviceGone(this); super.onDestroy()
     }
-    override fun onTimeout(startId:Int, fgsType:Int) { runtime.pauseAll(); stopSelf() }
+    override fun onTimeout(startId:Int, fgsType:Int) { runtime.serviceGone(this); stopSelf() }
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -41,7 +41,7 @@ class DownloadService : Service() {
         val note=Notifier.buildProgress(this,text,progress)
         if(android.os.Build.VERSION.SDK_INT>=29) startForeground(Notifier.ID_PROGRESS,note,ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         else startForeground(Notifier.ID_PROGRESS,note)
-        runtime.service=this
+        runtime.serviceStarted(this)
         when(intent?.action){ "pause" -> runtime.pauseAll(); "cancel" -> runtime.cancelAll(); else -> runtime.pump() }
         return if(intent?.action==null) START_STICKY else START_NOT_STICKY
     }

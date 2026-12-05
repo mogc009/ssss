@@ -12,7 +12,10 @@ import 'yt_watch_screen.dart';
 const VIcon ytLikeIcon = VIcon('M7 11v9H4v-9zM7 11l4-8c2 0 3 1.5 2.5 3.5L13 9h6a2 2 0 0 1 2 2.4l-1.3 6.5A2 2 0 0 1 17.7 19H7');
 
 /// Opens the in-app video page (plays the video, related videos below it).
-void openYtVideo(BuildContext context, YtVideo v) => Navigator.push(context, MaterialPageRoute<void>(builder: (_) => YtWatchScreen(video: v)));
+void openYtVideo(BuildContext context, YtVideo v) {
+  final startup = Stopwatch()..start();
+  Navigator.push(context, MaterialPageRoute<void>(builder: (_) => YtWatchScreen(video: v, startup: startup)));
+}
 
 /// Opens a channel page from a video / search result. Does nothing when the channel is unknown.
 void openYtChannel(BuildContext context, YtChannel c) {

@@ -1,5 +1,7 @@
 name: Build APK
 on:
+  push:
+    branches: [fix/playback-startup]
   workflow_dispatch:
     inputs:
       initialize_key:
@@ -7,8 +9,8 @@ on:
         type: boolean
         default: false
 concurrency:
-  group: ibetoo-android-release
-  cancel-in-progress: false
+  group: ibetoo-android-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'push' }}
 permissions:
   contents: write
 jobs:
@@ -29,8 +31,92 @@ jobs:
         run: python3 tools/patch_android.py
       - run: rm -f test/widget_test.dart
       - run: flutter pub get
-      - run: flutter analyze lib test --no-fatal-infos --no-fatal-warnings
+      - run: flutter analyze lib test integration_test test_driver --no-fatal-infos --no-fatal-warnings
       - run: flutter test
+      - name: Free runner space for emulator and two Android builds
+        run: sudo rm -rf /usr/local/lib/ghc /usr/share/dotnet /opt/ghc
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Prepare deterministic media fixtures
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y ffmpeg
+          python3 tools/media_test_assets.py
+      - name: Compile integration APK before starting the emulator
+        env:
+          IBETOO_ABIS: x86_64
+        run: |
+          python3 tools/configure_integration_android.py
+          flutter build apk --debug --target-platform android-x64 --target integration_test/media_journey_test.dart --dart-define-from-file=/tmp/ibetoo-fixtures.json
+          (cd android && ./gradlew --stop)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: emulator-input
+          path: build/app/outputs/flutter-apk/app-debug.apk
+          retention-days: 1
+  device:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.7'
+          cache: true
+      - name: Enable emulator acceleration
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - run: flutter pub get
+      - uses: actions/download-artifact@v4
+        with:
+          name: emulator-input
+      - run: mv app-debug.apk journey.apk
+      - name: Exercise playback, Shorts and conversion on Android
+        uses: reactivecircus/android-emulator-runner@v2
+        env:
+          IBETOO_ABIS: x86_64
+        with:
+          api-level: 30
+          arch: x86_64
+          emulator-options: -no-window -gpu swiftshader_indirect -no-snapshot -noaudio -no-boot-anim -camera-back none -feature -Vulkan
+          ram-size: 2048M
+          cores: 2
+          disable-animations: true
+          script: flutter drive --driver=test_driver/media.dart --target=integration_test/media_journey_test.dart --use-application-binary=journey.apk -d emulator-5554
+      - uses: actions/upload-artifact@v4
+        with:
+          name: media-performance
+          path: build/ibetoo-performance.json
+          if-no-files-found: error
+  signed:
+    needs: device
+    concurrency:
+      group: ibetoo-publication
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.35.7'
+          cache: true
+      - run: flutter create --no-pub --platforms=android --org com.vidora --project-name vidora .
+      - name: Patch Android project
+        run: python3 tools/patch_android.py
+      - run: rm -f test/widget_test.dart
+      - run: flutter pub get
       - name: Build and verify signed APK
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -92,7 +178,86 @@ jobs:
           done
           ls -lh ibetoo.apk
           (cd android && ./gradlew :app:testDebugUnitTest)
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: ibetoo-apk
+          path: ibetoo.apk
+      - name: Confirm APK updates the current public release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.tag_name')
+          if [[ "$previous" =~ ^v1\.1\.([0-9]+)$ ]] && (( BASH_REMATCH[1] > GITHUB_RUN_NUMBER )); then
+            echo "::error::The public release is newer than this workflow run."
+            exit 1
+          fi
+          gh release download "$previous" --repo "$GITHUB_REPOSITORY" --pattern ibetoo.apk --output "$RUNNER_TEMP/previous-ibetoo.apk"
+          # Keep the command output format stable across hosted runner image updates.
+          tools="$ANDROID_HOME/build-tools/36.0.0"
+          if [[ ! -x "$tools/aapt" || ! -x "$tools/apksigner" ]]; then sdkmanager "build-tools;36.0.0"; fi
+          fail() { echo "::error::$*"; exit 1; }
+          fingerprints() {
+            "$tools/apksigner" verify --print-certs "$1" | sed -n 's/^Signer #[0-9]* certificate SHA-256 digest: //p' | sort
+          }
+          current=$(fingerprints ibetoo.apk) || fail "New APK signature verification failed."
+          prior=$(fingerprints "$RUNNER_TEMP/previous-ibetoo.apk") || fail "Previous APK signature verification failed."
+          [[ -n "$current" && -n "$prior" ]] || fail "Could not read APK signing certificates."
+          [[ "$current" == "$prior" ]] || fail "APK signing certificates do not match."
+          package_code() {
+            "$tools/aapt" dump badging "$1" | awk -F"'" '/^package: / && $2 == "com.vidora.vidora" { print $4 }'
+          }
+          old_code=$(package_code "$RUNNER_TEMP/previous-ibetoo.apk") || fail "Cannot inspect the previous APK."
+          new_code=$(package_code ibetoo.apk) || fail "Cannot inspect the new APK."
+          [[ "$old_code" =~ ^[0-9]+$ && "$new_code" =~ ^[0-9]+$ ]] || fail "Unexpected APK package identifier or version."
+          (( old_code <= new_code && new_code == 1000 + GITHUB_RUN_NUMBER )) || fail "Unexpected APK versionCode (previous: $old_code, new: $new_code)."
+          echo "Matching release certificate; APK versionCode $old_code -> $new_code."
+      - uses: actions/download-artifact@v4
+        with:
+          name: media-performance
+          path: build/release-performance
+      - name: Prepare release notes and compare performance
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git log -1 --format=%b > release-notes.md
+          if [[ ! -s release-notes.md ]] || ! grep -q '[^[:space:]]' release-notes.md; then
+            git log -1 --format=%s > release-notes.md
+          fi
+          previous=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq '.assets[] | select(.name=="ibetoo.apk") | .size')
+          previous_metrics="$RUNNER_TEMP/previous-performance.json"
+          gh release download --repo "$GITHUB_REPOSITORY" --pattern performance.json --output "$previous_metrics" 2>/dev/null || true
+          python3 tools/release_performance.py build/release-performance/ibetoo-performance.json "$previous_metrics" "${previous:-0}" | tee -a "$GITHUB_STEP_SUMMARY" >> release-notes.md
       - uses: softprops/action-gh-release@v2
         with:
           tag_name: v1.1.${{ github.run_number }}
-          files: ibetoo.apk
+          name: iBetoo v1.1.${{ github.run_number }}
+          target_commitish: ${{ github.sha }}
+          make_latest: true
+          draft: false
+          prerelease: false
+          fail_on_unmatched_files: true
+          body_path: release-notes.md
+          files: |
+            ibetoo.apk
+            performance.json
+
+      - name: Verify latest release is discoverable by the app
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="v1.1.$GITHUB_RUN_NUMBER"
+          expected="sha256:$(sha256sum ibetoo.apk | cut -d' ' -f1)"
+          for attempt in {1..6}; do
+            if gh api "repos/$GITHUB_REPOSITORY/releases/latest" | jq -e --arg tag "$tag" --arg hash "$expected" '
+              .tag_name == $tag and (.assets | any(.name == "ibetoo.apk" and .state == "uploaded" and .digest == $hash))
+            ' >/dev/null; then
+              exit 0
+            fi
+            sleep 5
+          done
+          echo "::error::GitHub latest release did not return the verified APK."
+          exit 1

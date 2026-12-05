@@ -1,8 +1,12 @@
 import 'dart:async';
+import '../../core/widgets/preparation_progress.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:video_player/video_player.dart';
+import '../../core/player/watch_player.dart';
+import '../../core/player/watch_history.dart';
+import '../../core/player/listen_history.dart';
 import '../../core/engine/engine.dart';
+import '../../core/diagnostics/logger.dart';
 import '../../core/icons/vk_icons.dart';
 import '../../core/safety/adult_guard.dart';
 import '../../core/theme/vk_tokens.dart';
@@ -11,6 +15,7 @@ import '../browser/browser_screen.dart';
 import '../formats/format_sheet.dart';
 import '../../core/player/play.dart';
 import '../player/listen.dart';
+import '../player/markers_sheet.dart';
 import '../search/search_screen.dart' show openSearch;
 import 'yt_api.dart';
 import 'yt_channel_widgets.dart';
@@ -25,7 +30,9 @@ import 'yt_watch_sheet.dart';
 /// (back returns to the previous one); when a video ends the next related one starts by itself.
 class YtWatchScreen extends StatefulWidget {
   final YtVideo video;
-  const YtWatchScreen({super.key, required this.video});
+  final Duration? start;
+  final Stopwatch? startup;
+  const YtWatchScreen({super.key, required this.video, this.start, this.startup});
   @override
   State<YtWatchScreen> createState() => _YtWatchScreenState();
 }
@@ -36,9 +43,20 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
   late YtVideo _cur = widget.video;
   final _history = <YtVideo>[];
 
-  VideoPlayerController? _vc;
+  WatchPlayer? _vc;
+  WatchPlayer? _pendingWatch;
+  int? _relatedPrefetchToken;
+  Duration? _resumeAfterFailure;
   bool _streamLoading = true;
-  Object? _streamErr;
+  bool _opening = false;
+  String? _streamErr;
+  PlaybackLookup? _lookup;
+  PlaybackLookup? _qualityLookup;
+  WatchPlayer? _incomingQuality;
+  int? _switchingHeight;
+  bool _committingQuality = false;
+  bool _retryCached = false;
+  bool _refreshLink = false;
   int _token = 0;
 
   YtWatchDetails? _details;
@@ -54,7 +72,11 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
   bool _autoNext = true;
   bool _ended = false;
   PreviewStream? _ps;
+  String _psAudioUrl = '';
   int _maxH = 0;
+  bool _manual = false;
+  bool _audioOnly = false;
+  int _checkpoint = -1;
   Offset _doubleTapAt = Offset.zero;
 
   @override
@@ -63,12 +85,13 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
     _scroll.addListener(_onScroll);
     // the state already starts in "loading": read the stream and the page data in parallel
     final tok = ++_token;
-    unawaited(_loadStream(_cur, tok));
+    unawaited(_loadStream(_cur, tok, resume: widget.start, startup: widget.startup));
     unawaited(_loadData(_cur, tok));
   }
 
   @override
   void dispose() {
+    _lookup?.cancel();
     _token++;
     _hide?.cancel();
     _scroll.dispose();
@@ -79,18 +102,40 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
 
   // ------------------------------------------------------------------ loading
   void _releasePlayer() {
+    _cancelQualityChange();
+    _pendingWatch?.dispose();
+    _pendingWatch = null;
     final c = _vc;
+    if (c != null && c.value.isInitialized) {
+      unawaited(WatchHistory.save(_cur.id, _title, _ended ? Duration.zero : c.value.position));
+    }
     _vc = null;
     c?.removeListener(_tick);
     c?.dispose();
   }
 
+  void _cancelQualityChange() {
+    _qualityLookup?.cancel();
+    _qualityLookup = null;
+    _incomingQuality?.dispose();
+    _incomingQuality = null;
+    _switchingHeight = null;
+    _committingQuality = false;
+  }
+
   /// Starts [v]: the stream (to play) and the page data (details + related) are read in parallel.
-  void _start(YtVideo v) {
+  void _start(YtVideo v, {Stopwatch? startup}) {
     _releasePlayer();
     _hide?.cancel();
     final tok = ++_token;
     setState(() {
+      _ps = null;
+      _psAudioUrl = '';
+      _resumeAfterFailure = null;
+      _retryCached = _refreshLink = false;
+      _manual = false;
+      _checkpoint = -1;
+      _audioOnly = false;
       _cur = v;
       _details = null;
       _dataErr = null;
@@ -103,47 +148,115 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
       _controls = true;
     });
     if (_scroll.hasClients) _scroll.jumpTo(0);
-    unawaited(_loadStream(v, tok));
+    unawaited(_loadStream(v, tok, startup: startup));
     unawaited(_loadData(v, tok));
   }
 
   /// Opens another video on this page and remembers the current one for the back button.
   void _goto(YtVideo v) {
     if (v.id == _cur.id) return;
+    final startup = Stopwatch()..start();
     _history.add(_cur);
-    _start(v);
+    _start(v, startup: startup);
   }
 
-  Future<void> _loadStream(YtVideo v, int tok, {Duration? resume}) async {
+  Future<void> _loadStream(YtVideo v, int tok, {Duration? resume, Stopwatch? startup}) async {
+    _lookup?.cancel();
+    final lookup = _lookup = PlaybackLookup();
+    _opening = false;
+    final cached = _retryCached ? _ps : null;
+    var audioUrl = cached == null ? '' : _psAudioUrl;
+    final refresh = _refreshLink;
+    _retryCached = false;
+    final timer = startup ?? (Stopwatch()..start());
+    _resumeAfterFailure = resume;
+    int? resolvedMs;
+    bool opening = false;
+    WatchPlayer? pending;
+    bool current() => mounted && tok == _token && identical(_lookup, lookup);
     try {
-      final s = await Engine.watchStream(v.url, maxHeight: _maxH).timeout(const Duration(seconds: 60), onTimeout: () => throw Exception('التجهيز أخذ وقت أطول من المعتاد'));
-      if (!mounted || tok != _token) return;
-      _ps = s;
-      final c = VideoPlayerController.networkUrl(Uri.parse(s.url), httpHeaders: s.headers);
-      await c.initialize();
-      if (resume != null) await c.seekTo(resume);
-      if (!mounted || tok != _token) {
-        await c.dispose();
-        return;
+      if (!_manual && cached == null) {
+        final preferred = await WatchPlayer.channel.invokeMethod<int>('preferred')
+            .timeout(const Duration(milliseconds: 350), onTimeout: () => null) ?? 0;
+        if (!current()) return;
+        _maxH = preferred;
       }
+      var stream = cached ?? await lookup.resolve(v.url, _maxH, fallback: refresh);
+      if (!current()) return;
+      if (cached == null && _maxH > 0) {
+        final options = stream.qualities.where((q) => q.url.isNotEmpty && q.height <= _maxH && (q.muxed || q.audioUrl.isNotEmpty)).toList()
+          ..sort((a, b) => b.height.compareTo(a.height));
+        if (options.isNotEmpty) {
+          final q = options.first;
+          stream = PreviewStream(q.url, q.headers, height: q.height, qualities: stream.qualities, audioTracks: stream.audioTracks);
+          audioUrl = q.audioUrl;
+        }
+      }
+      resolvedMs = timer.elapsedMilliseconds;
+      _ps = stream;
+      _psAudioUrl = audioUrl;
+      opening = true;
+      setState(() => _opening = true);
+      final c = WatchPlayer();
+      pending = _pendingWatch = c;
+      await c.open(stream.url, stream.headers, audio: audioUrl, start: resume,
+          autoPlay: true, fastStart: true, waitForFirstFrame: true);
+      if (!current()) return;
+      timer.stop();
+      DiagLog.add('playback', 'stage=first_frame elapsedMs=${timer.elapsedMilliseconds} resolveMs=$resolvedMs');
+      if (_audioOnly) await c.audio(true);
+      if (!current()) return;
       c.addListener(_tick);
-      await c.play();
+      pending = _pendingWatch = null;
       setState(() {
         _vc = c;
+        _resumeAfterFailure = null;
         _streamLoading = false;
+        _refreshLink = false;
       });
+      unawaited(_prefetchRelatedWhenReady(tok));
       _poke();
     } catch (e) {
-      if (!mounted || tok != _token) return;
+      if (!current()) return;
       if (e is AdultBlockedException) {
         Navigator.of(context).maybePop();
         return;
       }
+      DiagLog.add('playback', 'stage=${opening ? "open" : "resolve"} elapsedMs=${timer.elapsedMilliseconds} resolveMs=${resolvedMs ?? "-"}');
+      final detail = friendlyError(e);
       setState(() {
         _streamLoading = false;
-        _streamErr = e;
+        _retryCached = opening && cached == null && !refresh;
+        _refreshLink = opening && !_retryCached;
+        _streamErr = e is TimeoutException || detail == 'تعذر تنفيذ العملية'
+            ? (opening ? 'المشغّل مقدرش يفتح الفيديو' : 'تعذّر تجهيز رابط الفيديو')
+            : detail;
       });
+    } finally {
+      if (identical(_pendingWatch, pending)) _pendingWatch = null;
+      pending?.dispose();
     }
+  }
+
+  void _cancelStream() {
+    _lookup?.cancel();
+    _lookup = null;
+    _pendingWatch?.dispose();
+    _pendingWatch = null;
+    setState(() {
+      _streamLoading = false;
+      _opening = false;
+      _streamErr = 'ألغيت تجهيز الفيديو';
+    });
+  }
+
+  void _retryStream() {
+    if (_streamLoading) return;
+    setState(() {
+      _streamLoading = true;
+      _streamErr = null;
+    });
+    unawaited(_loadStream(_cur, _token, resume: _resumeAfterFailure));
   }
 
   Future<void> _loadData(YtVideo v, int tok) async {
@@ -160,13 +273,22 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
         _related
           ..clear()
           ..addAll([for (final r in d.related.videos) if (r.id != v.id) r]);
-        unawaited(Engine.prefetch([for (final r in _related.take(3)) r.url]));
         _relNext = d.related.next;
       });
+      unawaited(_prefetchRelatedWhenReady(tok));
     } catch (e) {
       if (!mounted || tok != _token) return;
       setState(() => _dataErr = e);
     }
+  }
+
+  Future<void> _prefetchRelatedWhenReady(int token) async {
+    if (_vc?.firstFrame != true || _related.isEmpty || _relatedPrefetchToken == token) return;
+    _relatedPrefetchToken = token;
+    try {
+      if (!await Engine.isUnmeteredWifi() || !mounted || token != _token || _vc?.firstFrame != true) return;
+      await Engine.prefetch([for (final r in _related.take(2)) r.url]);
+    } catch (_) {}
   }
 
   Future<void> _loadRelated() async {
@@ -203,6 +325,21 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
     final c = _vc;
     if (c == null || !mounted) return;
     final v = c.value;
+    if (v.hasError) {
+      _cancelQualityChange();
+      c.removeListener(_tick);
+      _vc = null;
+      _resumeAfterFailure = v.position;
+      scheduleMicrotask(c.dispose);
+      setState(() { _streamErr = 'حصل خطأ أثناء التشغيل. جرب تاني'; _refreshLink = true; });
+      return;
+    }
+    final checkpoint = v.position.inSeconds ~/ 5;
+    if (checkpoint != _checkpoint && v.isPlaying) {
+      _checkpoint = checkpoint;
+      unawaited(WatchHistory.save(_cur.id, _title, v.position));
+      if (_audioOnly) unawaited(ListenHistory.checkpoint(_cur.url, v.position));
+    }
     if (!_ended && v.isInitialized && v.duration > Duration.zero && v.position >= v.duration - const Duration(milliseconds: 400) && !v.isPlaying) {
       _ended = true;
       final next = _nextVideo();
@@ -376,11 +513,30 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
     }
   }
 
-  void _download() => showFormatSheet(context, _cur.url, seed: _cur.toSearchItem());
+  Future<void> _download() => _openDownload(_cur);
 
-  void _listen() {
-    _vc?.pause();
-    showListenSheet(context, _cur.url, title: _title);
+  Future<void> _openDownload(YtVideo video) async {
+    final player = _vc;
+    final wasPlaying = player?.value.isPlaying ?? false;
+    try {
+      if (wasPlaying) await player!.pause();
+      if (!mounted) return;
+      await showFormatSheet(context, video.url, seed: video.toSearchItem());
+    } finally {
+      if (mounted && wasPlaying && identical(_vc, player)) await player!.play();
+    }
+  }
+
+  Future<void> _listen() async {
+    if (_committingQuality) return;
+    final c = _vc;
+    if (c == null) return;
+    final on = !_audioOnly;
+    await c.audio(on);
+    if (!mounted || c != _vc) return;
+    setState(() => _audioOnly = on);
+    if (on) await ListenHistory.record(url: _cur.url, title: _title, thumb: _cur.thumbnail);
+
   }
 
   void _openChannel() {
@@ -500,7 +656,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
                 key: ValueKey(v.id),
                 video: v,
                 onOpen: () => _goto(v),
-                onDownload: () => showFormatSheet(context, v.url, seed: v.toSearchItem()),
+                onDownload: () => _openDownload(v),
               );
             }
             return _relatedFooter(context);
@@ -529,15 +685,27 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
         if (!ready)
           Image.network(_cur.thumbnail, fit: BoxFit.cover, color: Colors.black.withValues(alpha: 0.45), colorBlendMode: BlendMode.darken, errorBuilder: (_, __, ___) => const SizedBox.shrink())
         else
-          Center(child: AspectRatio(aspectRatio: v!.aspectRatio <= 0 ? 16 / 9 : v.aspectRatio, child: VideoPlayer(c))),
-        if (_streamLoading) const Center(child: SizedBox(width: 30, height: 30, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))),
+          Center(child: AspectRatio(aspectRatio: v!.aspectRatio <= 0 ? 16 / 9 : v.aspectRatio, child: _audioOnly ? const Center(child: Icon(Icons.headphones, color: Colors.white, size: 48)) : Texture(textureId: c.texture!))),
+        if (_streamLoading) Center(child: Column(mainAxisSize: MainAxisSize.min, children: [
+          PreparationProgress(_opening ? 'فتح المشغّل' : 'تجهيز الفيديو', key: ValueKey(_lookup), opening: _opening),
+          const SizedBox(height: 6),
+          VkButton(label: 'إلغاء', mode: VkButtonMode.secondary, expand: false, onPressed: _cancelStream),
+        ])),
         if (_streamErr != null) _playerError(context),
         if (ready && v!.isBuffering && v.isPlaying) const Center(child: SizedBox(width: 28, height: 28, child: CircularProgressIndicator(strokeWidth: 2.5, color: Colors.white))),
-        AnimatedOpacity(
+        if (ready && !_streamLoading && _streamErr == null) AnimatedOpacity(
           duration: const Duration(milliseconds: 160),
           opacity: _controls ? 1 : 0,
           child: IgnorePointer(ignoring: !_controls, child: _overlay(context, vk, ready, full)),
         ),
+        if (_switchingHeight case final int height)
+          PositionedDirectional(
+            bottom: 46,
+            start: 10,
+            child: IgnorePointer(
+              child: PreparationProgress(height == 0 ? 'تجهيز الجودة التلقائية' : 'تجهيز ${height}p'),
+            ),
+          ),
       ]),
     );
   }
@@ -546,9 +714,9 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
         child: Padding(
           padding: const EdgeInsets.all(Sp.lg),
           child: Column(mainAxisSize: MainAxisSize.min, children: [
-            Text(friendlyError(_streamErr!), maxLines: 3, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 12.5)),
+            Text(_streamErr!, maxLines: 3, textAlign: TextAlign.center, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontSize: 12.5)),
             const SizedBox(height: Sp.sm),
-            VkButton(label: 'إعادة المحاولة', mode: VkButtonMode.secondary, expand: false, onPressed: () => _start(_cur)),
+            VkButton(label: 'إعادة المحاولة', mode: VkButtonMode.secondary, expand: false, onPressed: _retryStream),
           ]),
         ),
       );
@@ -556,7 +724,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
   void _showQuality() {
     final ps = _ps;
     if (ps == null) return;
-    final heights = [for (final q in ps.qualities) q];
+    final heights = [for (final q in ps.qualities) if (q.muxed || q.audioUrl.isNotEmpty) q];
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: Theme.of(context).colorScheme.surface,
@@ -567,18 +735,14 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
             const Text('الجودة', style: TextStyle(fontWeight: FontWeight.w800, fontSize: 16)),
             const SizedBox(height: Sp.sm),
             Wrap(spacing: 8, runSpacing: 8, children: [
-              ChoiceChip(label: const Text('تلقائي'), selected: _maxH == 0, onSelected: (_) { Navigator.pop(ctx); _setHeight(0); }),
+              ChoiceChip(label: Text(ps.height > 0 && _maxH == 0 ? 'تلقائي · ${ps.height}p' : 'تلقائي'), selected: _maxH == 0, onSelected: (_) { Navigator.pop(ctx); _setHeight(0); }),
               for (final q in heights)
                 ChoiceChip(
                   label: Text('${q.height}p${q.muxed ? '' : ' •'}'),
                   selected: _maxH == q.height,
                   onSelected: (_) {
                     Navigator.pop(ctx);
-                    if (q.muxed) {
-                      _setHeight(q.height);
-                    } else {
-                      _openNative();
-                    }
+                    _setHeight(q.height, q);
                   },
                 ),
             ]),
@@ -591,29 +755,109 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
               ]),
             ],
             const SizedBox(height: Sp.sm),
-            const Text('• الجودات الأعلى واللغات الأخرى بتفتح في المشغل الكامل.', style: TextStyle(fontSize: 11.5)),
+            if (heights.isEmpty) const Text('المصدر أتاح مسار تشغيل واحد للفيديو ده.'),
+            TextButton(onPressed: () { Navigator.pop(ctx); _vc?.pause(); showListenSheet(context, _cur.url, title: _title); }, child: const Text('استماع في الخلفية')),
+            TextButton(onPressed: () { Navigator.pop(ctx); _openNative(); }, child: const Text('خيارات المشغّل الكامل')),
           ]),
         ),
       ),
     );
   }
 
-  void _setHeight(int h) {
-    if (h == _maxH) return;
-    final pos = _vc?.value.position;
-    _maxH = h;
-    final tok = ++_token;
-    _releasePlayer();
-    setState(() {
-      _streamLoading = true;
-      _streamErr = null;
-    });
-    unawaited(_loadStream(_cur, tok, resume: pos));
+  Future<void> _setHeight(int height, [StreamQuality? choice]) async {
+    final previous = _vc;
+    final previousStream = _ps;
+    if (previous == null || previousStream == null) return;
+    if (_switchingHeight == height || _committingQuality) return;
+    _cancelQualityChange();
+    if (height == _maxH && (height == 0 || previousStream.height == height)) {
+      setState(() {});
+      return;
+    }
+
+    final lookup = _qualityLookup = PlaybackLookup();
+    final candidate = _incomingQuality = WatchPlayer();
+    final video = _cur;
+    bool current() => mounted && identical(_vc, previous) && identical(_incomingQuality, candidate);
+    setState(() => _switchingHeight = height);
+    try {
+      var catalog = previousStream;
+      if (height == 0 || choice == null || choice.url.isEmpty) {
+        catalog = await lookup.resolve(video.url, height);
+        choice = height == 0 ? null : _exactQuality(catalog, height);
+      }
+      if (!current()) return;
+      final selection = _qualityStream(catalog, height, choice);
+      await candidate.open(
+        selection.url, selection.headers,
+        audio: choice?.audioUrl ?? '', start: previous.value.position,
+        waitForFirstFrame: true,
+      );
+      if (!current()) return;
+      await candidate.alignWith(previous);
+      if (!current()) return;
+      _committingQuality = true;
+      await candidate.takeOver(previous, audioOnly: _audioOnly);
+      if (!current()) return;
+
+      previous.removeListener(_tick);
+      candidate.addListener(_tick);
+      setState(() {
+        _vc = candidate;
+        _incomingQuality = null;
+        _switchingHeight = null;
+        _committingQuality = false;
+        _qualityLookup = null;
+        _ps = selection;
+        _psAudioUrl = choice?.audioUrl ?? '';
+        _maxH = height;
+        _manual = true;
+        _retryCached = _refreshLink = false;
+      });
+      // Keep the old texture alive through the frame that inserts its replacement.
+      WidgetsBinding.instance.addPostFrameCallback((_) => previous.dispose());
+      _poke();
+    } catch (error) {
+      if (!current()) return;
+      DiagLog.add('playback', 'stage=quality height=$height error=$error');
+      setState(_cancelQualityChange);
+      _snack('الجودة دي ما اشتغلتش. الفيديو مكمل بالجودة الحالية.');
+    }
   }
 
-  void _openNative() {
+  StreamQuality? _exactQuality(PreviewStream catalog, int height) {
+    for (final quality in catalog.qualities) {
+      if (quality.height == height && quality.url.isNotEmpty && (quality.muxed || quality.audioUrl.isNotEmpty)) {
+        return quality;
+      }
+    }
+    return null;
+  }
+
+  PreviewStream _qualityStream(PreviewStream catalog, int height, StreamQuality? choice) {
+    if (choice == null) {
+      if (height != 0 && catalog.height != height) throw StateError('الجودة المطلوبة غير متاحة');
+      return catalog;
+    }
+    return PreviewStream(choice.url, choice.headers, height: choice.height, qualities: catalog.qualities, audioTracks: catalog.audioTracks);
+  }
+
+  void _openNative([StreamQuality? quality]) {
     _vc?.pause();
-    unawaited(playVideoQueue([QueueVideo(uri: _cur.url, title: _title, thumb: _cur.thumbnail, lazy: true)]));
+    unawaited(playVideoQueue([QueueVideo(uri: _cur.url, title: _title, thumb: _cur.thumbnail, lazy: quality == null, quality: quality)], start: _vc?.value.position.inMilliseconds));
+  }
+
+  void _showMarkers() {
+    final controller = _vc;
+    final video = _cur;
+    if (controller == null) return;
+    unawaited(showPlaybackMarkers(
+      context, uri: video.url, position: controller.value.position.inMilliseconds,
+      seek: (position) async {
+        if (!mounted || !identical(_vc, controller) || _cur.id != video.id) return;
+        await controller.seekTo(Duration(milliseconds: position));
+      },
+    ));
   }
 
   Widget _circle(VIcon icon, VoidCallback tap, {double size = 30, double glyph = 15}) => GestureDetector(
@@ -648,6 +892,10 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
           }),
           const SizedBox(width: Sp.sm),
           if (full) Expanded(child: Text(_title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 13.5))) else const Spacer(),
+          if (ready) ...[
+            Tooltip(message: 'علامات التشغيل', child: _circle(VI.bookmark_add_outlined, _showMarkers)),
+            const SizedBox(width: Sp.xs),
+          ],
           if (ready) _circle(VI.settings_rounded, _showQuality, size: 30, glyph: 15),
         ]),
       ),
@@ -680,11 +928,10 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
             Expanded(
               child: c == null || !(v?.isInitialized ?? false)
                   ? const SizedBox(height: 3)
-                  : VideoProgressIndicator(
-                      c,
-                      allowScrubbing: true,
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      colors: VideoProgressColors(playedColor: vk.primary, bufferedColor: Colors.white38, backgroundColor: Colors.white24),
+                  : Slider(value: pos.inMilliseconds.clamp(0, dur.inMilliseconds).toDouble(),
+                      max: dur.inMilliseconds <= 0 ? 1 : dur.inMilliseconds.toDouble(),
+                      activeColor: vk.primary,
+                      onChanged: (n) => c.seekTo(Duration(milliseconds: n.round())),
                     ),
             ),
             const SizedBox(width: 8),
@@ -793,7 +1040,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
         chip(ytLikeIcon, (d?.likes.isNotEmpty ?? false) ? d!.likes : 'إعجاب', _like, on: d?.liked ?? false),
         chip(VI.bookmark_rounded, 'حفظ', _save),
         chip(VI.download_rounded, 'تحميل', _download, primary: true),
-        chip(VI.headphones_rounded, 'استماع', _listen),
+        chip(VI.headphones_rounded, _audioOnly ? 'رجوع للفيديو' : 'استماع', _listen),
         chip(VI.share_rounded, '', _share),
       ]),
     );
@@ -824,7 +1071,7 @@ class _YtWatchScreenState extends State<YtWatchScreen> {
           child: Column(children: [
             Text(friendlyError(_dataErr!), textAlign: TextAlign.center, style: context.tt.bodySmall),
             const SizedBox(height: Sp.sm),
-            VkButton(label: 'إعادة المحاولة', mode: VkButtonMode.secondary, expand: false, onPressed: () => _start(_cur)),
+            VkButton(label: 'إعادة المحاولة', mode: VkButtonMode.secondary, expand: false, onPressed: _retryStream),
           ]),
         );
       }
